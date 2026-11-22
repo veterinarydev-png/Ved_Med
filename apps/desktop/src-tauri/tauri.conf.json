@@ -31,6 +31,9 @@
       "nsis"
     ],
     "shortDescription": "Local-first veterinary clinic management system",
-    "category": "Medical"
+    "category": "Medical",
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }
