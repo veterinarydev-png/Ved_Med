@@ -17,6 +17,12 @@ jobs:
         with:
           persist-credentials: true
 
+      - name: Verify source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "2643b737683b4c98ecc4b7e42c91cc1670fac64109285be327dec00581beb35c  Vet_med_0.4.11_baseline.tar.xz" | sha256sum --check
+
       - name: Expand clean source archive
         shell: bash
         run: |
