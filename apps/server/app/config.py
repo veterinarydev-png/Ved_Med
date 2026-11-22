@@ -13,7 +13,10 @@ BOOTSTRAP_TOKEN_FILE = Path(os.getenv("VETMED_BOOTSTRAP_TOKEN_FILE", DATA_DIR / 
 BOOTSTRAP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
 APP_ENV = os.getenv("VETMED_ENV", "development")
 CLINIC_NAME = os.getenv("VETMED_CLINIC_NAME", "Vet med Veterinary Clinic")
-CURRENCY = os.getenv("VETMED_CURRENCY", "EGP")
+# Financial records are fixed to Egyptian Pound in this edition.
+CURRENCY = "EGP"
+# Retained only for the historical invoice-currency migration backfill.
+LEGACY_CURRENCY = os.getenv("VETMED_CURRENCY", "EGP")
 
 # Permission keys are intentionally granular. A user receives no write or finance
 # permission unless an administrator explicitly grants it.

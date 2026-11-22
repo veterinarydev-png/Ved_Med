@@ -1,4 +1,4 @@
-# Vet med 0.4.11 — One-click Windows desktop build
+# Vet med 0.4.12 — One-click Windows desktop build
 
 على Windows 10/11 بنظام 64-bit، فك ضغط الحزمة. أسهل طريقة هي الضغط مرتين على `START_VET_MED_BUILD.cmd`، أو افتح PowerShell داخل مجلد `Vet_med` وشغّل:
 

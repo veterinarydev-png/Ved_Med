@@ -377,7 +377,7 @@ export default function App() {
         {can('pets.view') && can('owners.view') && <button className={section === 'cases' ? 'nav active' : 'nav'} onClick={() => setSection('cases')}><span>▤</span> الملفات الطبية</button>}
         {can('audit.view') && <button className={section === 'audit' ? 'nav active' : 'nav'} onClick={() => setSection('audit')}><span>◷</span> سجل التدقيق</button>}
         {can('users.view') && <button className={section === 'users' ? 'nav active' : 'nav'} onClick={() => setSection('users')}><span>♙</span> المستخدمون والصلاحيات</button>}
-        {can('finance.view') && <button className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => setSection('finance')}><span>＄</span> المالية</button>}
+        {can('finance.view') && <button className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => setSection('finance')}><span>💰</span> المالية</button>}
         {can('clinic.manage') && <button className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => setSection('settings')}><span>⚙</span> إعدادات العيادة</button>}
       </nav>
       <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.full_name.slice(0,1)}</div><div className="user-info"><b>{user.full_name}</b><span>{user.is_admin ? 'مدير النظام' : 'مستخدم'}</span></div></div><button className="logout" onClick={logout}>تسجيل الخروج ↗</button></div>

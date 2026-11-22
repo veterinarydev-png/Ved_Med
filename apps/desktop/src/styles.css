@@ -63,3 +63,5 @@
 .form-stack select:disabled{opacity:.7;cursor:not-allowed;background:#f1f4f3}
 
 .status-dot.offline{background:#c35c52;box-shadow:0 0 0 4px #f9e9e7}.stat-card .offline-text{display:block;color:#b24f49;font-size:20px;margin:6px 0 3px}
+
+.fixed-currency-field{display:flex;flex-direction:column;gap:6px;min-width:220px;padding:12px 14px;border:1px solid var(--border,#d8dee8);border-radius:12px;background:var(--surface,#fff)}.fixed-currency-field span,.fixed-currency-field small{color:var(--muted,#64748b);font-size:.86rem}.fixed-currency-field strong{font-size:1rem;color:var(--text,#172033)}

@@ -50,6 +50,22 @@ async def lifespan(application: FastAPI):
         raise RuntimeError("Production Vet med must use PostgreSQL; SQLite is single-process development only")
     if APP_ENV != "production":
         Base.metadata.create_all(bind=engine)
+        # Fail closed when a development database contains foreign-currency invoices.
+        # Existing values are never relabeled as EGP without an audited FX conversion.
+        with SessionLocal() as db:
+            foreign_invoice_count = db.scalar(
+                select(func.count()).select_from(Invoice).where(Invoice.currency != "EGP")
+            ) or 0
+            if foreign_invoice_count:
+                raise RuntimeError(
+                    f"Vet med found {foreign_invoice_count} non-EGP invoice(s). "
+                    "The amounts were not relabeled. Reconcile legacy invoices using documented "
+                    "historical exchange rates before starting the EGP-only build."
+                )
+            clinic_profile = db.get(ClinicProfile, 1)
+            if clinic_profile and clinic_profile.currency != "EGP":
+                clinic_profile.currency = "EGP"
+                db.commit()
         with engine.begin() as connection:
             if engine.dialect.name == "sqlite":
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
@@ -66,7 +82,7 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(
-    title="Vet med API", version="0.4.11", description="LAN-first veterinary clinic management API", lifespan=lifespan,
+    title="Vet med API", version="0.4.12", description="LAN-first veterinary clinic management API", lifespan=lifespan,
     docs_url=None if APP_ENV == "production" else "/docs",
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
@@ -182,9 +198,8 @@ def readiness():
 def _lock_clinic_profile_for_invoice_snapshot(db: Session) -> None:
     """Serialize clinic-profile edits with invoice creation on PostgreSQL.
 
-    This preserves the first-invoice currency lock and guarantees that an
-    invoice captures one coherent clinic identity/currency snapshot even when
-    an administrator edits the profile concurrently.
+    This guarantees that an invoice captures one coherent clinic identity
+    snapshot even when an administrator edits the profile concurrently.
     """
     if db.get_bind().dialect.name == "postgresql":
         db.execute(sql_text("SELECT pg_advisory_xact_lock(812734894)"))
@@ -192,6 +207,11 @@ def _lock_clinic_profile_for_invoice_snapshot(db: Session) -> None:
 
 def _clinic_profile_payload(db: Session) -> dict:
     row = db.get(ClinicProfile, 1)
+    if row and row.currency != "EGP":
+        raise HTTPException(
+            503,
+            "قاعدة البيانات تحتوي على إعداد عملة قديم غير متوافق. يلزم ترحيل آمن إلى الجنيه المصري قبل استخدام المالية.",
+        )
     return {
         "name": row.name if row else CLINIC_NAME,
         "phone": row.phone if row else "",
@@ -233,10 +253,8 @@ def update_clinic_info(
     _lock_clinic_profile_for_invoice_snapshot(db)
     current = _clinic_profile_payload(db)
     changes = payload.model_dump()
-    if changes["currency"] != current["currency"] and current["currency_locked"]:
-        log_event(db, request, user, "CURRENCY_CHANGE_BLOCKED", "clinic", 1, "currency", current["currency"], changes["currency"])
-        db.commit()
-        raise HTTPException(409, "لا يمكن تغيير العملة بعد إنشاء فواتير؛ للحفاظ على صحة جميع السجلات المالية السابقة.")
+    # Currency is a system invariant (EGP), not an editable clinic preference.
+    changes["currency"] = "EGP"
     row = db.get(ClinicProfile, 1)
     if row is None:
         row = ClinicProfile(

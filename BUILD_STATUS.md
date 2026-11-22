@@ -1,6 +1,6 @@
 # Vet med — Build & Acceptance Status
 
-**Source drop:** `0.4.11` — aligned app/API/Rust versions, added a Windows CI release pipeline, unified one-click packaging, and fixed the build-time CSP origin allow-list for clinic LAN addresses.
+**Source drop:** `0.4.12` — Egyptian Pound-only finance enforced in UI/API/database, migration 0007 added, architecture diagrams published, and all release version identifiers aligned.
 **Last verified:** 22 November 2026.
 **Truth status:** 53 backend/API/schema tests pass in this workspace. This is an improved source release, not yet an accepted production Windows release.
 
@@ -9,14 +9,14 @@
 | Area | Current state | Remaining acceptance work |
 |---|---|---|
 | Architecture | Local-first Windows desktop clients → HTTPS API → central PostgreSQL; Internet is not required for ordinary LAN operation | Verify using the clinic's actual server, switches, DNS and client PCs. |
-| Data model | 25 application tables plus the Alembic revision-tracking table; six Alembic revisions; fresh SQLite migration reached head | Run migrations against the target PostgreSQL version; validate upgrade/restore with production-like data. |
+| Data model | 25 application tables plus the Alembic revision-tracking table; seven Alembic revisions; fresh SQLite migration reached `0007_egyptian_pound_only` | Run migrations against the target PostgreSQL version; validate upgrade/restore with production-like data. |
 | Authentication | Argon2id password hashing, hashed opaque sessions, expiry/logout/revocation, login throttling, admin reset | Native Windows credential storage and live security review. |
 | Authorization | Granular per-user module/action checks in API; finance and report isolation; audit diffs filtered by source-module view permissions | Complete external negative-permission review against every endpoint. |
 | Clinic profile | Admin-managed identity with per-field audit; private email/address/license protected by `clinic.manage`; public login endpoint is redacted | Review clinic's desired public contact data and staff access policy. |
 | Owners and pets | Owner/pet create/search/view/update/archive, photos and microchip-aware search | Duplicate merge workflow, richer edit forms and final clinic-user acceptance. |
 | Clinical records | Medical history, visits, vitals, diagnoses, prescriptions, diagnostic tests, vaccinations, procedures, anesthesia/monitoring, hospitalization, follow-ups and attachments | Clinician validation of every template, correction/provenance workflow, emergency and consent modules. |
 | Clinical validation | DOB not in future; timezone-aware user timestamps; vaccine expiry/booster chronology; bounded vital/history/text fields; required clinical text cannot be blank | Add species-specific reference ranges and clinician-approved decision support only if separately scoped. No clinical dosing engine is included. |
-| Finance | Invoices, items, discounts, partial payments/refunds, server-side balance checks, per-invoice currency/clinic snapshots, payment locking and PostgreSQL clinic-profile advisory lock | PostgreSQL concurrency test; cash reconciliation, expense/inventory modules and signed financial receipt templates. |
+| Finance | Invoices, items, discounts, partial payments/refunds, server-side balance checks, EGP-only invoice currency snapshots, database currency constraints, payment locking and PostgreSQL clinic-profile advisory lock | PostgreSQL concurrency test; cash reconciliation, expense/inventory modules and signed financial receipt templates. |
 | Audit | Per-field old/new values, timestamp to microseconds, user, device/IP; append-only database triggers and hash-chain verification; audit output obeys module view permissions | External signed checkpoints, retention/export policy, and privileged server/database tampering controls. Hash chaining is tamper-evident, not absolute immutability. |
 | Attachments | Size/type/signature controls, private random filenames, SHA-256, scoped download and audited deletion | Malware scanning, in-app preview/annotation and clinic retention policy. |
 | Backup/restore | VMBK02 streaming AES-256-GCM + Scrypt, manifest SHA-256, extraction/path checks, old VMBK01 compatibility, staged restore and rollback logic; USB helper checks the destination drive and verifies new backups; restore helper refuses an active API listener/task | Real PostgreSQL `pg_dump`/`pg_restore` and USB recovery drill on Windows; define and measure RPO/RTO. |
@@ -30,7 +30,7 @@
 
 - **Backend/API/schema suite:** `53 passed` using isolated in-memory SQLite test databases.
 - **Python compile:** `python -m compileall -q app migrations tests` passed.
-- **Migrations:** fresh temporary SQLite database upgraded through `0006_invoice_clinic_snapshot`; 25 application tables plus the Alembic revision-tracking table created. Re-run on 22 November 2026 during the 0.4.11 packaging pass. Previous upgrade tests covered invoice currency/clinic-identity backfill.
+- **Migrations:** fresh temporary SQLite database upgraded through `0007_egyptian_pound_only`; 25 application tables plus the Alembic revision-tracking table created. Verified on 22 November 2026 during the 0.4.12 currency-lock pass. Previous upgrade tests covered invoice currency/clinic-identity backfill.
 - **Frontend syntax:** TypeScript `transpileModule` syntax pass for all 9 `.ts` / `.tsx` source files. This is syntax validation, not semantic type-check or bundle verification.
 - **Backup unit/integration coverage:** VMBK02 encrypt/decrypt round-trip, wrong passphrase rejection, VMBK01 compatibility, SQLite backup/restore, archive path traversal, manifest checks and PostgreSQL DSN formatting are covered by tests.
 - **Security regression tests:** audit old/new values cannot bypass clinical/finance view permissions; public clinic branding excludes email/address/license; clinic settings require authentication and management permission.
@@ -43,9 +43,9 @@
 - **LAN acceptance:** no Windows PowerShell execution, clinic DNS, trusted CA installation, firewall or multiple PCs are available here.
 - **Operational acceptance:** no actual USB restore drill, UPS/power-loss test, printer test or clinic staff acceptance has occurred.
 
-## Build/release changes in 0.4.11
+## Build/release changes in 0.4.12
 
-- `apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml` and FastAPI metadata all use version `0.4.11`; `scripts/check-release-version.py` checks this in CI.
+- `apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml` and FastAPI metadata all use version `0.4.12`; `scripts/check-release-version.py` checks this in CI.
 - `BUILD_VET_MED_ONE_CLICK.ps1` bootstraps Node.js 22, Rust MSVC and Visual C++ Build Tools using winget, then invokes the shared packaging script.
 - `scripts/build-desktop-windows.ps1` verifies Node/npm/Rust/MSVC, runs the frontend dependency/type-check/build gate, and applies a narrow Tauri CSP override for the configured API origin.
 - `.github/workflows/windows-release.yml` runs backend tests, Python compile, fresh Alembic migration and a Windows NSIS build. It uploads the installer and SHA-256 manifest.
@@ -54,6 +54,8 @@
 - USB backup/restore PowerShell scripts received safer destination checks, automatic post-create verification and an active-API guard. Their syntax will be parsed and their behavior still must be executed on Windows; the ZIP does not count as a successful USB/restore drill.
 
 ## Five independent review passes
+
+Finance is now EGP-only. Historical non-EGP invoice rows cause migration 0007 to stop rather than changing their currency labels. A fresh SQLite migration and the legacy guard cases were verified locally. See `docs/ARCHITECTURE.md` for system and workflow diagrams.
 
 See `docs/FINAL_FIVE_REVIEWS.md` for findings from security/privacy, clinical-data integrity, finance/concurrency, frontend/workflow, and deployment/recovery perspectives.
 

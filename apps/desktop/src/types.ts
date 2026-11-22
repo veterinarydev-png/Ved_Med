@@ -56,7 +56,7 @@ export type Invoice = {
   subtotal: string;
   discount: string;
   total: string;
-  currency: string;
+  currency: 'EGP';
   paid: string;
   outstanding: string;
   status: string;
@@ -130,5 +130,5 @@ export type InvoiceDetail = Invoice & {
 
 export type ClinicProfile = {
   name: string; phone: string; email?: string | null; address?: string | null;
-  license_number?: string | null; currency: string; currency_locked: boolean; local_first: boolean;
+  license_number?: string | null; currency: 'EGP'; currency_locked: boolean; local_first: boolean;
 };

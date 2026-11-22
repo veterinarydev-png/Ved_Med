@@ -8,7 +8,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy import inspect, text
 
-from app.config import CURRENCY
+from app.config import LEGACY_CURRENCY
 
 revision = "0005_invoice_currency"
 down_revision = "0004_clinic_profile"
@@ -24,7 +24,7 @@ def upgrade():
     if "currency" in columns:
         return
     op.add_column("invoices", sa.Column("currency", sa.String(length=3), nullable=True))
-    fallback = (CURRENCY or "EGP").strip().upper()[:3] or "EGP"
+    fallback = (LEGACY_CURRENCY or "EGP").strip().upper()[:3] or "EGP"
     bind.execute(
         text("""
             UPDATE invoices

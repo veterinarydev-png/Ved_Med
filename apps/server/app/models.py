@@ -178,6 +178,7 @@ class Vaccination(Base):
 
 class Invoice(Base):
     __tablename__ = "invoices"
+    __table_args__ = (CheckConstraint("currency = 'EGP'", name="ck_invoice_currency_egp"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     invoice_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
     visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="RESTRICT"), index=True)
@@ -395,7 +396,10 @@ class UserProfilePhoto(Base):
 class ClinicProfile(Base):
     """Single-row clinic identity used by the desktop shell and printable reports."""
     __tablename__ = "clinic_profile"
-    __table_args__ = (CheckConstraint("id = 1", name="ck_clinic_profile_singleton"),)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_clinic_profile_singleton"),
+        CheckConstraint("currency = 'EGP'", name="ck_clinic_profile_currency_egp"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     name: Mapped[str] = mapped_column(String(180), nullable=False)
     phone: Mapped[str] = mapped_column(String(40), default="", nullable=False)

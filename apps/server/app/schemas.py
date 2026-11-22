@@ -580,8 +580,8 @@ class ClinicProfileUpdate(BaseModel):
     @classmethod
     def valid_currency_code(cls, value: str) -> str:
         value = value.upper()
-        if not re.fullmatch(r"[A-Z]{3}", value):
-            raise ValueError("Currency must be a three-letter ISO-style code")
+        if value != "EGP":
+            raise ValueError("Vet med supports Egyptian Pound (EGP) only")
         return value
 
     @field_validator("name")

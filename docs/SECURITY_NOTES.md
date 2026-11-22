@@ -20,7 +20,7 @@
 - Granting `edit` or `delete` for a clinical module does not grant access to finance or another module.
 - Child clinical records verify the parent pet/visit scope as well as the action permission.
 - Medical report sections are independently omitted unless the matching `*.view` permission exists. In particular, `medical_history.view` protects the history JSON.
-- Financial endpoints do not rely on front-end hiding. The API requires `finance.view`, `finance.create`, or `finance.manage` as appropriate. Clinic identity updates require `clinic.manage`; after the first invoice, currency changes are rejected server-side and the blocked attempt is audited. Each invoice snapshots its currency and clinic identity so later edits do not alter the saved receipt identity.
+- Financial endpoints do not rely on front-end hiding. The API requires `finance.view`, `finance.create`, or `finance.manage` as appropriate. Clinic identity updates require `clinic.manage`. Financial currency is fixed to EGP across settings, API and database constraints; non-EGP profile updates are rejected. Migration `0007_egyptian_pound_only` stops if any historical invoice snapshot is not EGP and never silently relabels its amount. Each invoice still snapshots clinic identity so later edits do not alter the saved receipt identity.
 
 ## Audit
 
@@ -53,3 +53,8 @@
 5. Run and restore an encrypted backup from the USB drive.
 6. Check printed medical reports and financial reports for confidentiality and accuracy.
 7. Confirm clinic-specific retention, consent, access and data-protection obligations with the clinic owner.
+
+
+## Financial data integrity — EGP-only
+
+`EGP` is a system invariant, not a tenant preference. The display symbol is `ج.م.`. Do not change legacy invoice currency labels directly in SQL. If the migration detects a foreign-currency invoice, take a verified backup and reconcile it through a documented historical exchange-rate process before migrating; preserve the original amount, original currency and converted amount as an auditable record.

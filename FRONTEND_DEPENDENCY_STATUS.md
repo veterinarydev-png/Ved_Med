@@ -1,4 +1,4 @@
-# Frontend dependency installation status — Vet med 0.4.11
+# Frontend dependency installation status — Vet med 0.4.12
 
 ## Current result: blocked by build-environment network access
 
@@ -17,7 +17,7 @@ React/Vite packages were **not installed** in this environment. The TypeScript t
 - Independently parsed all 9 `.ts`/`.tsx` source files using the installed TypeScript compiler: zero syntactic diagnostics and zero missing relative imports. This validates syntax/import paths only, not semantic typing or bundling.
 - No `package-lock.json` was generated and no production `dist/` bundle exists from this attempt.
 
-## Changes in 0.4.11
+## Changes in 0.4.12
 
 - Added `npm run typecheck` (`tsc --noEmit`).
 - `npm run build` now explicitly runs the type-check before `vite build`.
@@ -57,3 +57,8 @@ Only mark this gate passed after:
 4. `apps/desktop/dist/` contains the production output.
 
 This package does **not** claim this gate passed in the current environment.
+
+
+## Currency rule in 0.4.12
+
+The clinic financial currency is now fixed to Egyptian Pound (`EGP` / `ج.م.`). The settings UI has no currency selector, the API rejects other currency codes, and database check constraints enforce EGP. The full React/Vite type-check remains unverified here because npm package installation was blocked by network access; TypeScript syntax transpilation passed.

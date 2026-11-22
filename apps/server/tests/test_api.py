@@ -928,7 +928,7 @@ def test_clinic_profile_update_is_permission_gated_and_field_audited(client, adm
         "email": "clinic@example.com",
         "address": "Belqas, Dakahlia, Egypt",
         "license_number": "VET-2026-001",
-        "currency": "usd",
+        "currency": "EGP",
     }
     denied = client.put("/api/clinic", headers=staff_headers, json=payload)
     assert denied.status_code == 403
@@ -939,7 +939,7 @@ def test_clinic_profile_update_is_permission_gated_and_field_audited(client, adm
     assert updated.json()["phone"] == payload["phone"]
     assert updated.json()["address"] == payload["address"]
     assert updated.json()["license_number"] == payload["license_number"]
-    assert updated.json()["currency"] == "USD"
+    assert updated.json()["currency"] == "EGP"
     assert updated.json()["currency_locked"] is False
 
     events = client.get("/api/audit/events?limit=100", headers=admin_headers).json()
@@ -957,13 +957,13 @@ def test_clinic_profile_rejects_invalid_email_and_keeps_existing_settings(client
     assert response.status_code == 422
     invalid_currency = {**valid, "currency": "US1"}
     assert client.put("/api/clinic", headers=admin_headers, json=invalid_currency).status_code == 422
-    for malformed_currency in ("US", "USDD", "U$D", "١٢٣", "abc-"):
+    for malformed_currency in ("US", "USDD", "U$D", "١٢٣", "abc-", "USD", "SAR", "EUR", "GBP"):
         invalid_code = {**valid, "currency": malformed_currency}
         assert client.put("/api/clinic", headers=admin_headers, json=invalid_code).status_code == 422
-    lower_currency = {**valid, "currency": "sar"}
+    lower_currency = {**valid, "currency": "egp"}
     normalized = client.put("/api/clinic", headers=admin_headers, json=lower_currency)
     assert normalized.status_code == 200
-    assert normalized.json()["currency"] == "SAR"
+    assert normalized.json()["currency"] == "EGP"
     assert client.get("/api/clinic", headers=admin_headers).json()["name"] == "Clinic Alpha"
 
 
@@ -1028,12 +1028,12 @@ def test_invoice_financial_and_clinic_identity_are_snapshotted_and_currency_cann
         "address": profile["address"], "license_number": profile["license_number"], "currency": "USD",
     }
     rejected = client.put("/api/clinic", headers=admin_headers, json=change_currency)
-    assert rejected.status_code == 409
+    assert rejected.status_code == 422
     latest = client.get("/api/clinic", headers=admin_headers).json()
     assert latest["currency"] == "EGP"
     assert latest["currency_locked"] is True
     events = client.get("/api/audit/events?limit=100", headers=admin_headers).json()
-    assert any(row["action"] == "CURRENCY_CHANGE_BLOCKED" and row["field_name"] == "currency" for row in events)
+    assert not any(row["field_name"] == "currency" and row["new_value"] == '"USD"' for row in events)
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 

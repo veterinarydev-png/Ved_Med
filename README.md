@@ -1,10 +1,12 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.11`  
+**Source version:** `0.4.12`  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
 Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams.
 
 > **Release status:** This is an implemented development source baseline, not a completed or production-certified clinic release. The backend tests pass locally, and a Windows CI workflow is now configured. However, no successful remote CI run or Windows installer has yet been observed, and real PostgreSQL/LAN/recovery acceptance has not been completed. Do not enter real patient data until the gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` are completed.
 
@@ -20,7 +22,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 - Owner/pet create, search, view, update and archive routes. Owner, pet and staff profile photos support permission-checked upload, download and deletion. Photo upload validates decoded image bytes, enforces size/dimension limits, re-encodes to strip unnecessary metadata, stores SHA-256, and supports audited replacement/deletion.
 - Clinical entry routes for vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records with monitoring observations, hospitalization, follow-ups and attachments.
 - Clinical record update/delete routes (including anesthesia records) with field-level old/new audit entries. Attachments can be uploaded, downloaded and deleted with independent permissions and backup coordination. Search can resolve owners by pet name, patient code or microchip only when the user has pet-view permission. Anesthesia monitoring can be recorded atomically with its parent record. Procedure-to-visit links are validated. Visit deletion is refused while linked clinical items remain. Timeline events and attachment upload/download enforce each module and parent-patient permission separately.
-- Editable singleton clinic identity (name, phone, email, address, license and currency) protected by `clinic.manage`, with per-field old/new audit entries. The currency is locked after the first invoice; each invoice stores its original currency so old amounts cannot be relabeled by a settings change.
+- Editable singleton clinic identity (name, phone, email, address and license) protected by `clinic.manage`, with per-field old/new audit entries. Financial currency is fixed to Egyptian Pound (EGP / ج.م.) at the API, desktop and database layers. Legacy foreign-currency invoice snapshots are never relabeled; migration `0007_egyptian_pound_only` stops for a documented reconciliation.
 - Invoices, invoice items, discounts, partial payments and refunds with server-side balance checks and PostgreSQL invoice row locking.
 - Append-only audit events with hash chaining and application/DB protection against ordinary edits/deletes.
 - Private clinic CA / HTTPS certificate generator, LocalSubnet firewall helper, database-backed readiness probe (`/health/ready`) and Windows Task Scheduler scripts for automatic API startup/restart.
@@ -29,7 +31,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 ### Desktop UI
 
 - Tauri 2 + React + TypeScript source for Windows.
-- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, finance UI with invoice currency snapshots, audit view and administrator-managed clinic identity settings with a lock after the first invoice.
+- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments and refunds, audit view and administrator-managed clinic identity settings.
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
 - Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
