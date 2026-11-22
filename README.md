@@ -1,23 +1,187 @@
-# Vet med
+# Vet med — Veterinary Clinic Management System
 
-Windows veterinary clinic management system built with Tauri 2, React, TypeScript, FastAPI, SQLAlchemy, Alembic, and PostgreSQL.
+**Source version:** `0.4.11`  
+**Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
+**Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
-## Repository status
+Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
 
-- Project source baseline: 0.4.11
-- Backend baseline tests: 53 passed
-- Python compile check: passed
-- Release-version consistency check: passed
-- Fresh SQLite migration smoke test: passed through Alembic head `0006_invoice_clinic_snapshot`
-- Frontend dependency installation, TypeScript check, desktop build, and Windows installer: pending verification
+> **Release status:** This is an implemented development source baseline, not a completed or production-certified clinic release. The backend tests pass locally, and a Windows CI workflow is now configured. However, no successful remote CI run or Windows installer has yet been observed, and real PostgreSQL/LAN/recovery acceptance has not been completed. Do not enter real patient data until the gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` are completed.
 
-**Important:** the GitHub repository bootstrap is in place, but the complete application source has not yet been imported. The clean source archive is prepared separately and must be added to the repository root as `Vet_med_0.4.11_baseline.tar.xz`. The import workflow then expands it into the tracked project tree. Do not treat this repository as the complete application until that import commit appears.
+## What is implemented
+
+### Backend and data
+
+- FastAPI + SQLAlchemy + Alembic; PostgreSQL is mandatory in production mode. SQLite is development/test only.
+- Twenty-five application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, hospitalization, follow-ups, attachments, clinic identity, invoices (including a currency snapshot), invoice items, payments and audit events.
+- Initial administrator bootstrap restricted to loopback and protected by a one-time token.
+- Argon2id password hashing, hashed opaque bearer sessions, session expiry/logout/revocation, login throttling and admin password reset.
+- Per-user `module.action` permissions checked on the API. Finance is a separate protected module. Medical report fields are omitted unless the matching view permission is present.
+- Owner/pet create, search, view, update and archive routes. Owner, pet and staff profile photos support permission-checked upload, download and deletion. Photo upload validates decoded image bytes, enforces size/dimension limits, re-encodes to strip unnecessary metadata, stores SHA-256, and supports audited replacement/deletion.
+- Clinical entry routes for vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records with monitoring observations, hospitalization, follow-ups and attachments.
+- Clinical record update/delete routes (including anesthesia records) with field-level old/new audit entries. Attachments can be uploaded, downloaded and deleted with independent permissions and backup coordination. Search can resolve owners by pet name, patient code or microchip only when the user has pet-view permission. Anesthesia monitoring can be recorded atomically with its parent record. Procedure-to-visit links are validated. Visit deletion is refused while linked clinical items remain. Timeline events and attachment upload/download enforce each module and parent-patient permission separately.
+- Editable singleton clinic identity (name, phone, email, address, license and currency) protected by `clinic.manage`, with per-field old/new audit entries. The currency is locked after the first invoice; each invoice stores its original currency so old amounts cannot be relabeled by a settings change.
+- Invoices, invoice items, discounts, partial payments and refunds with server-side balance checks and PostgreSQL invoice row locking.
+- Append-only audit events with hash chaining and application/DB protection against ordinary edits/deletes.
+- Private clinic CA / HTTPS certificate generator, LocalSubnet firewall helper, database-backed readiness probe (`/health/ready`) and Windows Task Scheduler scripts for automatic API startup/restart.
+- Encrypted USB backup using chunked AES-256-GCM streaming (VMBK02), Scrypt key derivation, SHA-256 manifests, path-safe extraction, verification, PostgreSQL dump/restore support and rollback preparation for failed restores. Older VMBK01 backups remain readable within a size cap. Local file writes coordinate with PostgreSQL backup locking.
+
+### Desktop UI
+
+- Tauri 2 + React + TypeScript source for Windows.
+- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, finance UI with invoice currency snapshots, audit view and administrator-managed clinic identity settings with a lock after the first invoice.
+- Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
+- Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
+- Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
+- WhatsApp opens a conversation only; the application does not send messages automatically.
+- Print invokes the browser/WebView print dialog and is audit-logged. Dedicated clinic-branded A4 PDF templates are still pending.
+
+## Not finished / not accepted for production
+
+- Native Windows `.exe`/NSIS installer has not been built or tested in this environment.
+- Full semantic TypeScript build and Vite bundle must be verified on a network-enabled build workstation. Run `scripts/install-desktop-deps.ps1` from the project root; it installs dependencies, creates/uses `package-lock.json`, runs `npm run typecheck`, and runs the Vite production build. The Windows packaging script calls this gate before invoking Tauri. See `FRONTEND_DEPENDENCY_STATUS.md` for the observed network blocker in the current environment.
+- PostgreSQL migrations, pg_dump/pg_restore, TLS trust, firewall behavior, multi-device concurrency and Windows ACLs need actual Windows/PostgreSQL/LAN tests.
+- In-app attachment preview, richer patient/owner timeline filters, duplicate detection/merge, consent forms and dedicated emergency workflows remain incomplete. Anesthesia has a structured record and monitoring timeline, but specialized species-specific anesthesia calculators and clinical decision support are not included.
+- English labels and full LTR QA are incomplete.
+- A4 browser print layout is present; dedicated fixed-layout PDF/financial receipt/audit export templates and release signing are incomplete.
+- Cloud backup/sync is deliberately deferred; local network operation has priority.
+- Audit hash chaining is tamper-evident, not absolute immutability against a full server/database/Windows administrator.
+
+## Repository layout
+
+```text
+Vet_med/
+├── apps/
+│   ├── server/          # FastAPI, SQLAlchemy, Alembic, tests, backup/TLS tools
+│   └── desktop/         # React + TypeScript + Tauri 2 client
+├── docs/                # Security notes and Arabic operating guide
+├── scripts/             # Windows setup, start, LAN, TLS, backup, build and tests
+├── docker-compose.yml   # PostgreSQL, bound to server loopback only
+├── .env.example
+├── README.md
+└── BUILD_STATUS.md
+```
+
+## Requirements
+
+### Server PC
+
+- Windows 10/11 64-bit.
+- Python 3.11+ (recommended 3.12+).
+- Docker Desktop with Compose, or a managed local PostgreSQL 17 installation.
+- PostgreSQL client tools (`pg_dump`, `pg_restore`) for database backup/restore.
+- Reserved LAN IP, stable local DNS name, wired Ethernet and preferably a UPS.
+
+### Client PCs / build workstation
+
+- Windows 10/11 64-bit and Microsoft Edge WebView2 Runtime.
+- Node.js 22.x + npm 10.x are required by the current frontend build scripts; the complete frontend build remains unverified until the CI/Windows build passes.
+- Rust stable with the `x86_64-pc-windows-msvc` target + Microsoft C++ Build Tools (MSVC) for Tauri Windows packaging.
+- Clinic root CA public certificate installed in the Windows trust store.
+
+## Build the Windows desktop installer
+
+On a Windows 10/11 x64 build workstation, extract the source package and double-click `START_VET_MED_BUILD.cmd`, or run this command from the project root:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\BUILD_VET_MED_ONE_CLICK.ps1 -ApiBaseUrl https://vetmed.local:8765
+```
+
+The script uses winget to install missing Node.js 22, Rust and the Microsoft C++ Build Tools workload, checks/installs the Microsoft WebView2 Runtime when needed, prepares the MSVC environment, installs/checks frontend dependencies, runs TypeScript + Vite, then builds the Tauri NSIS installer and writes a SHA-256 release manifest. Internet access is required for prerequisite/package downloads unless the dependencies are already installed; use `-Registry` for an approved npm mirror. The output is under `apps\desktop\src-tauri\target\release\bundle\nsis`.
+
+This script builds the **desktop client only**. It does not install PostgreSQL or deploy the clinic API on the server PC. The server has a separate installation and LAN/TLS acceptance process below. GitHub Actions runs the backend tests and Windows installer workflow after the source is pushed to GitHub; a workflow file being present is not proof that the remote build has passed.
+
+## Run backend tests
+
+On the development workstation, create the virtual environment and install the Python requirements, then:
+
+```powershell
+cd apps\server
+python -m pip install -r requirements-dev.txt
+$env:PYTHONPATH = (Get-Location).Path
+python -m pytest -q
+python -m compileall -q app migrations
+```
+
+Or after preparing `.venv`, run `scripts/run-tests.ps1`.
+
+## Single-PC development mode
+
+1. Run `scripts/start-dev.ps1` in one PowerShell window. It starts a loopback-only API with a development SQLite database.
+2. Run `scripts/start-desktop-dev.ps1` in a second window.
+3. Open the local Vite URL shown in the terminal (normally `http://127.0.0.1:1420`).
+4. Use **إعداد المدير لأول مرة** and the token printed by the API or stored at `apps/server/data/bootstrap.token`. The token can be viewed from the server PC with `scripts/show-bootstrap-token.ps1`.
+5. This mode is only for development. Do not share the SQLite database with other PCs or use it for live clinic records.
+
+## Prepare the local PostgreSQL server
+
+1. Copy `.env.example` to `apps/server/.env`.
+2. Replace `POSTGRES_PASSWORD` with a long random secret and put the same password into `VETMED_DATABASE_URL`. Do not commit or send this file.
+3. From the repository root run:
+
+   ```powershell
+   docker compose --env-file apps/server/.env up -d postgres
+   ```
+
+4. Run `scripts/start-server.ps1` for an interactive foreground launch. It installs the server environment, runs Alembic migrations and starts the API. It refuses SQLite in production mode.
+5. Before the LAN certificate exists, the API binds to `127.0.0.1` only. From the server PC, open the desktop Vite app locally with `VITE_API_BASE_URL=http://127.0.0.1:8765` and create the first administrator. Then create the LAN certificate and restart the API.
+
+## Enable HTTPS on the clinic LAN
+
+On the server PC, replace the example IP with the reserved server IP:
+
+```powershell
+.\scripts\create-lan-certificate.ps1 -DnsName vetmed.local -ServerIp 192.168.1.10
+```
+
+The script creates the clinic CA and server certificate, then restricts the certificate directory with Windows ACLs. The private CA key and server private key must stay on the server. For an automatic startup task, run `scripts/install-api-task.ps1` as Administrator after PostgreSQL and the `.env` file are ready. It creates a Windows Task Scheduler task that waits up to five minutes for PostgreSQL, applies migrations, and starts the API after boot, with restart-on-failure and rolling text logs under the configured data directory. The selected `-EnvFile` path is passed through to the startup task. Production installation uses only the runtime packages in `apps/server/requirements.txt`; test tools stay in `requirements-dev.txt`. Without valid server certificates the service intentionally binds to loopback only. Check `https://vetmed.local:8765/health/ready` from the server and from each client after certificate trust and DNS setup. To remove only the scheduled task (not clinic data), run `scripts/remove-api-task.ps1`.
+
+Copy only `apps/server/certs/vetmed-root-ca.crt.pem` to each client PC and install it for the appropriate Windows user:
+
+```powershell
+.\scripts\trust-vetmed-ca.ps1 -CaCertificate C:\Path\To\vetmed-root-ca.crt.pem
+```
+
+Configure DNS or the Windows hosts file so `vetmed.local` resolves to the reserved server IP. After DNS/hosts resolution and CA setup, build the client against that same DNS name (not an arbitrary IP unless the IP is also included in the certificate SAN and the installer is built with that exact API origin):
+
+```powershell
+.\scripts\build-desktop-windows.ps1 -ApiBaseUrl https://vetmed.local:8765
+```
+
+Run `scripts/allow-lan-api.ps1` as Administrator on the server to allow TCP/8765 from the local subnet on the Private profile. Keep 5432 loopback-only. Never port-forward either port to the Internet.
+
+## Encrypted USB backup and restore
+
+Create an encrypted backup:
+
+```powershell
+.\scripts\backup-to-usb.ps1 -Destination E:\VetMedBackups
+```
+
+The tool requests a passphrase of at least 16 characters. Keep the passphrase separate from the USB. Verify the file:
+
+```powershell
+.\scripts\verify-backup.ps1 -File E:\VetMedBackups\VetMed_YYYYMMDD_HHMMSS.vmbak
+```
+
+Restore is destructive. Stop the API, confirm the target DB and test on staging before touching production:
+
+```powershell
+.\scripts\restore-backup.ps1 -File E:\VetMedBackups\VetMed_YYYYMMDD_HHMMSS.vmbak -ConfirmDestructive
+```
+
+A backup is not accepted until a separate restore test has succeeded and its records, files and audit verification have been checked.
 
 ## Architecture
 
-- `apps/desktop`: React, TypeScript, Vite, Tauri 2
-- `apps/server`: FastAPI, SQLAlchemy, Alembic
-- `scripts`: Windows setup, LAN, TLS, backup, restore, and build helpers
-- `docs`: user, security, and review documentation
+```text
+Reception PC ─┐
+Doctor PC    ─┼── HTTPS / Private Clinic LAN ──> Vet med API ──> PostgreSQL (server PC only)
+Admin PC     ─┘                                      │
+                                                    ├── Protected attachments
+                                                    ├── Audit hash chain
+                                                    └── Encrypted backup / restore
+```
 
-The source import workflow verifies the archive SHA-256 before extraction. Runtime databases, bootstrap tokens, local uploads, private keys, environment files, and backups are excluded from the source snapshot.
+See `BUILD_STATUS.md`, `FRONTEND_DEPENDENCY_STATUS.md`, `docs/SECURITY_NOTES.md` and `docs/USER_GUIDE_AR.md` before deployment.

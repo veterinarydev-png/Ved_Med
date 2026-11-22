@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: vetmed-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vetmed}
+      POSTGRES_USER: ${POSTGRES_USER:-vetmed}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in apps/server/.env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - vetmed_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vetmed} -d ${POSTGRES_DB:-vetmed}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+volumes:
+  vetmed_pgdata:

@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = Path(os.getenv("VETMED_DATA_DIR", BASE_DIR / "data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+DATABASE_URL = os.getenv("VETMED_DATABASE_URL", f"sqlite:///{DATA_DIR / 'vetmed_dev.db'}")
+SESSION_TTL_HOURS = int(os.getenv("VETMED_SESSION_TTL_HOURS", "12"))
+BOOTSTRAP_TOKEN_FILE = Path(os.getenv("VETMED_BOOTSTRAP_TOKEN_FILE", DATA_DIR / "bootstrap.token"))
+BOOTSTRAP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+APP_ENV = os.getenv("VETMED_ENV", "development")
+CLINIC_NAME = os.getenv("VETMED_CLINIC_NAME", "Vet med Veterinary Clinic")
+CURRENCY = os.getenv("VETMED_CURRENCY", "EGP")
+
+# Permission keys are intentionally granular. A user receives no write or finance
+# permission unless an administrator explicitly grants it.
+PERMISSION_KEYS = [
+    f"{module}.{action}"
+    for module in (
+        "owners", "pets", "medical_history", "visits", "vitals", "diagnoses",
+        "prescriptions", "vaccinations", "diagnostics", "procedures",
+        "hospitalization", "followups", "attachments", "anesthesia", "finance", "users",
+        "permissions", "audit", "backups", "reports", "clinic",
+    )
+    for action in ("view", "create", "edit", "delete", "export", "print", "manage")
+]
+DEFAULT_USER_VIEW_PERMISSIONS = {
+    "owners.view", "pets.view", "medical_history.view", "visits.view",
+    "vitals.view", "diagnoses.view", "prescriptions.view", "vaccinations.view", "anesthesia.view",
+    "diagnostics.view", "procedures.view", "hospitalization.view", "followups.view",
+    "attachments.view", "reports.view",
+}

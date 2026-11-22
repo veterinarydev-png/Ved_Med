@@ -1,0 +1,1704 @@
+from __future__ import annotations
+
+import secrets
+import hashlib
+import os
+from io import BytesIO
+import re
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import func, or_, select, text as sql_text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+from .database import SessionLocal
+
+from .audit import append_audit, verify_audit_chain
+from .config import (
+    APP_ENV, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY, DEFAULT_USER_VIEW_PERMISSIONS,
+    PERMISSION_KEYS,
+)
+from .database import Base, engine, get_db
+from .models import (
+    AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, Diagnosis, DiagnosticTest, FollowUp, Hospitalization,
+    ClinicProfile, Invoice, InvoiceItem, LoginAttempt, Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto,
+    User, UserPermission, UserProfilePhoto, Vaccination, Visit, VitalSign,
+)
+from .schemas import (
+    AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
+    InvoiceCreate, LoginIn, MedicalHistoryIn, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
+    PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
+    VaccinationIn, VisitCreate, VisitOut, VitalIn,
+)
+from .security import (
+    get_current_user, hash_password, issue_session, login_throttled,
+    record_login_attempt, require_permission, token_digest, verify_password,
+)
+from .models import utcnow
+from .config import DATA_DIR
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    # Development uses create_all for instant local startup. Production is PostgreSQL + Alembic only.
+    if APP_ENV == "production" and engine.dialect.name != "postgresql":
+        raise RuntimeError("Production Vet med must use PostgreSQL; SQLite is single-process development only")
+    if APP_ENV != "production":
+        Base.metadata.create_all(bind=engine)
+        with engine.begin() as connection:
+            if engine.dialect.name == "sqlite":
+                connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
+                connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
+    if not BOOTSTRAP_TOKEN_FILE.exists():
+        token = secrets.token_urlsafe(36)
+        BOOTSTRAP_TOKEN_FILE.write_text(token, encoding="utf-8")
+        try:
+            BOOTSTRAP_TOKEN_FILE.chmod(0o600)
+        except OSError:
+            pass
+        print(f"Vet med one-time bootstrap token saved to: {BOOTSTRAP_TOKEN_FILE}")
+    yield
+
+
+app = FastAPI(
+    title="Vet med API", version="0.4.11", description="LAN-first veterinary clinic management API", lifespan=lifespan,
+    docs_url=None if APP_ENV == "production" else "/docs",
+    redoc_url=None if APP_ENV == "production" else "/redoc",
+    openapi_url=None if APP_ENV == "production" else "/openapi.json",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-Device-ID", "X-Bootstrap-Token"],
+)
+
+
+@app.middleware("http")
+async def record_denied_access(request: Request, call_next):
+    response = await call_next(request)
+    permission = getattr(request.state, "denied_permission", None)
+    if response.status_code == 403 and permission:
+        session_factory = getattr(request.app.state, "test_session_factory", SessionLocal)
+        db = session_factory()
+        try:
+            actor_id = getattr(request.state, "user_id", None)
+            actor = db.get(User, actor_id) if actor_id else None
+            device, ip = request_context(request)
+            append_audit(db, actor=actor, action="ACCESS_DENIED", entity_type="permission", entity_id=permission,
+                         new_value={"path": request.url.path, "method": request.method},
+                         device_id=device, ip_address=ip)
+            db.commit()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
+    return response
+
+
+def request_context(request: Request) -> tuple[str, str]:
+    device_id = request.headers.get("X-Device-ID", "unknown")[:120]
+    ip = request.client.host if request.client else "unknown"
+    return device_id, ip
+
+
+def log_event(
+    db: Session, request: Request, actor: User | None, action: str,
+    entity_type: str, entity_id: int | str | None = None,
+    field_name: str | None = None, old_value=None, new_value=None,
+) -> None:
+    device, ip = request_context(request)
+    append_audit(
+        db, actor=actor, action=action, entity_type=entity_type,
+        entity_id=entity_id, field_name=field_name, old_value=old_value,
+        new_value=new_value, device_id=device, ip_address=ip,
+    )
+
+
+def next_code(db: Session, model, field: str, prefix: str) -> str:
+    # Temporary unique value satisfies NOT NULL/UNIQUE before INSERT. Replace it
+    # after flush with a code derived from the DB-generated primary key, avoiding
+    # count()+1 collisions when several clinic PCs create records concurrently.
+    return f"{prefix}-TMP-{uuid.uuid4().hex.upper()}"
+
+
+def finalize_code(row, field: str, prefix: str) -> None:
+    setattr(row, field, f"{prefix}-{row.id:06d}")
+
+
+def ensure_pet_access(db: Session, pet_id: int) -> Pet:
+    pet = db.get(Pet, pet_id)
+    if not pet or pet.archived:
+        raise HTTPException(404, "Pet not found")
+    return pet
+
+
+def ensure_parent_pet_view(db: Session, user: User, pet_id: int) -> Pet:
+    pet = ensure_pet_access(db, pet_id)
+    if not user.is_admin and not _has_permission(db, user.id, "pets.view"):
+        raise HTTPException(403, "Pet record view permission is required")
+    return pet
+
+
+def ensure_visit_scope(db: Session, user: User, visit_id: int) -> Visit:
+    visit = db.get(Visit, visit_id)
+    if not visit:
+        raise HTTPException(404, "Visit not found")
+    ensure_parent_pet_view(db, user, visit.pet_id)
+    return visit
+
+
+def money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "vetmed-api", "version": app.version}
+
+
+@app.get("/health/ready")
+def readiness():
+    """Readiness probe: verify the configured database and local file store."""
+    session_factory = getattr(app.state, "test_session_factory", SessionLocal)
+    try:
+        with session_factory() as db:
+            db.execute(sql_text("SELECT 1"))
+        uploads = DATA_DIR / "uploads"
+        uploads.mkdir(parents=True, exist_ok=True)
+        if not uploads.is_dir() or not os.access(uploads, os.W_OK):
+            raise OSError("Local upload store is not writable")
+    except Exception:
+        raise HTTPException(503, "Vet med is not ready: database or local storage unavailable")
+    return {"status": "ready", "service": "vetmed-api", "version": app.version, "database": "reachable", "storage": "writable"}
+
+
+def _lock_clinic_profile_for_invoice_snapshot(db: Session) -> None:
+    """Serialize clinic-profile edits with invoice creation on PostgreSQL.
+
+    This preserves the first-invoice currency lock and guarantees that an
+    invoice captures one coherent clinic identity/currency snapshot even when
+    an administrator edits the profile concurrently.
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(sql_text("SELECT pg_advisory_xact_lock(812734894)"))
+
+
+def _clinic_profile_payload(db: Session) -> dict:
+    row = db.get(ClinicProfile, 1)
+    return {
+        "name": row.name if row else CLINIC_NAME,
+        "phone": row.phone if row else "",
+        "email": row.email if row else None,
+        "address": row.address if row else None,
+        "license_number": row.license_number if row else None,
+        "currency": row.currency if row else (CURRENCY or "EGP").strip().upper(),
+        "currency_locked": bool(db.scalar(select(func.count()).select_from(Invoice)) or 0),
+        "local_first": True,
+    }
+
+
+@app.get("/api/public/clinic")
+def public_clinic_info(db: Session = Depends(get_db)):
+    """Return only clinic details suitable for the unauthenticated login screen."""
+    profile = _clinic_profile_payload(db)
+    return {
+        "name": profile["name"],
+        "phone": profile["phone"],
+        "currency": profile["currency"],
+        "currency_locked": False,
+        "local_first": True,
+    }
+
+
+@app.get("/api/clinic")
+def clinic_info(user: User = Depends(require_permission("clinic.manage")), db: Session = Depends(get_db)):
+    # Private clinic identity (email/address/license) is limited to administrators
+    # and users explicitly granted the clinic-management permission.
+    return _clinic_profile_payload(db)
+
+
+@app.put("/api/clinic")
+def update_clinic_info(
+    payload: ClinicProfileUpdate, request: Request,
+    user: User = Depends(require_permission("clinic.manage")),
+    db: Session = Depends(get_db),
+):
+    _lock_clinic_profile_for_invoice_snapshot(db)
+    current = _clinic_profile_payload(db)
+    changes = payload.model_dump()
+    if changes["currency"] != current["currency"] and current["currency_locked"]:
+        log_event(db, request, user, "CURRENCY_CHANGE_BLOCKED", "clinic", 1, "currency", current["currency"], changes["currency"])
+        db.commit()
+        raise HTTPException(409, "لا يمكن تغيير العملة بعد إنشاء فواتير؛ للحفاظ على صحة جميع السجلات المالية السابقة.")
+    row = db.get(ClinicProfile, 1)
+    if row is None:
+        row = ClinicProfile(
+            id=1, name=changes["name"], phone=changes["phone"],
+            email=changes["email"], address=changes["address"],
+            license_number=changes["license_number"], currency=changes["currency"],
+            updated_by_id=user.id,
+        )
+        db.add(row)
+        db.flush()
+    else:
+        changed_fields = [field for field, value in changes.items() if current.get(field) != value]
+        for field in changed_fields:
+            setattr(row, field, changes[field])
+        if changed_fields:
+            row.updated_by_id = user.id
+    # Persist an old -> new event for every changed identity field, including
+    # the first save when the singleton row is created from environment defaults.
+    for field, value in changes.items():
+        old_value = current.get(field)
+        if old_value != value:
+            log_event(db, request, user, "UPDATE", "clinic", 1, field, old_value, value)
+    db.commit()
+    return _clinic_profile_payload(db)
+
+
+@app.post("/api/bootstrap", response_model=UserOut)
+def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_db)):
+    host = request.client.host if request.client else ""
+    if host not in {"127.0.0.1", "::1", "testclient"}:
+        raise HTTPException(403, "Bootstrap is restricted to loopback")
+    # Serialize the one-time bootstrap check on PostgreSQL so two local setup
+    # attempts cannot race and create two initial administrators.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(sql_text("SELECT pg_advisory_xact_lock(812734892)"))
+    if db.scalar(select(func.count()).select_from(User)):
+        raise HTTPException(409, "Initial administrator already exists")
+    try:
+        expected = BOOTSTRAP_TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        raise HTTPException(503, "Bootstrap token unavailable")
+    if not secrets.compare_digest(payload.token, expected):
+        raise HTTPException(403, "Invalid bootstrap token")
+    user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True)
+    db.add(user)
+    db.flush()
+    log_event(db, request, user, "BOOTSTRAP_ADMIN", "user", user.id, new_value={"username": user.username})
+    db.commit()
+    # Delete the token only after the administrator transaction has committed.
+    BOOTSTRAP_TOKEN_FILE.unlink(missing_ok=True)
+    return user
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+    _, ip = request_context(request)
+    username = payload.username.strip()
+    if login_throttled(db, username, ip):
+        record_login_attempt(db, username, ip, False)
+        db.commit()
+        raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
+    user = db.scalar(select(User).where(func.lower(User.username) == username.lower()))
+    ok = bool(user and user.is_active and verify_password(user.password_hash, payload.password))
+    record_login_attempt(db, username, ip, ok)
+    if not ok:
+        if user:
+            log_event(db, request, user, "LOGIN_FAILED", "user", user.id)
+        db.commit()
+        raise HTTPException(401, "Invalid username or password")
+    token, session = issue_session(db, user, payload.device_id)
+    log_event(db, request, user, "LOGIN", "session", session.id, new_value={"device_id": payload.device_id})
+    db.commit()
+    return {"access_token": token, "token_type": "bearer", "expires_at": session.expires_at, "user": UserOut.model_validate(user)}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    session = request.state.session
+    session.revoked_at = utcnow()
+    log_event(db, request, user, "LOGOUT", "session", session.id)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/auth/me", response_model=UserOut)
+def me(user: User = Depends(get_current_user)):
+    return user
+
+
+@app.get("/api/auth/me/permissions")
+def my_permissions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.is_admin:
+        return {"is_admin": True, "permissions": PERMISSION_KEYS}
+    rows = db.scalars(select(UserPermission).where(UserPermission.user_id == user.id, UserPermission.allowed.is_(True))).all()
+    return {"is_admin": False, "permissions": [row.permission_key for row in rows]}
+
+
+@app.get("/api/users", response_model=list[UserOut])
+def list_users(user: User = Depends(require_permission("users.view")), db: Session = Depends(get_db)):
+    users = db.scalars(select(User).order_by(User.full_name)).all()
+    photo_user_ids = set(db.scalars(select(UserProfilePhoto.user_id)).all())
+    return [UserOut.model_validate(row).model_copy(update={"photo_available": row.id in photo_user_ids}) for row in users]
+
+
+@app.post("/api/users", response_model=UserOut)
+def create_user(payload: UserCreate, request: Request, user: User = Depends(require_permission("users.create")), db: Session = Depends(get_db)):
+    if not user.is_admin:
+        request.state.denied_permission = "users.manage"
+        raise HTTPException(403, "Only an administrator can create staff accounts")
+    if db.scalar(select(User).where(func.lower(User.username) == payload.username.lower())):
+        raise HTTPException(409, "Username already exists")
+    created = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=payload.is_admin)
+    db.add(created)
+    db.flush()
+    for key in DEFAULT_USER_VIEW_PERMISSIONS:
+        db.add(UserPermission(user_id=created.id, permission_key=key, allowed=True))
+    log_event(db, request, user, "CREATE", "user", created.id, new_value={"username": created.username})
+    db.commit()
+    return created
+
+
+@app.get("/api/permissions/catalog")
+def permission_catalog(user: User = Depends(require_permission("permissions.view"))):
+    return {"permission_keys": PERMISSION_KEYS}
+
+
+@app.get("/api/users/{user_id}/permissions")
+def get_user_permissions(user_id: int, user: User = Depends(require_permission("permissions.view")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    rows = db.scalars(select(UserPermission).where(UserPermission.user_id == user_id)).all()
+    values = {key: False for key in PERMISSION_KEYS}
+    values.update({row.permission_key: row.allowed for row in rows})
+    return {"user_id": user_id, "is_admin": target.is_admin, "permissions": values}
+
+
+@app.put("/api/users/{user_id}/permissions")
+def set_user_permissions(user_id: int, permissions: list[PermissionIn], request: Request, user: User = Depends(require_permission("permissions.manage")), db: Session = Depends(get_db)):
+    if not user.is_admin:
+        raise HTTPException(403, "Only an administrator can grant or revoke permissions")
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    before = {p.permission_key: p.allowed for p in target.permissions}
+    for item in permissions:
+        if item.permission_key not in PERMISSION_KEYS:
+            raise HTTPException(422, f"Unknown permission: {item.permission_key}")
+        row = db.scalar(select(UserPermission).where(UserPermission.user_id == user_id, UserPermission.permission_key == item.permission_key))
+        if row:
+            row.allowed = item.allowed
+            row.updated_at = utcnow()
+        else:
+            db.add(UserPermission(user_id=user_id, permission_key=item.permission_key, allowed=item.allowed))
+    log_event(db, request, user, "PERMISSIONS_UPDATED", "user", user_id, old_value=before, new_value={p.permission_key: p.allowed for p in permissions})
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/api/users/{user_id}/disable")
+def disable_user(user_id: int, request: Request, user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
+    if not user.is_admin:
+        raise HTTPException(403, "Only an administrator can disable user accounts")
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(400, "You cannot disable your own active account")
+    target.is_active = False
+    db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
+    log_event(db, request, user, "USER_DISABLED", "user", user_id, old_value=True, new_value=False)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/users/{user_id}/reset-password")
+def reset_user_password(user_id: int, payload: dict, request: Request, user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
+    if not user.is_admin:
+        raise HTTPException(403, "Only an administrator can reset another user's password")
+    password = payload.get("new_password") if isinstance(payload, dict) else None
+    if not isinstance(password, str) or len(password) < 12 or len(password) > 256:
+        raise HTTPException(422, "New password must contain 12 to 256 characters")
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    target.password_hash = hash_password(password)
+    db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
+    log_event(db, request, user, "PASSWORD_RESET", "user", user_id)
+    db.commit()
+    return {"ok": True, "sessions_revoked": True}
+
+
+@app.get("/api/owners", response_model=list[OwnerOut])
+def search_owners(q: str = "", user: User = Depends(require_permission("owners.view")), db: Session = Depends(get_db)):
+    stmt = select(Owner).where(Owner.archived.is_(False))
+    if q.strip():
+        term = f"%{q.strip()}%"
+        matches = [Owner.full_name.ilike(term), Owner.phone.ilike(term), Owner.owner_code.ilike(term)]
+        # Pet-name/code searches are included only when the user can view pet files;
+        # otherwise a search must not disclose that a hidden pet or owner match exists.
+        if user.is_admin or _has_permission(db, user.id, "pets.view"):
+            pet_owner_ids = select(Pet.owner_id).where(
+                Pet.archived.is_(False),
+                or_(Pet.name.ilike(term), Pet.pet_code.ilike(term), Pet.microchip_id.ilike(term)),
+            )
+            matches.append(Owner.id.in_(pet_owner_ids))
+        stmt = stmt.where(or_(*matches))
+    return db.scalars(stmt.order_by(Owner.full_name).limit(200)).all()
+
+
+@app.post("/api/owners", response_model=OwnerOut)
+def create_owner(payload: OwnerCreate, request: Request, user: User = Depends(require_permission("owners.create")), db: Session = Depends(get_db)):
+    row = Owner(owner_code=next_code(db, Owner, "owner_code", "OWN"), **payload.model_dump())
+    db.add(row)
+    db.flush()
+    finalize_code(row, "owner_code", "OWN")
+    log_event(db, request, user, "CREATE", "owner", row.id, new_value=payload.model_dump())
+    db.commit()
+    return row
+
+
+@app.get("/api/owners/{owner_id}")
+def owner_detail(owner_id: int, request: Request, user: User = Depends(require_permission("owners.view")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner or owner.archived:
+        raise HTTPException(404, "Owner not found")
+    pets = db.scalars(select(Pet).where(Pet.owner_id == owner_id, Pet.archived.is_(False)).order_by(Pet.name)).all()
+    log_event(db, request, user, "VIEW", "owner", owner.id)
+    db.commit()
+    # Pet list is independently protected; no clinical content is exposed here.
+    phone_digits = re.sub(r"\D", "", owner.phone or "")
+    if phone_digits.startswith("00"):
+        phone_digits = phone_digits[2:]
+    elif phone_digits.startswith("0") and len(phone_digits) == 11:
+        phone_digits = "20" + phone_digits[1:]
+    whatsapp_url = f"https://wa.me/{phone_digits}" if 8 <= len(phone_digits) <= 15 else None
+    pet_rows = []
+    if user.is_admin or _has_permission(db, user.id, "pets.view"):
+        pet_rows = [PetOut.model_validate(p).model_dump(exclude={"medical_history"}) for p in pets]
+    return {"owner": OwnerOut.model_validate(owner), "pet_count": len(pets), "whatsapp_url": whatsapp_url, "pets": pet_rows}
+
+
+def _has_permission(db: Session, user_id: int, key: str) -> bool:
+    row = db.scalar(select(UserPermission).where(UserPermission.user_id == user_id, UserPermission.permission_key == key))
+    return bool(row and row.allowed)
+
+
+@app.post("/api/owners/{owner_id}/pets", response_model=PetOut)
+def create_pet(owner_id: int, payload: PetCreate, request: Request, user: User = Depends(require_permission("pets.create")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner or owner.archived:
+        raise HTTPException(404, "Owner not found")
+    if not user.is_admin and not _has_permission(db, user.id, "owners.view"):
+        raise HTTPException(403, "Owner record view permission is required")
+    row = Pet(owner_id=owner_id, pet_code=next_code(db, Pet, "pet_code", "PET"), medical_history={}, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    finalize_code(row, "pet_code", "PET")
+    log_event(db, request, user, "CREATE", "pet", row.id, new_value={"pet_code": row.pet_code, "name": row.name, "species": row.species})
+    db.commit()
+    return row
+
+
+@app.get("/api/pets/{pet_id}")
+def pet_detail(pet_id: int, request: Request, user: User = Depends(require_permission("pets.view")), db: Session = Depends(get_db)):
+    pet = ensure_pet_access(db, pet_id)
+    log_event(db, request, user, "VIEW", "pet", pet.id)
+    db.commit()
+    owner_data = OwnerOut.model_validate(pet.owner) if (user.is_admin or _has_permission(db, user.id, "owners.view")) else None
+    pet_data = PetOut.model_validate(pet).model_dump(exclude={"medical_history"})
+    if user.is_admin or _has_permission(db, user.id, "medical_history.view"):
+        pet_data["medical_history"] = pet.medical_history or {}
+    return {"pet": pet_data, "owner": owner_data}
+
+
+@app.put("/api/pets/{pet_id}/medical-history")
+def update_medical_history(pet_id: int, payload: MedicalHistoryIn, request: Request, user: User = Depends(require_permission("medical_history.edit")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    old = pet.medical_history or {}
+    pet.medical_history = payload.model_dump()
+    log_event(db, request, user, "UPDATE", "pet", pet.id, "medical_history", old, pet.medical_history)
+    db.commit()
+    return {"pet_id": pet.id, "medical_history": pet.medical_history}
+
+
+@app.post("/api/pets/{pet_id}/visits", response_model=VisitOut)
+def create_visit(pet_id: int, payload: VisitCreate, request: Request, user: User = Depends(require_permission("visits.create")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    row = Visit(visit_code=next_code(db, Visit, "visit_code", "VIS"), pet_id=pet.id, created_by=user.id, **payload.model_dump(exclude_none=True))
+    db.add(row)
+    db.flush()
+    finalize_code(row, "visit_code", "VIS")
+    log_event(db, request, user, "CREATE", "visit", row.id, new_value={"pet_id": pet.id, "chief_complaint": row.chief_complaint})
+    db.commit()
+    return row
+
+
+@app.get("/api/pets/{pet_id}/visits", response_model=list[VisitOut])
+def pet_visits(pet_id: int, request: Request, user: User = Depends(require_permission("visits.view")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    rows = db.scalars(select(Visit).where(Visit.pet_id == pet.id).order_by(Visit.visited_at.desc())).all()
+    log_event(db, request, user, "VIEW_HISTORY", "pet", pet.id)
+    db.commit()
+    return rows
+
+
+@app.post("/api/visits/{visit_id}/vitals")
+def add_vitals(visit_id: int, payload: VitalIn, request: Request, user: User = Depends(require_permission("vitals.create")), db: Session = Depends(get_db)):
+    visit = ensure_visit_scope(db, user, visit_id)
+    row = VitalSign(visit_id=visit.id, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "vital_sign", row.id, new_value=payload.model_dump())
+    db.commit()
+    return {"id": row.id, **payload.model_dump()}
+
+
+@app.post("/api/visits/{visit_id}/diagnoses")
+def add_diagnosis(visit_id: int, payload: DiagnosisIn, request: Request, user: User = Depends(require_permission("diagnoses.create")), db: Session = Depends(get_db)):
+    ensure_visit_scope(db, user, visit_id)
+    row = Diagnosis(visit_id=visit_id, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "diagnosis", row.id, new_value=payload.model_dump())
+    db.commit()
+    return {"id": row.id, **payload.model_dump()}
+
+
+@app.post("/api/visits/{visit_id}/prescriptions")
+def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, user: User = Depends(require_permission("prescriptions.create")), db: Session = Depends(get_db)):
+    ensure_visit_scope(db, user, visit_id)
+    row = Prescription(visit_id=visit_id, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "prescription", row.id, new_value=payload.model_dump())
+    db.commit()
+    return {"id": row.id, **payload.model_dump()}
+
+
+@app.post("/api/pets/{pet_id}/vaccinations")
+def add_vaccination(pet_id: int, payload: VaccinationIn, request: Request, user: User = Depends(require_permission("vaccinations.create")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    row = Vaccination(pet_id=pet.id, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "vaccination", row.id, new_value=payload.model_dump())
+    db.commit()
+    return {"id": row.id, "pet_id": pet.id, **payload.model_dump(mode="json")}
+
+
+@app.post("/api/pets/{pet_id}/followups")
+def add_followup(pet_id: int, payload: FollowUpIn, request: Request, user: User = Depends(require_permission("followups.create")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    if payload.visit_id:
+        visit = db.get(Visit, payload.visit_id)
+        if not visit or visit.pet_id != pet.id:
+            raise HTTPException(422, "Follow-up visit does not belong to this pet")
+    row = FollowUp(pet_id=pet.id, created_by=user.id, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "followup", row.id, new_value=payload.model_dump())
+    db.commit()
+    return {"id": row.id, "pet_id": pet.id, "due_at": row.due_at, "description": row.description, "status": row.status}
+
+
+@app.get("/api/finance/invoices")
+def list_invoices(owner_id: int | None = None, user: User = Depends(require_permission("finance.view")), db: Session = Depends(get_db)):
+    stmt = select(Invoice, Owner.full_name, Pet.name, Visit.visit_code).join(Owner, Owner.id == Invoice.owner_id).join(Visit, Visit.id == Invoice.visit_id).join(Pet, Pet.id == Visit.pet_id)
+    if owner_id is not None:
+        stmt = stmt.where(Invoice.owner_id == owner_id)
+    records = db.execute(stmt.order_by(Invoice.created_at.desc()).limit(200)).all()
+    result = []
+    for invoice, owner_name, pet_name, visit_code in records:
+        paid, total = _invoice_balances(db, invoice)
+        result.append({"id": invoice.id, "invoice_code": invoice.invoice_code, "owner_id": invoice.owner_id,
+                       "owner_name": owner_name, "pet_name": pet_name, "visit_code": visit_code,
+                       "currency": invoice.currency,
+                       "subtotal": str(invoice.subtotal), "discount": str(invoice.discount),
+                       "total": str(total), "paid": str(paid), "outstanding": str(total - paid),
+                       "status": invoice.status, "created_at": invoice.created_at})
+    return result
+
+
+@app.post("/api/finance/invoices")
+def create_invoice(payload: InvoiceCreate, request: Request, user: User = Depends(require_permission("finance.create")), db: Session = Depends(get_db)):
+    visit = db.get(Visit, payload.visit_id)
+    if not visit:
+        raise HTTPException(404, "Visit not found")
+    pet = db.get(Pet, visit.pet_id)
+    if not pet or not db.get(Owner, pet.owner_id):
+        raise HTTPException(409, "Invoice parent records are unavailable")
+    subtotal = money(sum((money(item.quantity * item.unit_price) for item in payload.items), Decimal("0")))
+    discount = money(payload.discount)
+    if discount > subtotal:
+        raise HTTPException(422, "Discount cannot exceed subtotal")
+    total = money(subtotal - discount)
+    _lock_clinic_profile_for_invoice_snapshot(db)
+    clinic_snapshot = _clinic_profile_payload(db)
+    invoice = Invoice(
+        invoice_code=next_code(db, Invoice, "invoice_code", "INV"), visit_id=visit.id,
+        owner_id=pet.owner_id, subtotal=subtotal, discount=discount, total=total,
+        currency=clinic_snapshot["currency"], clinic_name=clinic_snapshot["name"],
+        clinic_phone=clinic_snapshot["phone"], clinic_email=clinic_snapshot["email"],
+        clinic_address=clinic_snapshot["address"], clinic_license_number=clinic_snapshot["license_number"],
+        status="unpaid",
+    )
+    db.add(invoice)
+    db.flush()
+    finalize_code(invoice, "invoice_code", "INV")
+    for item in payload.items:
+        db.add(InvoiceItem(invoice_id=invoice.id, description=item.description, quantity=item.quantity, unit_price=item.unit_price, line_total=money(item.quantity * item.unit_price)))
+    log_event(db, request, user, "CREATE", "invoice", invoice.id, new_value={"visit_id": visit.id, "total": str(total)})
+    db.commit()
+    return {"id": invoice.id, "invoice_code": invoice.invoice_code, "subtotal": str(subtotal), "discount": str(discount), "total": str(total), "currency": invoice.currency, "status": invoice.status}
+
+
+def _invoice_balances(db: Session, invoice: Invoice) -> tuple[Decimal, Decimal]:
+    paid = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.invoice_id == invoice.id, Payment.kind == "payment")) or Decimal("0")
+    refunded = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.invoice_id == invoice.id, Payment.kind == "refund")) or Decimal("0")
+    return money(Decimal(paid) - Decimal(refunded)), money(Decimal(invoice.total))
+
+
+@app.get("/api/finance/invoices/{invoice_id}")
+def invoice_detail(invoice_id: int, request: Request, user: User = Depends(require_permission("finance.view")), db: Session = Depends(get_db)):
+    invoice = db.execute(
+        select(Invoice).where(Invoice.id == invoice_id)
+        .options(joinedload(Invoice.items), joinedload(Invoice.payments))
+    ).unique().scalar_one_or_none()
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    owner = db.get(Owner, invoice.owner_id)
+    visit = db.get(Visit, invoice.visit_id)
+    pet = db.get(Pet, visit.pet_id) if visit else None
+    if not owner or not visit or not pet:
+        raise HTTPException(409, "Invoice parent records are unavailable")
+    paid, total = _invoice_balances(db, invoice)
+    log_event(db, request, user, "VIEW_FINANCIAL_DETAIL", "invoice", invoice.id)
+    db.commit()
+    return {
+        "id": invoice.id, "invoice_code": invoice.invoice_code,
+        "owner_id": owner.id, "owner_name": owner.full_name, "owner_phone": owner.phone,
+        "pet_id": pet.id, "pet_name": pet.name, "pet_species": pet.species,
+        "visit_id": visit.id, "visit_code": visit.visit_code,
+        "created_at": invoice.created_at, "currency": invoice.currency,
+        "clinic_name": invoice.clinic_name, "clinic_phone": invoice.clinic_phone,
+        "clinic_email": invoice.clinic_email, "clinic_address": invoice.clinic_address,
+        "clinic_license_number": invoice.clinic_license_number,
+        "subtotal": str(invoice.subtotal), "discount": str(invoice.discount), "total": str(total), "paid": str(paid),
+        "outstanding": str(total - paid), "status": invoice.status,
+        "items": [{"id": row.id, "description": row.description, "quantity": str(row.quantity),
+                   "unit_price": str(row.unit_price), "line_total": str(row.line_total)} for row in invoice.items],
+        "payments": [{"id": row.id, "amount": str(row.amount), "method": row.method,
+                      "reference": row.reference, "kind": row.kind, "paid_at": row.paid_at,
+                      "created_by": row.created_by} for row in sorted(invoice.payments, key=lambda item: item.paid_at)],
+    }
+
+
+@app.post("/api/finance/invoices/{invoice_id}/print")
+def log_invoice_print(invoice_id: int, request: Request, user: User = Depends(require_permission("finance.print")), db: Session = Depends(get_db)):
+    invoice = db.get(Invoice, invoice_id)
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    log_event(db, request, user, "PRINT", "invoice", invoice.id)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/finance/invoices/{invoice_id}/payments")
+def add_payment(invoice_id: int, payload: PaymentIn, request: Request, user: User = Depends(require_permission("finance.create")), db: Session = Depends(get_db)):
+    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    paid, total = _invoice_balances(db, invoice)
+    amount = money(payload.amount)
+    if amount <= 0:
+        raise HTTPException(422, "Payment must be at least 0.01 after currency rounding")
+    if paid + amount > total:
+        raise HTTPException(422, "Payment exceeds outstanding balance")
+    row = Payment(invoice_id=invoice.id, amount=amount, method=payload.method, reference=payload.reference, kind="payment", created_by=user.id)
+    db.add(row)
+    new_paid = paid + amount
+    invoice.status = "paid" if new_paid == total else "partial"
+    log_event(db, request, user, "PAYMENT", "invoice", invoice.id, old_value={"paid": str(paid), "status": "unpaid" if paid == 0 else "partial"}, new_value={"paid": str(new_paid), "status": invoice.status, "amount": str(amount)})
+    db.commit()
+    return {"payment_id": row.id, "paid": str(new_paid), "outstanding": str(total - new_paid), "status": invoice.status}
+
+
+@app.post("/api/finance/invoices/{invoice_id}/refunds")
+def refund_payment(invoice_id: int, payload: RefundIn, request: Request, user: User = Depends(require_permission("finance.manage")), db: Session = Depends(get_db)):
+    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    paid, total = _invoice_balances(db, invoice)
+    amount = money(payload.amount)
+    if amount <= 0:
+        raise HTTPException(422, "Refund must be at least 0.01 after currency rounding")
+    if amount > paid:
+        raise HTTPException(422, "Refund exceeds net paid amount")
+    row = Payment(invoice_id=invoice.id, amount=amount, method=payload.method, reference=payload.reference, kind="refund", created_by=user.id)
+    db.add(row)
+    net = paid - amount
+    invoice.status = "refunded" if net == 0 and paid == total else ("unpaid" if net == 0 else "partial" if net < total else "paid")
+    log_event(db, request, user, "REFUND", "invoice", invoice.id, old_value={"net_paid": str(paid)}, new_value={"net_paid": str(net), "refund": str(amount)})
+    db.commit()
+    return {"refund_id": row.id, "net_paid": str(net), "outstanding": str(total - net), "status": invoice.status}
+
+
+@app.put("/api/owners/{owner_id}")
+def update_owner(owner_id: int, payload: OwnerCreate, request: Request, user: User = Depends(require_permission("owners.edit")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner or owner.archived:
+        raise HTTPException(404, "Owner not found")
+    if not user.is_admin and not _has_permission(db, user.id, "owners.view"):
+        raise HTTPException(403, "Owner record view permission is required")
+    for key, value in payload.model_dump().items():
+        old_value = getattr(owner, key)
+        if old_value != value:
+            setattr(owner, key, value)
+            log_event(db, request, user, "UPDATE", "owner", owner.id,
+                      field_name=key, old_value=old_value, new_value=value)
+    db.commit()
+    return OwnerOut.model_validate(owner)
+
+
+@app.post("/api/owners/{owner_id}/archive")
+def archive_owner(owner_id: int, request: Request, user: User = Depends(require_permission("owners.delete")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner:
+        raise HTTPException(404, "Owner not found")
+    if not user.is_admin and not _has_permission(db, user.id, "owners.view"):
+        raise HTTPException(403, "Owner record view permission is required")
+    owner.archived = True
+    for pet in owner.pets:
+        pet.archived = True
+    log_event(db, request, user, "ARCHIVE", "owner", owner.id, old_value=False, new_value=True)
+    db.commit()
+    return {"ok": True}
+
+
+@app.put("/api/pets/{pet_id}")
+def update_pet(pet_id: int, payload: PetCreate, request: Request, user: User = Depends(require_permission("pets.edit")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    for key, value in payload.model_dump().items():
+        old_value = getattr(pet, key)
+        if old_value != value:
+            setattr(pet, key, value)
+            log_event(db, request, user, "UPDATE", "pet", pet.id,
+                      field_name=key, old_value=old_value, new_value=value)
+    db.commit()
+    # pets.edit does not imply permission to read the private medical history.
+    return PetOut.model_validate(pet).model_dump(exclude={"medical_history"})
+
+
+@app.post("/api/pets/{pet_id}/archive")
+def archive_pet(pet_id: int, request: Request, user: User = Depends(require_permission("pets.delete")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    pet.archived = True
+    log_event(db, request, user, "ARCHIVE", "pet", pet.id, old_value=False, new_value=True)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/visits/{visit_id}/diagnostic-tests")
+def add_diagnostic_test(visit_id: int, payload: DiagnosticTestIn, request: Request, user: User = Depends(require_permission("diagnostics.create")), db: Session = Depends(get_db)):
+    ensure_visit_scope(db, user, visit_id)
+    data = payload.model_dump(exclude_none=True)
+    row = DiagnosticTest(visit_id=visit_id, **data)
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "diagnostic_test", row.id, new_value=data)
+    db.commit()
+    return {"id": row.id, **data}
+
+
+@app.post("/api/visits/{visit_id}/procedures")
+def add_procedure(visit_id: int, payload: ProcedureIn, request: Request, user: User = Depends(require_permission("procedures.create")), db: Session = Depends(get_db)):
+    ensure_visit_scope(db, user, visit_id)
+    data = payload.model_dump(exclude_none=True)
+    row = ProcedureRecord(visit_id=visit_id, **data)
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "procedure", row.id, new_value=data)
+    db.commit()
+    return {"id": row.id, **data}
+
+
+@app.get("/api/visits/{visit_id}/anesthesia", response_model=list[AnesthesiaRecordOut])
+def list_anesthesia_records(visit_id: int, request: Request, user: User = Depends(require_permission("anesthesia.view")), db: Session = Depends(get_db)):
+    visit = ensure_visit_scope(db, user, visit_id)
+    records = db.scalars(select(AnesthesiaRecord).where(AnesthesiaRecord.visit_id == visit.id).order_by(AnesthesiaRecord.created_at.desc())).all()
+    output = []
+    for record in records:
+        payload = AnesthesiaRecordOut.model_validate(record)
+        payload.observations = db.scalars(select(AnesthesiaObservation).where(AnesthesiaObservation.anesthesia_record_id == record.id).order_by(AnesthesiaObservation.recorded_at.asc())).all()
+        output.append(payload)
+    log_event(db, request, user, "VIEW_ANESTHESIA", "visit", visit.id)
+    db.commit()
+    return output
+
+
+@app.post("/api/visits/{visit_id}/anesthesia", response_model=AnesthesiaRecordOut)
+def create_anesthesia_record(visit_id: int, payload: AnesthesiaRecordCreateIn, request: Request, user: User = Depends(require_permission("anesthesia.create")), db: Session = Depends(get_db)):
+    visit = ensure_visit_scope(db, user, visit_id)
+    if payload.procedure_id is not None:
+        procedure = db.get(ProcedureRecord, payload.procedure_id)
+        if not procedure or procedure.visit_id != visit.id:
+            raise HTTPException(422, "The selected procedure does not belong to this visit")
+    record_data = payload.model_dump(exclude={"initial_observation"})
+    row = AnesthesiaRecord(visit_id=visit.id, created_by=user.id, **record_data)
+    db.add(row)
+    try:
+        db.flush()
+        log_event(db, request, user, "CREATE", "anesthesia_record", row.id, new_value=payload.model_dump(mode="json", exclude={"initial_observation"}))
+        if payload.initial_observation is not None:
+            observation_data = payload.initial_observation.model_dump(exclude_unset=True)
+            observation = AnesthesiaObservation(anesthesia_record_id=row.id, recorded_by=user.id, **observation_data)
+            db.add(observation)
+            db.flush()
+            log_event(db, request, user, "CREATE", "anesthesia_observation", observation.id,
+                      new_value=payload.initial_observation.model_dump(mode="json", exclude_unset=True))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An anesthesia record may already exist for this procedure")
+    db.refresh(row)
+    result = AnesthesiaRecordOut.model_validate(row)
+    result.observations = db.scalars(select(AnesthesiaObservation).where(AnesthesiaObservation.anesthesia_record_id == row.id).order_by(AnesthesiaObservation.recorded_at.asc())).all()
+    return result
+
+
+@app.post("/api/anesthesia/{record_id}/observations")
+def add_anesthesia_observation(record_id: int, payload: AnesthesiaObservationIn, request: Request, user: User = Depends(require_permission("anesthesia.create")), db: Session = Depends(get_db)):
+    record = db.get(AnesthesiaRecord, record_id)
+    if not record:
+        raise HTTPException(404, "Anesthesia record not found")
+    ensure_visit_scope(db, user, record.visit_id)
+    row = AnesthesiaObservation(anesthesia_record_id=record.id, recorded_by=user.id, **payload.model_dump())
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "CREATE", "anesthesia_observation", row.id, new_value=payload.model_dump(mode="json"))
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "anesthesia_record_id": row.anesthesia_record_id, "recorded_at": row.recorded_at}
+
+
+@app.put("/api/anesthesia/{record_id}")
+def update_anesthesia_record(record_id: int, payload: AnesthesiaRecordIn, request: Request, user: User = Depends(require_permission("anesthesia.edit")), db: Session = Depends(get_db)):
+    row = db.get(AnesthesiaRecord, record_id)
+    if not row:
+        raise HTTPException(404, "Anesthesia record not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    if payload.procedure_id is not None:
+        procedure = db.get(ProcedureRecord, payload.procedure_id)
+        if not procedure or procedure.visit_id != row.visit_id:
+            raise HTTPException(422, "The selected procedure does not belong to this visit")
+    _update_record_fields(db, request, user, row, "anesthesia_record", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "anesthesia_record_id": row.id}
+
+
+@app.delete("/api/anesthesia/{record_id}")
+def delete_anesthesia_record(record_id: int, request: Request, user: User = Depends(require_permission("anesthesia.delete")), db: Session = Depends(get_db)):
+    row = db.get(AnesthesiaRecord, record_id)
+    if not row:
+        raise HTTPException(404, "Anesthesia record not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    observations = db.scalars(select(AnesthesiaObservation).where(AnesthesiaObservation.anesthesia_record_id == row.id)).all()
+    snapshot = {column.name: getattr(row, column.name) for column in row.__table__.columns if column.name != "id"}
+    log_event(db, request, user, "DELETE", "anesthesia_record", row.id, old_value=snapshot)
+    for observation in observations:
+        db.delete(observation)
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
+
+
+@app.put("/api/anesthesia-observations/{observation_id}")
+def update_anesthesia_observation(observation_id: int, payload: AnesthesiaObservationIn, request: Request, user: User = Depends(require_permission("anesthesia.edit")), db: Session = Depends(get_db)):
+    row = db.get(AnesthesiaObservation, observation_id)
+    if not row:
+        raise HTTPException(404, "Anesthesia observation not found")
+    record = db.get(AnesthesiaRecord, row.anesthesia_record_id)
+    if not record:
+        raise HTTPException(404, "Parent anesthesia record not found")
+    ensure_visit_scope(db, user, record.visit_id)
+    _update_record_fields(db, request, user, row, "anesthesia_observation", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "observation_id": row.id}
+
+
+@app.delete("/api/anesthesia-observations/{observation_id}")
+def delete_anesthesia_observation(observation_id: int, request: Request, user: User = Depends(require_permission("anesthesia.delete")), db: Session = Depends(get_db)):
+    row = db.get(AnesthesiaObservation, observation_id)
+    if not row:
+        raise HTTPException(404, "Anesthesia observation not found")
+    record = db.get(AnesthesiaRecord, row.anesthesia_record_id)
+    if not record:
+        raise HTTPException(404, "Parent anesthesia record not found")
+    ensure_visit_scope(db, user, record.visit_id)
+    _delete_record(db, request, user, row, "anesthesia_observation")
+    return {"ok": True}
+
+
+@app.post("/api/pets/{pet_id}/hospitalizations")
+def admit_pet(pet_id: int, payload: HospitalizationIn, request: Request, user: User = Depends(require_permission("hospitalization.create")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    data = payload.model_dump(exclude_none=True)
+    row = Hospitalization(pet_id=pet.id, created_by=user.id, **data)
+    db.add(row)
+    db.flush()
+    log_event(db, request, user, "ADMIT", "hospitalization", row.id, new_value=data)
+    db.commit()
+    return {"id": row.id, "pet_id": pet.id, "status": row.status}
+
+
+@app.post("/api/hospitalizations/{hospitalization_id}/discharge")
+def discharge_pet(hospitalization_id: int, payload: DischargeIn, request: Request, user: User = Depends(require_permission("hospitalization.edit")), db: Session = Depends(get_db)):
+    row = db.get(Hospitalization, hospitalization_id)
+    if not row or row.status != "admitted":
+        raise HTTPException(404, "Active hospitalization not found")
+    ensure_parent_pet_view(db, user, row.pet_id)
+    row.status = "discharged"
+    row.discharged_at = utcnow()
+    row.discharge_notes = (payload.discharge_notes or "")[:10000]
+    log_event(db, request, user, "DISCHARGE", "hospitalization", row.id, old_value="admitted", new_value="discharged")
+    db.commit()
+    return {"ok": True, "status": row.status, "discharged_at": row.discharged_at}
+
+
+def _lock_file_storage_for_backup(db: Session) -> None:
+    """Coordinate local-file changes with the exclusive PostgreSQL backup lock."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(sql_text("SELECT pg_advisory_xact_lock_shared(812734893)"))
+
+
+PROFILE_IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+MAX_PROFILE_IMAGE_SIZE = 5 * 1024 * 1024
+
+
+def _validate_profile_image(file: UploadFile, content: bytes) -> tuple[str, str, bytes]:
+    suffix = Path(file.filename or "").suffix.lower()
+    expected_type = PROFILE_IMAGE_TYPES.get(suffix)
+    if expected_type is None:
+        raise HTTPException(415, "Profile image must be JPG, PNG or WebP")
+    if not content or len(content) > MAX_PROFILE_IMAGE_SIZE:
+        raise HTTPException(413, "Profile image is empty or exceeds 5 MB")
+    if file.content_type and file.content_type not in {expected_type, "application/octet-stream"}:
+        raise HTTPException(415, "Image content type does not match extension")
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(BytesIO(content)) as probe:
+            detected = probe.format
+            width, height = probe.size
+            if width < 1 or height < 1 or width * height > 30_000_000:
+                raise HTTPException(413, "Image dimensions are too large")
+            probe.verify()
+        expected_format = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}[suffix]
+        if detected != expected_format:
+            raise HTTPException(415, "Image bytes do not match the selected format")
+        with Image.open(BytesIO(content)) as source:
+            image = ImageOps.exif_transpose(source)
+            if expected_format == "JPEG":
+                image = image.convert("RGB")
+            elif expected_format == "PNG" and image.mode not in {"RGB", "RGBA", "L", "LA"}:
+                image = image.convert("RGBA")
+            output = BytesIO()
+            if expected_format == "JPEG":
+                image.save(output, format="JPEG", quality=88, optimize=True)
+            elif expected_format == "WEBP":
+                image.save(output, format="WEBP", quality=88, method=4)
+            else:
+                image.save(output, format="PNG", optimize=True)
+            clean = output.getvalue()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(415, "Image could not be decoded safely") from exc
+    if not clean or len(clean) > MAX_PROFILE_IMAGE_SIZE:
+        raise HTTPException(413, "Processed image exceeds 5 MB")
+    return suffix, expected_type, clean
+
+async def _store_profile_photo(
+    *, file: UploadFile, owner_id: int | None, pet_id: int | None,
+    request: Request, user: User, db: Session,
+) -> dict:
+    content = await file.read(MAX_PROFILE_IMAGE_SIZE + 1)
+    suffix, content_type, content = _validate_profile_image(file, content)
+    _lock_file_storage_for_backup(db)
+    upload_dir = DATA_DIR / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    stored = f"profile-{uuid.uuid4().hex}{suffix}"
+    destination = upload_dir / stored
+    destination.write_bytes(content)
+    digest = hashlib.sha256(content).hexdigest()
+    query = select(ProfilePhoto).where(ProfilePhoto.owner_id == owner_id) if owner_id is not None else select(ProfilePhoto).where(ProfilePhoto.pet_id == pet_id)
+    existing = db.scalar(query.with_for_update())
+    old_stored = existing.stored_name if existing else None
+    try:
+        if existing:
+            old_value = {"sha256": existing.sha256, "size_bytes": existing.size_bytes}
+            existing.stored_name = stored
+            existing.content_type = content_type
+            existing.size_bytes = len(content)
+            existing.sha256 = digest
+            existing.uploaded_by = user.id
+            existing.uploaded_at = utcnow()
+            photo = existing
+            action = "UPDATE_PROFILE_PHOTO"
+        else:
+            photo = ProfilePhoto(owner_id=owner_id, pet_id=pet_id, stored_name=stored, content_type=content_type, size_bytes=len(content), sha256=digest, uploaded_by=user.id)
+            db.add(photo)
+            db.flush()
+            old_value = None
+            action = "UPLOAD_PROFILE_PHOTO"
+        log_event(db, request, user, action, "profile_photo", photo.id, old_value=old_value, new_value={"sha256": digest, "size_bytes": len(content), "content_type": content_type})
+        db.commit()
+    except Exception:
+        db.rollback()
+        destination.unlink(missing_ok=True)
+        raise
+    if old_stored and old_stored != stored:
+        old_path = upload_dir / old_stored
+        if old_path.parent.resolve() == upload_dir.resolve():
+            old_path.unlink(missing_ok=True)
+    return {"id": photo.id, "sha256": digest, "size_bytes": len(content), "content_type": content_type}
+
+
+async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: Request, actor: User, db: Session) -> dict:
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if not actor.is_admin:
+        request.state.denied_permission = "users.manage"
+        raise HTTPException(403, "Only an administrator can manage staff profile photos")
+    content = await file.read(MAX_PROFILE_IMAGE_SIZE + 1)
+    suffix, content_type, clean = _validate_profile_image(file, content)
+    _lock_file_storage_for_backup(db)
+    upload_dir = DATA_DIR / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    stored = f"user-profile-{uuid.uuid4().hex}{suffix}"
+    destination = upload_dir / stored
+    destination.write_bytes(clean)
+    digest = hashlib.sha256(clean).hexdigest()
+    existing = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id).with_for_update())
+    old_stored = existing.stored_name if existing else None
+    try:
+        if existing:
+            old_value = {"sha256": existing.sha256, "size_bytes": existing.size_bytes}
+            existing.stored_name = stored
+            existing.content_type = content_type
+            existing.size_bytes = len(clean)
+            existing.sha256 = digest
+            existing.uploaded_at = utcnow()
+            existing.uploaded_by = actor.id
+            photo = existing
+            action = "UPDATE_USER_PROFILE_PHOTO"
+        else:
+            old_value = None
+            photo = UserProfilePhoto(user_id=target.id, stored_name=stored, content_type=content_type,
+                                     size_bytes=len(clean), sha256=digest, uploaded_by=actor.id)
+            db.add(photo)
+            db.flush()
+            action = "UPLOAD_USER_PROFILE_PHOTO"
+        log_event(db, request, actor, action, "user_profile_photo", target.id, old_value=old_value,
+                  new_value={"sha256": digest, "size_bytes": len(clean), "content_type": content_type})
+        db.commit()
+    except Exception:
+        db.rollback()
+        destination.unlink(missing_ok=True)
+        raise
+    if old_stored and old_stored != stored:
+        old_path = upload_dir / old_stored
+        if old_path.parent.resolve() == upload_dir.resolve():
+            old_path.unlink(missing_ok=True)
+    return {"id": photo.id, "user_id": target.id, "sha256": digest, "size_bytes": len(clean), "content_type": content_type}
+
+
+@app.post("/api/users/{user_id}/photo")
+async def upload_user_photo(user_id: int, request: Request, file: UploadFile = File(...),
+    user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
+    return await _store_user_profile_photo(user_id=user_id, file=file, request=request, actor=user, db=db)
+
+
+@app.get("/api/users/{user_id}/photo")
+def download_user_photo(user_id: int, request: Request, user: User = Depends(require_permission("users.view")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    photo = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id))
+    if not photo:
+        raise HTTPException(404, "User photo not found")
+    path = DATA_DIR / "uploads" / photo.stored_name
+    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
+        raise HTTPException(404, "User profile image file missing")
+    log_event(db, request, user, "VIEW_USER_PROFILE_PHOTO", "user", target.id)
+    db.commit()
+    return FileResponse(path, media_type=photo.content_type, filename=f"user-{target.id}-photo{path.suffix}")
+
+
+@app.delete("/api/users/{user_id}/photo")
+def delete_user_photo(user_id: int, request: Request, user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
+    if not user.is_admin:
+        request.state.denied_permission = "users.manage"
+        raise HTTPException(403, "Only an administrator can manage staff profile photos")
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    photo = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id).with_for_update())
+    if not photo:
+        raise HTTPException(404, "User photo not found")
+    stored = photo.stored_name
+    _lock_file_storage_for_backup(db)
+    log_event(db, request, user, "DELETE_USER_PROFILE_PHOTO", "user", target.id,
+              old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
+    db.delete(photo)
+    db.commit()
+    photo_path = DATA_DIR / "uploads" / stored
+    if photo_path.parent.resolve() == (DATA_DIR / "uploads").resolve():
+        photo_path.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.post("/api/owners/{owner_id}/photo")
+async def upload_owner_photo(owner_id: int, request: Request, file: UploadFile = File(...),
+    user: User = Depends(require_permission("attachments.create")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner or owner.archived:
+        raise HTTPException(404, "Owner not found")
+    if not user.is_admin and not _has_permission(db, user.id, "owners.edit"):
+        request.state.denied_permission = "owners.edit"
+        raise HTTPException(403, "Owner edit permission is required")
+    return await _store_profile_photo(file=file, owner_id=owner.id, pet_id=None, request=request, user=user, db=db)
+
+
+@app.get("/api/owners/{owner_id}/photo")
+def download_owner_photo(owner_id: int, request: Request, user: User = Depends(require_permission("owners.view")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner or owner.archived:
+        raise HTTPException(404, "Owner not found")
+    if not user.is_admin and not _has_permission(db, user.id, "attachments.view"):
+        request.state.denied_permission = "attachments.view"
+        raise HTTPException(403, "Attachment view permission is required")
+    photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.owner_id == owner.id))
+    if not photo:
+        raise HTTPException(404, "Owner photo not found")
+    path = DATA_DIR / "uploads" / photo.stored_name
+    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
+        raise HTTPException(404, "Profile image file missing")
+    log_event(db, request, user, "VIEW_PROFILE_PHOTO", "owner", owner.id)
+    db.commit()
+    return FileResponse(path, media_type=photo.content_type, filename=f"owner-{owner.id}-photo{path.suffix}")
+
+
+@app.post("/api/pets/{pet_id}/photo")
+async def upload_pet_photo(pet_id: int, request: Request, file: UploadFile = File(...),
+    user: User = Depends(require_permission("attachments.create")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    if not user.is_admin and not _has_permission(db, user.id, "pets.edit"):
+        request.state.denied_permission = "pets.edit"
+        raise HTTPException(403, "Pet edit permission is required")
+    return await _store_profile_photo(file=file, owner_id=None, pet_id=pet.id, request=request, user=user, db=db)
+
+
+@app.get("/api/pets/{pet_id}/photo")
+def download_pet_photo(pet_id: int, request: Request, user: User = Depends(require_permission("pets.view")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    if not user.is_admin and not _has_permission(db, user.id, "attachments.view"):
+        request.state.denied_permission = "attachments.view"
+        raise HTTPException(403, "Attachment view permission is required")
+    photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.pet_id == pet.id))
+    if not photo:
+        raise HTTPException(404, "Pet photo not found")
+    path = DATA_DIR / "uploads" / photo.stored_name
+    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
+        raise HTTPException(404, "Profile image file missing")
+    log_event(db, request, user, "VIEW_PROFILE_PHOTO", "pet", pet.id)
+    db.commit()
+    return FileResponse(path, media_type=photo.content_type, filename=f"pet-{pet.id}-photo{path.suffix}")
+
+
+ALLOWED_ATTACHMENT_TYPES = {
+    ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".png": "image/png", ".webp": "image/webp", ".txt": "text/plain", ".csv": "text/csv",
+}
+MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024
+
+
+def _delete_entity_profile_photo(*, photo: ProfilePhoto, entity_type: str, entity_id: int,
+                                  request: Request, user: User, db: Session) -> dict:
+    stored = photo.stored_name
+    _lock_file_storage_for_backup(db)
+    log_event(db, request, user, "DELETE_PROFILE_PHOTO", entity_type, entity_id,
+              old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
+    db.delete(photo)
+    db.commit()
+    path = DATA_DIR / "uploads" / stored
+    if path.parent.resolve() == (DATA_DIR / "uploads").resolve():
+        path.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.delete("/api/owners/{owner_id}/photo")
+def delete_owner_photo(owner_id: int, request: Request,
+    user: User = Depends(require_permission("attachments.delete")), db: Session = Depends(get_db)):
+    owner = db.get(Owner, owner_id)
+    if not owner or owner.archived:
+        raise HTTPException(404, "Owner not found")
+    if not user.is_admin and not _has_permission(db, user.id, "owners.edit"):
+        request.state.denied_permission = "owners.edit"
+        raise HTTPException(403, "Owner edit permission is required")
+    photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.owner_id == owner.id).with_for_update())
+    if not photo:
+        raise HTTPException(404, "Owner photo not found")
+    return _delete_entity_profile_photo(photo=photo, entity_type="owner", entity_id=owner.id,
+                                        request=request, user=user, db=db)
+
+
+@app.delete("/api/pets/{pet_id}/photo")
+def delete_pet_photo(pet_id: int, request: Request,
+    user: User = Depends(require_permission("attachments.delete")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    if not user.is_admin and not _has_permission(db, user.id, "pets.edit"):
+        request.state.denied_permission = "pets.edit"
+        raise HTTPException(403, "Pet edit permission is required")
+    photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.pet_id == pet.id).with_for_update())
+    if not photo:
+        raise HTTPException(404, "Pet photo not found")
+    return _delete_entity_profile_photo(photo=photo, entity_type="pet", entity_id=pet.id,
+                                        request=request, user=user, db=db)
+
+
+@app.post("/api/pets/{pet_id}/attachments")
+async def upload_attachment(
+    pet_id: int, request: Request, file: UploadFile = File(...), visit_id: int | None = None,
+    user: User = Depends(require_permission("attachments.create")), db: Session = Depends(get_db),
+):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    if visit_id is not None:
+        visit = db.get(Visit, visit_id)
+        if not visit or visit.pet_id != pet.id:
+            raise HTTPException(422, "Attachment visit does not belong to this pet")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED_ATTACHMENT_TYPES:
+        raise HTTPException(415, "File type not allowed")
+    _lock_file_storage_for_backup(db)
+    content = await file.read(MAX_ATTACHMENT_SIZE + 1)
+    if not content or len(content) > MAX_ATTACHMENT_SIZE:
+        raise HTTPException(413, "File is empty or exceeds 25 MB")
+    expected_type = ALLOWED_ATTACHMENT_TYPES[suffix]
+    if file.content_type and file.content_type not in {expected_type, "application/octet-stream"}:
+        raise HTTPException(415, "File content type does not match extension")
+    # Minimal signature checks for formats with stable magic bytes.
+    signatures = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
+    if suffix in signatures and not content.startswith(signatures[suffix]):
+        raise HTTPException(415, "File signature is invalid")
+    upload_dir = DATA_DIR / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    stored = f"{uuid.uuid4().hex}{suffix}"
+    destination = upload_dir / stored
+    destination.write_bytes(content)
+    try:
+        row = Attachment(
+            pet_id=pet.id, visit_id=visit_id, original_name=Path(file.filename or "attachment").name[:255],
+            stored_name=stored, content_type=expected_type, size_bytes=len(content),
+            sha256=hashlib.sha256(content).hexdigest(), uploaded_by=user.id,
+        )
+        db.add(row)
+        db.flush()
+        log_event(db, request, user, "ATTACH", "attachment", row.id,
+                  new_value={"name": row.original_name, "size": row.size_bytes, "sha256": row.sha256})
+        db.commit()
+    except Exception:
+        db.rollback()
+        destination.unlink(missing_ok=True)
+        raise
+    return {"id": row.id, "original_name": row.original_name, "size_bytes": row.size_bytes, "sha256": row.sha256}
+
+
+@app.delete("/api/attachments/{attachment_id}")
+def delete_attachment(attachment_id: int, request: Request, user: User = Depends(require_permission("attachments.delete")), db: Session = Depends(get_db)):
+    row = db.get(Attachment, attachment_id)
+    if not row:
+        raise HTTPException(404, "Attachment not found")
+    ensure_parent_pet_view(db, user, row.pet_id)
+    stored = row.stored_name
+    _lock_file_storage_for_backup(db)
+    old_value = {"original_name": row.original_name, "content_type": row.content_type,
+                 "size_bytes": row.size_bytes, "sha256": row.sha256}
+    log_event(db, request, user, "DELETE_ATTACHMENT", "attachment", row.id, old_value=old_value)
+    db.delete(row)
+    db.commit()
+    file_path = DATA_DIR / "uploads" / stored
+    if file_path.parent.resolve() == (DATA_DIR / "uploads").resolve():
+        file_path.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/api/attachments/{attachment_id}/download")
+def download_attachment(attachment_id: int, request: Request, user: User = Depends(require_permission("attachments.view")), db: Session = Depends(get_db)):
+    row = db.get(Attachment, attachment_id)
+    if not row:
+        raise HTTPException(404, "Attachment not found")
+    pet = ensure_parent_pet_view(db, user, row.pet_id)
+    path = DATA_DIR / "uploads" / row.stored_name
+    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
+        raise HTTPException(404, "Attachment file missing")
+    log_event(db, request, user, "DOWNLOAD", "attachment", row.id)
+    db.commit()
+    return FileResponse(path, media_type=row.content_type, filename=row.original_name)
+
+
+
+def _update_record_fields(db: Session, request: Request, user: User, row, entity_type: str, changes: dict) -> None:
+    for field_name, new_value in changes.items():
+        old_value = getattr(row, field_name)
+        if old_value != new_value:
+            log_event(db, request, user, "UPDATE", entity_type, row.id, field_name, old_value, new_value)
+            setattr(row, field_name, new_value)
+    db.commit()
+
+
+def _delete_record(db: Session, request: Request, user: User, row, entity_type: str) -> None:
+    snapshot = {column.name: getattr(row, column.name) for column in row.__table__.columns if column.name != "id"}
+    log_event(db, request, user, "DELETE", entity_type, row.id, old_value=snapshot)
+    db.delete(row)
+    db.commit()
+
+
+@app.put("/api/visits/{visit_id}")
+def update_visit(visit_id: int, payload: VisitCreate, request: Request, user: User = Depends(require_permission("visits.edit")), db: Session = Depends(get_db)):
+    row = ensure_visit_scope(db, user, visit_id)
+    _update_record_fields(db, request, user, row, "visit", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "visit_id": row.id}
+
+
+@app.delete("/api/visits/{visit_id}")
+def delete_visit(visit_id: int, request: Request, user: User = Depends(require_permission("visits.delete")), db: Session = Depends(get_db)):
+    row = ensure_visit_scope(db, user, visit_id)
+    linked = sum([
+        db.scalar(select(func.count()).select_from(VitalSign).where(VitalSign.visit_id == row.id)) or 0,
+        db.scalar(select(func.count()).select_from(Diagnosis).where(Diagnosis.visit_id == row.id)) or 0,
+        db.scalar(select(func.count()).select_from(Prescription).where(Prescription.visit_id == row.id)) or 0,
+        db.scalar(select(func.count()).select_from(DiagnosticTest).where(DiagnosticTest.visit_id == row.id)) or 0,
+        db.scalar(select(func.count()).select_from(ProcedureRecord).where(ProcedureRecord.visit_id == row.id)) or 0,
+    ])
+    if linked:
+        raise HTTPException(409, "Delete linked clinical records before deleting this visit. The visit has been preserved.")
+    _delete_record(db, request, user, row, "visit")
+    return {"ok": True}
+
+
+@app.put("/api/vitals/{vital_id}")
+def update_vital(vital_id: int, payload: VitalIn, request: Request, user: User = Depends(require_permission("vitals.edit")), db: Session = Depends(get_db)):
+    row = db.get(VitalSign, vital_id)
+    if not row: raise HTTPException(404, "Vital record not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _update_record_fields(db, request, user, row, "vital_sign", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "vital_id": row.id}
+
+
+@app.delete("/api/vitals/{vital_id}")
+def delete_vital(vital_id: int, request: Request, user: User = Depends(require_permission("vitals.delete")), db: Session = Depends(get_db)):
+    row = db.get(VitalSign, vital_id)
+    if not row: raise HTTPException(404, "Vital record not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _delete_record(db, request, user, row, "vital_sign")
+    return {"ok": True}
+
+
+@app.put("/api/diagnoses/{diagnosis_id}")
+def update_diagnosis(diagnosis_id: int, payload: DiagnosisIn, request: Request, user: User = Depends(require_permission("diagnoses.edit")), db: Session = Depends(get_db)):
+    row = db.get(Diagnosis, diagnosis_id)
+    if not row: raise HTTPException(404, "Diagnosis not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _update_record_fields(db, request, user, row, "diagnosis", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "diagnosis_id": row.id}
+
+
+@app.delete("/api/diagnoses/{diagnosis_id}")
+def delete_diagnosis(diagnosis_id: int, request: Request, user: User = Depends(require_permission("diagnoses.delete")), db: Session = Depends(get_db)):
+    row = db.get(Diagnosis, diagnosis_id)
+    if not row: raise HTTPException(404, "Diagnosis not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _delete_record(db, request, user, row, "diagnosis")
+    return {"ok": True}
+
+
+@app.put("/api/prescriptions/{prescription_id}")
+def update_prescription(prescription_id: int, payload: PrescriptionIn, request: Request, user: User = Depends(require_permission("prescriptions.edit")), db: Session = Depends(get_db)):
+    row = db.get(Prescription, prescription_id)
+    if not row: raise HTTPException(404, "Prescription not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _update_record_fields(db, request, user, row, "prescription", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "prescription_id": row.id}
+
+
+@app.delete("/api/prescriptions/{prescription_id}")
+def delete_prescription(prescription_id: int, request: Request, user: User = Depends(require_permission("prescriptions.delete")), db: Session = Depends(get_db)):
+    row = db.get(Prescription, prescription_id)
+    if not row: raise HTTPException(404, "Prescription not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _delete_record(db, request, user, row, "prescription")
+    return {"ok": True}
+
+
+@app.put("/api/diagnostic-tests/{test_id}")
+def update_diagnostic_test(test_id: int, payload: DiagnosticTestIn, request: Request, user: User = Depends(require_permission("diagnostics.edit")), db: Session = Depends(get_db)):
+    row = db.get(DiagnosticTest, test_id)
+    if not row: raise HTTPException(404, "Diagnostic test not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _update_record_fields(db, request, user, row, "diagnostic_test", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "test_id": row.id}
+
+
+@app.delete("/api/diagnostic-tests/{test_id}")
+def delete_diagnostic_test(test_id: int, request: Request, user: User = Depends(require_permission("diagnostics.delete")), db: Session = Depends(get_db)):
+    row = db.get(DiagnosticTest, test_id)
+    if not row: raise HTTPException(404, "Diagnostic test not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _delete_record(db, request, user, row, "diagnostic_test")
+    return {"ok": True}
+
+
+@app.put("/api/procedures/{procedure_id}")
+def update_procedure(procedure_id: int, payload: ProcedureIn, request: Request, user: User = Depends(require_permission("procedures.edit")), db: Session = Depends(get_db)):
+    row = db.get(ProcedureRecord, procedure_id)
+    if not row: raise HTTPException(404, "Procedure not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _update_record_fields(db, request, user, row, "procedure", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "procedure_id": row.id}
+
+
+@app.delete("/api/procedures/{procedure_id}")
+def delete_procedure(procedure_id: int, request: Request, user: User = Depends(require_permission("procedures.delete")), db: Session = Depends(get_db)):
+    row = db.get(ProcedureRecord, procedure_id)
+    if not row: raise HTTPException(404, "Procedure not found")
+    ensure_visit_scope(db, user, row.visit_id)
+    _delete_record(db, request, user, row, "procedure")
+    return {"ok": True}
+
+
+@app.put("/api/vaccinations/{vaccination_id}")
+def update_vaccination(vaccination_id: int, payload: VaccinationIn, request: Request, user: User = Depends(require_permission("vaccinations.edit")), db: Session = Depends(get_db)):
+    row = db.get(Vaccination, vaccination_id)
+    if not row: raise HTTPException(404, "Vaccination not found")
+    ensure_parent_pet_view(db, user, row.pet_id)
+    _update_record_fields(db, request, user, row, "vaccination", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "vaccination_id": row.id}
+
+
+@app.delete("/api/vaccinations/{vaccination_id}")
+def delete_vaccination(vaccination_id: int, request: Request, user: User = Depends(require_permission("vaccinations.delete")), db: Session = Depends(get_db)):
+    row = db.get(Vaccination, vaccination_id)
+    if not row: raise HTTPException(404, "Vaccination not found")
+    ensure_parent_pet_view(db, user, row.pet_id)
+    _delete_record(db, request, user, row, "vaccination")
+    return {"ok": True}
+
+
+@app.put("/api/followups/{followup_id}")
+def update_followup(followup_id: int, payload: FollowUpIn, request: Request, user: User = Depends(require_permission("followups.edit")), db: Session = Depends(get_db)):
+    row = db.get(FollowUp, followup_id)
+    if not row: raise HTTPException(404, "Follow-up not found")
+    ensure_parent_pet_view(db, user, row.pet_id)
+    if payload.visit_id:
+        visit = db.get(Visit, payload.visit_id)
+        if not visit or visit.pet_id != row.pet_id: raise HTTPException(422, "Follow-up visit does not belong to this pet")
+    _update_record_fields(db, request, user, row, "followup", payload.model_dump(exclude_unset=True))
+    return {"ok": True, "followup_id": row.id}
+
+
+@app.delete("/api/followups/{followup_id}")
+def delete_followup(followup_id: int, request: Request, user: User = Depends(require_permission("followups.delete")), db: Session = Depends(get_db)):
+    row = db.get(FollowUp, followup_id)
+    if not row: raise HTTPException(404, "Follow-up not found")
+    ensure_parent_pet_view(db, user, row.pet_id)
+    _delete_record(db, request, user, row, "followup")
+    return {"ok": True}
+
+
+@app.get("/api/pets/{pet_id}/timeline")
+def pet_timeline(pet_id: int, request: Request, user: User = Depends(require_permission("pets.view")), db: Session = Depends(get_db)):
+    """Return only timeline event families the caller may view.
+
+    A broad pets.view permission must never act as a substitute for the
+    independent visits/vaccinations/followups permissions. This is enforced
+    in the API because hiding cards in the desktop client is not security.
+    """
+    pet = ensure_pet_access(db, pet_id)
+    can_view = lambda key: user.is_admin or _has_permission(db, user.id, key)
+    events = []
+    if can_view("visits.view"):
+        visits = db.scalars(
+            select(Visit).where(Visit.pet_id == pet.id)
+            .order_by(Visit.visited_at.desc()).limit(100)
+        ).all()
+        for visit in visits:
+            events.append({"type": "visit", "at": visit.visited_at, "id": visit.id,
+                           "title": visit.chief_complaint, "code": visit.visit_code})
+    if can_view("vaccinations.view"):
+        vaccines = db.scalars(
+            select(Vaccination).where(Vaccination.pet_id == pet.id)
+            .order_by(Vaccination.administered_at.desc()).limit(100)
+        ).all()
+        for vaccine in vaccines:
+            events.append({"type": "vaccination", "at": vaccine.administered_at,
+                           "id": vaccine.id, "title": vaccine.vaccine_name})
+    if can_view("followups.view"):
+        followups = db.scalars(
+            select(FollowUp).where(FollowUp.pet_id == pet.id)
+            .order_by(FollowUp.due_at.desc()).limit(100)
+        ).all()
+        for followup in followups:
+            events.append({"type": "followup", "at": followup.due_at,
+                           "id": followup.id, "title": followup.description,
+                           "status": followup.status})
+    events.sort(key=lambda event: event["at"], reverse=True)
+    log_event(db, request, user, "VIEW_TIMELINE", "pet", pet.id,
+              new_value={"visible_event_types": sorted({event["type"] for event in events})})
+    db.commit()
+    return events
+
+
+@app.get("/api/pets/{pet_id}/medical-report")
+def pet_medical_report(pet_id: int, request: Request, user: User = Depends(require_permission("reports.view")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    owner = pet.owner if (user.is_admin or _has_permission(db, user.id, "owners.view")) else None
+    pet_data = PetOut.model_validate(pet).model_dump(exclude={"medical_history"})
+    data = {
+        "pet": pet_data,
+        "owner": OwnerOut.model_validate(owner) if owner else None,
+    }
+    if user.is_admin or _has_permission(db, user.id, "medical_history.view"):
+        data["medical_history"] = pet.medical_history or {}
+    if user.is_admin or _has_permission(db, user.id, "visits.view"):
+        visits = db.scalars(select(Visit).where(Visit.pet_id == pet.id).order_by(Visit.visited_at.desc())).all()
+        visit_records = []
+        for visit in visits:
+            item = {
+                "id": visit.id, "visit_code": visit.visit_code, "visited_at": visit.visited_at,
+                "chief_complaint": visit.chief_complaint, "history": visit.history,
+                "subjective": visit.subjective, "objective": visit.objective,
+                "assessment": visit.assessment, "plan": visit.plan,
+                "follow_up_at": visit.follow_up_at,
+            }
+            if user.is_admin or _has_permission(db, user.id, "vitals.view"):
+                item["vitals"] = db.scalars(select(VitalSign).where(VitalSign.visit_id == visit.id)).all()
+            if user.is_admin or _has_permission(db, user.id, "diagnoses.view"):
+                item["diagnoses"] = db.scalars(select(Diagnosis).where(Diagnosis.visit_id == visit.id)).all()
+            if user.is_admin or _has_permission(db, user.id, "prescriptions.view"):
+                item["prescriptions"] = db.scalars(select(Prescription).where(Prescription.visit_id == visit.id)).all()
+            if user.is_admin or _has_permission(db, user.id, "diagnostics.view"):
+                item["diagnostic_tests"] = db.scalars(select(DiagnosticTest).where(DiagnosticTest.visit_id == visit.id)).all()
+            if user.is_admin or _has_permission(db, user.id, "procedures.view"):
+                item["procedures"] = db.scalars(select(ProcedureRecord).where(ProcedureRecord.visit_id == visit.id)).all()
+            if user.is_admin or _has_permission(db, user.id, "anesthesia.view"):
+                anesthesia_records = db.scalars(select(AnesthesiaRecord).where(AnesthesiaRecord.visit_id == visit.id)).all()
+                item["anesthesia_records"] = []
+                for anesthesia_record in anesthesia_records:
+                    item["anesthesia_records"].append({
+                        "record": AnesthesiaRecordOut.model_validate(anesthesia_record).model_dump(mode="json", exclude={"observations"}),
+                        "observations": db.scalars(select(AnesthesiaObservation).where(AnesthesiaObservation.anesthesia_record_id == anesthesia_record.id).order_by(AnesthesiaObservation.recorded_at.asc())).all(),
+                    })
+            visit_records.append(item)
+        data["visits"] = visit_records
+    if user.is_admin or _has_permission(db, user.id, "vaccinations.view"):
+        data["vaccinations"] = db.scalars(select(Vaccination).where(Vaccination.pet_id == pet.id).order_by(Vaccination.administered_at.desc())).all()
+    if user.is_admin or _has_permission(db, user.id, "hospitalization.view"):
+        data["hospitalizations"] = db.scalars(select(Hospitalization).where(Hospitalization.pet_id == pet.id).order_by(Hospitalization.admitted_at.desc())).all()
+    if user.is_admin or _has_permission(db, user.id, "followups.view"):
+        data["followups"] = db.scalars(select(FollowUp).where(FollowUp.pet_id == pet.id).order_by(FollowUp.due_at.desc())).all()
+    if user.is_admin or _has_permission(db, user.id, "attachments.view"):
+        rows = db.scalars(select(Attachment).where(Attachment.pet_id == pet.id).order_by(Attachment.uploaded_at.desc())).all()
+        data["attachments"] = [
+            {"id": row.id, "visit_id": row.visit_id, "original_name": row.original_name,
+             "content_type": row.content_type, "size_bytes": row.size_bytes,
+             "sha256": row.sha256, "uploaded_at": row.uploaded_at}
+            for row in rows
+        ]
+    log_event(db, request, user, "VIEW_MEDICAL_REPORT", "pet", pet.id)
+    db.commit()
+    return data
+
+
+@app.post("/api/pets/{pet_id}/print")
+def log_pet_print(pet_id: int, request: Request, user: User = Depends(require_permission("reports.print")), db: Session = Depends(get_db)):
+    pet = ensure_parent_pet_view(db, user, pet_id)
+    log_event(db, request, user, "PRINT", "pet_medical_record", pet.id)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/audit/verify")
+def audit_verify(user: User = Depends(require_permission("audit.view")), db: Session = Depends(get_db)):
+    ok, first_bad_id = verify_audit_chain(db)
+    return {"valid": ok, "first_invalid_event_id": first_bad_id}
+
+
+def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
+    """Apply the source module's view permission before exposing audit diffs.
+
+    Audit access is not a back door around clinical/financial permissions: old/new
+    values can contain the exact private field that a caller is otherwise unable
+    to read through the normal API.
+    """
+    entity_permission = {
+        "owner": "owners.view",
+        "pet": "pets.view",
+        "visit": "visits.view",
+        "vital_sign": "vitals.view",
+        "diagnosis": "diagnoses.view",
+        "prescription": "prescriptions.view",
+        "vaccination": "vaccinations.view",
+        "followup": "followups.view",
+        "diagnostic_test": "diagnostics.view",
+        "procedure": "procedures.view",
+        "anesthesia_record": "anesthesia.view",
+        "anesthesia_observation": "anesthesia.view",
+        "hospitalization": "hospitalization.view",
+        "attachment": "attachments.view",
+        "profile_photo": "attachments.view",
+        "invoice": "finance.view",
+        "clinic": "clinic.view",
+        "user": "users.view",
+        "session": "users.view",
+        "user_profile_photo": "users.view",
+        "pet_medical_record": "reports.view",
+    }
+    if row.entity_type == "clinic":
+        return bool({"clinic.view", "clinic.manage"} & permissions)
+    needed = entity_permission.get(row.entity_type)
+    if needed is None or needed not in permissions:
+        return False
+    if row.entity_type == "pet" and (row.field_name == "medical_history" or row.action == "VIEW_HISTORY"):
+        return "medical_history.view" in permissions
+    if row.entity_type in {"pet", "owner"} and row.action in {
+        "VIEW_PROFILE_PHOTO", "DELETE_PROFILE_PHOTO", "UPLOAD_PROFILE_PHOTO", "UPDATE_PROFILE_PHOTO"
+    }:
+        return "attachments.view" in permissions
+    if row.entity_type == "user" and row.action == "PERMISSIONS_UPDATED":
+        return "permissions.view" in permissions
+    return True
+
+
+@app.get("/api/audit/events")
+def audit_events(limit: int = 100, user: User = Depends(require_permission("audit.view")), db: Session = Depends(get_db)):
+    requested = min(max(limit, 1), 500)
+    rows = db.scalars(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(min(max(requested * 10, 500), 5000))).all()
+    if not user.is_admin:
+        permissions = set(db.scalars(
+            select(UserPermission.permission_key).where(
+                UserPermission.user_id == user.id, UserPermission.allowed.is_(True)
+            )
+        ).all())
+        rows = [row for row in rows if _audit_event_visible_to(row, permissions)]
+    rows = rows[:requested]
+    return [
+        {
+            "id": row.id, "actor_user_id": row.actor_user_id, "action": row.action,
+            "entity_type": row.entity_type, "entity_id": row.entity_id,
+            "field_name": row.field_name, "old_value": row.old_value, "new_value": row.new_value,
+            "device_id": row.device_id, "ip_address": row.ip_address,
+            "occurred_at": row.occurred_at, "previous_hash": row.previous_hash,
+            "event_hash": row.event_hash,
+        }
+        for row in rows
+    ]

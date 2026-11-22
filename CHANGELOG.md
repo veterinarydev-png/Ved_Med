@@ -1,0 +1,56 @@
+## 0.4.11 — 2026-11-22
+
+- Unified the desktop, Tauri, Rust package and API version identifiers at `0.4.11`.
+- Added a Windows CI pipeline that runs the 53-test backend suite and builds the NSIS desktop installer on a Windows runner.
+- Consolidated the Windows packaging path around one build script, including an API-origin-specific Content Security Policy override so a clinic's configured LAN host is actually reachable by the desktop WebView.
+- Hardened the one-click build bootstrap: Node.js 22, Rust MSVC target, Visual C++ Build Tools detection/setup, WebView2 runtime check, dependency gate, installer existence and SHA-256 manifest checks.
+- Updated release/acceptance documentation to clearly separate desktop-client packaging from PostgreSQL/API server deployment and clinic acceptance.
+- Hardened USB backup to require a ready non-system removable drive by default, identify the newly created encrypted backup and verify it immediately; added a deliberate override for USB SSD/HDD devices reported as fixed drives.
+- Hardened destructive restore to require an existing backup, a prepared Python environment and no active listener on the Vet med API port or running API scheduled task.
+
+## 0.4.10 — 2026-11-21
+
+- Added an explicit `npm run typecheck` command.
+- Made the Vite production build depend on a successful TypeScript type-check.
+- Added a PowerShell dependency bootstrapper that checks supported Node/npm versions, installs from npm or an approved mirror, retains/uses a package lock, and runs type-check plus production build.
+- Updated Windows packaging to use the same dependency/type-check/Vite gate before Tauri packaging.
+- Recorded the confirmed network restriction blocking npm dependency installation in the current build environment. No frontend build success is claimed.
+
+## 0.4.9 — 2026-11-21
+
+- Fixed the audit-log authorization boundary so audit access cannot expose clinical/financial old/new values without the relevant module view permission.
+- Split public clinic branding from private clinic identity. Unauthenticated clients receive only name, contact phone and currency; email, address and license details require `clinic.manage`.
+- Desktop connection state now uses `/health/ready`, checking database reachability and writable attachment storage rather than the liveness endpoint alone.
+- Serialized clinic profile updates and invoice snapshot creation with a PostgreSQL transaction advisory lock to avoid a first-invoice/currency-change race.
+- Strengthened clinical and financial input validation: future date of birth, timezone-aware timestamps, vaccine batch/booster chronology, positive doses/volumes, payment methods/precision, required text, owner email, and bounded medical-history lists.
+- Expanded the test suite to 53 passing tests, including privacy, clinical-data and financial-input cases.
+- Direct npm dependencies are pinned to exact versions. A full npm/Vite/Tauri release build remains blocked until dependencies can be installed in a network-enabled Windows build environment.
+
+# Changelog
+
+## 0.4.8 — 2026-11-21
+
+- Added invoice-time snapshots of clinic name, phone, email, address and license number.
+- Financial receipts now display the legal/contact identity stored on the invoice instead of the clinic's current settings, so later edits do not rewrite the identity shown on historical receipts.
+- Added migration `0006_invoice_clinic_snapshot`; existing invoices are backfilled from the persisted clinic profile, or the configured clinic name when no profile exists. Historical identity values that were never recorded cannot be reconstructed by this migration.
+- Added an API regression test proving that clinic identity changes after an invoice do not change the invoice's saved receipt identity.
+
+## 0.4.7 — 2026-11-21
+
+- Added administrator-managed clinic identity settings: name, phone, email, address, license number and currency.
+- Added a dedicated `clinic.manage` permission and per-field old/new audit events for clinic profile updates.
+- Added a database migration for the singleton clinic profile.
+- Added a currency snapshot to each invoice and exposed it in invoice list/detail/receipt responses.
+- Prevented currency changes after the first invoice to avoid reinterpreting historical financial amounts; blocked change attempts are also audited.
+- Added safe backfill for existing invoices using the persisted clinic currency, or the configured default when no clinic profile exists.
+- Updated clinic-branded report and receipt UI to use configured clinic identity and invoice-specific currency.
+- Added API tests covering settings authorization, normalization, audit logging, invalid values, invoice currency persistence and currency lock behavior.
+
+## Verification
+
+- 45 backend/API tests passing.
+- Python compile check passing.
+- Fresh Alembic migration through `0006_invoice_clinic_snapshot` passing.
+- Staged legacy invoice migration verified backfill of currency and clinic receipt identity from the saved clinic profile.
+- TypeScript syntax transpilation passing for 9 `.ts` / `.tsx` source files.
+- Full React/Vite type-check and Windows packaging remain unverified because frontend dependencies and the Windows build toolchain are unavailable in the current environment.

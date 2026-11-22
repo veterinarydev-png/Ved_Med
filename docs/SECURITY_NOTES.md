@@ -1,0 +1,55 @@
+# Vet med — Security Notes
+
+## Trust boundaries
+
+- Windows client PCs call the local FastAPI service over HTTPS on the clinic LAN.
+- Only the server process connects to PostgreSQL. Port 5432 must remain loopback-only.
+- Internet access is not needed for ordinary clinic operation. Do not publish ports 5432 or 8765 on the public router.
+- The first-admin bootstrap endpoint accepts loopback requests only and consumes a one-time token.
+
+## Identity and sessions
+
+- Passwords are hashed with Argon2id through `argon2-cffi`.
+- Bearer tokens are random, are stored hashed in the database and expire. Logout, account disable and admin password reset revoke sessions.
+- Failed login attempts are rate-limited by username+IP and by IP.
+- The desktop client keeps the active bearer token in `sessionStorage`, not persistent `localStorage`. A full native credential-manager integration is still a release enhancement.
+
+## Authorization
+
+- Permissions are individual `module.action` records, evaluated by the API on every protected route.
+- Granting `edit` or `delete` for a clinical module does not grant access to finance or another module.
+- Child clinical records verify the parent pet/visit scope as well as the action permission.
+- Medical report sections are independently omitted unless the matching `*.view` permission exists. In particular, `medical_history.view` protects the history JSON.
+- Financial endpoints do not rely on front-end hiding. The API requires `finance.view`, `finance.create`, or `finance.manage` as appropriate. Clinic identity updates require `clinic.manage`; after the first invoice, currency changes are rejected server-side and the blocked attempt is audited. Each invoice snapshots its currency and clinic identity so later edits do not alter the saved receipt identity.
+
+## Audit
+
+- The API records action, actor, entity, field, old/new values, timestamp, device label and client IP where available.
+- Events are hash-chained. PostgreSQL and SQLite test schemas reject ordinary UPDATE/DELETE operations against `audit_events`.
+- This is tamper-evident, not mathematically immutable. A person with full database/server/Windows administrator access can alter the database and potentially rebuild the chain. Use encrypted off-device backups and a separate signed checkpoint system for stronger evidence.
+- A client-provided `X-Device-ID` is an audit label, not cryptographic device attestation. Do not treat it as proof of hardware identity.
+
+## Network / TLS
+
+- Create a clinic-specific root CA and server certificate on the server PC.
+- Protect the entire `apps/server/certs` directory with Windows ACLs. Do not distribute `vetmed-root-ca.key.pem` or `vetmed-server.key.pem`.
+- Copy only `vetmed-root-ca.crt.pem` to client PCs and add it to the trusted root store for the appropriate Windows users.
+- The firewall helper restricts port 8765 to the LocalSubnet on the Private profile. Verify the rule on the actual clinic network.
+
+## Backup and recovery
+
+- `.vmbak` backups use Scrypt-derived AES-256-GCM encryption and a SHA-256 manifest.
+- Use a long passphrase (16+ characters) that is stored separately from the USB drive.
+- A successful checksum is not a restore test. Periodically restore to an isolated staging database and validate owners, pets, medical records, attachments and audit-chain verification.
+- Stop the API before a destructive restore. The Windows restore helper fails closed if TCP/8765 still has a listener or the `VetMed API` scheduled task is running. Never test restore on the only production database.
+- The USB backup helper defaults to a ready removable drive other than the Windows system drive, and performs an integrity verification after creating a new `.vmbak`. Some external USB SSD/HDD devices report as fixed drives; use the explicit override only after physically verifying the destination.
+
+## Before live patient data
+
+1. Run the application on the real Windows server and client PCs.
+2. Verify PostgreSQL migrations and concurrent writes using two or more clinic devices.
+3. Verify HTTPS certificate trust and the firewall from each client PC.
+4. Test role/permission denials for every enabled module, including finance isolation.
+5. Run and restore an encrypted backup from the USB drive.
+6. Check printed medical reports and financial reports for confidentiality and accuracy.
+7. Confirm clinic-specific retention, consent, access and data-protection obligations with the clinic owner.

@@ -1,0 +1,407 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timezone
+
+from sqlalchemy import (
+    Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric,
+    String, Text, UniqueConstraint, func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(160))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    permissions: Mapped[list["UserPermission"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class UserPermission(Base):
+    __tablename__ = "user_permissions"
+    __table_args__ = (UniqueConstraint("user_id", "permission_key", name="uq_user_permission"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    permission_key: Mapped[str] = mapped_column(String(100), index=True)
+    allowed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    user: Mapped[User] = relationship(back_populates="permissions")
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    device_id: Mapped[str] = mapped_column(String(120), default="unknown")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), index=True)
+    ip_address: Mapped[str] = mapped_column(String(64), default="unknown")
+    succeeded: Mapped[bool] = mapped_column(Boolean, default=False)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class Owner(Base):
+    __tablename__ = "owners"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(160), index=True)
+    phone: Mapped[str] = mapped_column(String(32), index=True)
+    email: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    pets: Mapped[list["Pet"]] = relationship(back_populates="owner")
+
+
+class Pet(Base):
+    __tablename__ = "pets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pet_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id", ondelete="RESTRICT"), index=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    species: Mapped[str] = mapped_column(String(80), index=True)
+    breed: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    sex: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    color: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    distinguishing_marks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    microchip_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    reproductive_status: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    medical_history: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    owner: Mapped[Owner] = relationship(back_populates="pets")
+    visits: Mapped[list["Visit"]] = relationship(back_populates="pet", cascade="all, delete-orphan")
+
+
+class Visit(Base):
+    __tablename__ = "visits"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), index=True)
+    visited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    chief_complaint: Mapped[str] = mapped_column(Text)
+    history: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subjective: Mapped[str | None] = mapped_column(Text, nullable=True)
+    objective: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assessment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    plan: Mapped[str | None] = mapped_column(Text, nullable=True)
+    follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    pet: Mapped[Pet] = relationship(back_populates="visits")
+    vitals: Mapped[list["VitalSign"]] = relationship(cascade="all, delete-orphan")
+    diagnoses: Mapped[list["Diagnosis"]] = relationship(cascade="all, delete-orphan")
+    prescriptions: Mapped[list["Prescription"]] = relationship(cascade="all, delete-orphan")
+    vaccinations: Mapped[list["Vaccination"]] = relationship(cascade="all, delete-orphan")
+
+
+class VitalSign(Base):
+    __tablename__ = "vital_signs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    heart_rate_bpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    respiratory_rate_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mucous_membranes: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    crt_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hydration: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    body_condition_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pain_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Diagnosis(Base):
+    __tablename__ = "diagnoses"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(30), default="differential")
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Prescription(Base):
+    __tablename__ = "prescriptions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    medication_name: Mapped[str] = mapped_column(String(180))
+    active_ingredient: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    dose: Mapped[str] = mapped_column(String(120))
+    route: Mapped[str] = mapped_column(String(80))
+    frequency: Mapped[str] = mapped_column(String(120))
+    duration: Mapped[str] = mapped_column(String(120))
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Vaccination(Base):
+    __tablename__ = "vaccinations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int | None] = mapped_column(ForeignKey("visits.id", ondelete="SET NULL"), nullable=True, index=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), index=True)
+    vaccine_name: Mapped[str] = mapped_column(String(180))
+    manufacturer: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    indication: Mapped[str | None] = mapped_column(Text, nullable=True)
+    administered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    dose_value: Mapped[float | None] = mapped_column(Numeric(12, 4), nullable=True)
+    dose_unit: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    volume_ml: Mapped[float | None] = mapped_column(Numeric(12, 4), nullable=True)
+    concentration: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    route: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    injection_site: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    lot_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    batch_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
+    booster_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    administered_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="RESTRICT"), index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id", ondelete="RESTRICT"), index=True)
+    subtotal: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    discount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    total: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="EGP", nullable=False)
+    clinic_name: Mapped[str] = mapped_column(String(180), default="Vet med Veterinary Clinic", nullable=False)
+    clinic_phone: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    clinic_email: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    clinic_address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clinic_license_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="unpaid")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    items: Mapped[list["InvoiceItem"]] = relationship(cascade="all, delete-orphan")
+    payments: Mapped[list["Payment"]] = relationship(cascade="all, delete-orphan")
+
+
+class InvoiceItem(Base):
+    __tablename__ = "invoice_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
+    description: Mapped[str] = mapped_column(String(200))
+    quantity: Mapped[float] = mapped_column(Numeric(12, 3), default=1)
+    unit_price: Mapped[float] = mapped_column(Numeric(12, 2))
+    line_total: Mapped[float] = mapped_column(Numeric(12, 2))
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[float] = mapped_column(Numeric(12, 2))
+    method: Mapped[str] = mapped_column(String(40))
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20), default="payment")
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class FollowUp(Base):
+    __tablename__ = "followups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), index=True)
+    visit_id: Mapped[int | None] = mapped_column(ForeignKey("visits.id", ondelete="SET NULL"), nullable=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_uuid: Mapped[str] = mapped_column(String(36), unique=True, default=lambda: str(uuid.uuid4()))
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    entity_type: Mapped[str] = mapped_column(String(80), index=True)
+    entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    field_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    device_id: Mapped[str] = mapped_column(String(120), default="unknown")
+    ip_address: Mapped[str] = mapped_column(String(64), default="unknown")
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    previous_hash: Mapped[str] = mapped_column(String(64), default="0" * 64)
+    event_hash: Mapped[str] = mapped_column(String(64), unique=True)
+
+
+class DiagnosticTest(Base):
+    __tablename__ = "diagnostic_tests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    test_name: Mapped[str] = mapped_column(String(180))
+    specimen: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    result: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reference_range: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="pending")
+    performed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ProcedureRecord(Base):
+    __tablename__ = "procedures"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    procedure_name: Mapped[str] = mapped_column(String(180))
+    performed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    surgeon: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    anesthesia: Mapped[str | None] = mapped_column(Text, nullable=True)
+    findings: Mapped[str | None] = mapped_column(Text, nullable=True)
+    complications: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AnesthesiaRecord(Base):
+    __tablename__ = "anesthesia_records"
+    __table_args__ = (UniqueConstraint("procedure_id", name="uq_anesthesia_procedure"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    procedure_id: Mapped[int | None] = mapped_column(ForeignKey("procedures.id", ondelete="SET NULL"), nullable=True, index=True)
+    preanesthetic_assessment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    asa_status: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    fasted_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    premedication: Mapped[str | None] = mapped_column(Text, nullable=True)
+    induction_agent: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    induction_dose: Mapped[float | None] = mapped_column(Numeric(12, 4), nullable=True)
+    induction_dose_unit: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    induction_route: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    induction_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    maintenance_agent: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    maintenance_mode: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    oxygen_flow_l_min: Mapped[float | None] = mapped_column(Float, nullable=True)
+    airway_device: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    airway_size: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    analgesia: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fluid_therapy: Mapped[str | None] = mapped_column(Text, nullable=True)
+    complications: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recovery_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recovery_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    anesthetist: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AnesthesiaObservation(Base):
+    __tablename__ = "anesthesia_observations"
+    __table_args__ = (
+        CheckConstraint("spo2_percent IS NULL OR (spo2_percent >= 0 AND spo2_percent <= 100)", name="ck_anesthesia_spo2_range"),
+        CheckConstraint("heart_rate_bpm IS NULL OR heart_rate_bpm > 0", name="ck_anesthesia_hr_positive"),
+        CheckConstraint("respiratory_rate_min IS NULL OR respiratory_rate_min > 0", name="ck_anesthesia_rr_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    anesthesia_record_id: Mapped[int] = mapped_column(ForeignKey("anesthesia_records.id", ondelete="CASCADE"), index=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    heart_rate_bpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    respiratory_rate_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    spo2_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    etco2_mmhg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bp_systolic_mmhg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bp_diastolic_mmhg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bp_mean_mmhg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    anesthetic_depth: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recorded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class Hospitalization(Base):
+    __tablename__ = "hospitalizations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), index=True)
+    admitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    discharged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str] = mapped_column(Text)
+    ward_or_cage: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="admitted")
+    care_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    discharge_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class Attachment(Base):
+    __tablename__ = "attachments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), index=True)
+    visit_id: Mapped[int | None] = mapped_column(ForeignKey("visits.id", ondelete="SET NULL"), nullable=True, index=True)
+    original_name: Mapped[str] = mapped_column(String(255))
+    stored_name: Mapped[str] = mapped_column(String(255), unique=True)
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+Index("ix_visit_pet_visited", Visit.pet_id, Visit.visited_at)
+Index("ix_audit_occurred_action", AuditEvent.occurred_at, AuditEvent.action)
+
+
+class ProfilePhoto(Base):
+    __tablename__ = "profile_photos"
+    __table_args__ = (
+        CheckConstraint("(owner_id IS NOT NULL AND pet_id IS NULL) OR (owner_id IS NULL AND pet_id IS NOT NULL)", name="ck_profile_photo_single_parent"),
+        UniqueConstraint("owner_id", name="uq_profile_photo_owner"),
+        UniqueConstraint("pet_id", name="uq_profile_photo_pet"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("owners.id", ondelete="CASCADE"), nullable=True, index=True)
+    pet_id: Mapped[int | None] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), nullable=True, index=True)
+    stored_name: Mapped[str] = mapped_column(String(255), unique=True)
+    content_type: Mapped[str] = mapped_column(String(40))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class UserProfilePhoto(Base):
+    __tablename__ = "user_profile_photos"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_user_profile_photo_user"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    stored_name: Mapped[str] = mapped_column(String(255), unique=True)
+    content_type: Mapped[str] = mapped_column(String(40))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class ClinicProfile(Base):
+    """Single-row clinic identity used by the desktop shell and printable reports."""
+    __tablename__ = "clinic_profile"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_clinic_profile_singleton"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    phone: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    email: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    license_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), default="EGP", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

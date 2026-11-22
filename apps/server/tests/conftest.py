@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.models import User, UserPermission
+from app.security import hash_password
+
+
+@pytest.fixture()
+def client():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
+    app.state.test_session_factory = TestingSession
+
+    def override_get_db():
+        db = TestingSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestingSession() as db:
+        admin = User(username="admin", full_name="Clinic Admin", password_hash=hash_password("StrongPass!2026"), is_admin=True)
+        staff = User(username="staff", full_name="Clinic Staff", password_hash=hash_password("StaffPass!2026"), is_admin=False)
+        db.add_all([admin, staff])
+        db.flush()
+        for key in ["owners.view", "owners.create", "pets.view", "pets.create", "visits.view", "visits.create", "vitals.create", "diagnoses.create", "prescriptions.create", "vaccinations.create", "medical_history.edit", "followups.create", "attachments.create", "attachments.view"]:
+            db.add(UserPermission(user_id=staff.id, permission_key=key, allowed=True))
+        db.commit()
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+def auth(client, username="admin", password="StrongPass!2026"):
+    response = client.post("/api/auth/login", json={"username": username, "password": password, "device_id": "TEST-PC"})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}", "X-Device-ID": "TEST-PC"}
+
+
+@pytest.fixture()
+def admin_headers(client):
+    return auth(client)
+
+
+@pytest.fixture()
+def staff_headers(client):
+    return auth(client, "staff", "StaffPass!2026")

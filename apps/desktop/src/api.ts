@@ -1,0 +1,136 @@
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport } from './types';
+
+const TOKEN_KEY = 'vetmed.access_token';
+const DEVICE_KEY = 'vetmed.device_id';
+
+export function getToken() { return sessionStorage.getItem(TOKEN_KEY); }
+export function setToken(token: string) { sessionStorage.setItem(TOKEN_KEY, token); }
+export function clearToken() { sessionStorage.removeItem(TOKEN_KEY); }
+
+function deviceId() {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    id = `VETMED-${crypto.randomUUID()}`;
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
+export const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8765';
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers || {});
+  headers.set('X-Device-ID', deviceId());
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetch(`${apiBase}${path}`, { ...init, headers });
+  if (response.status === 401 && path !== '/api/auth/login') clearToken();
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const body = await response.json();
+      message = body.detail || message;
+    } catch { /* retain HTTP status */ }
+    throw new Error(message);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+async function download(path: string): Promise<Blob> {
+  const headers = new Headers();
+  headers.set('X-Device-ID', deviceId());
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(`${apiBase}${path}`, { headers });
+  if (!response.ok) {
+    let message = `Download failed (${response.status})`;
+    try { const body = await response.json(); message = body.detail || message; } catch { /* keep status */ }
+    throw new Error(message);
+  }
+  return response.blob();
+}
+
+export const api = {
+  health: () => request<{status: string; service: string; version: string}>('/health/ready'),
+  login: (username: string, password: string) => request<{access_token: string; user: User}>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password, device_id: deviceId() }) }),
+  bootstrap: (body: {token:string; username:string; full_name:string; password:string}) => request<User>('/api/bootstrap', { method: 'POST', body: JSON.stringify(body) }),
+  logout: () => request<{ok: boolean}>('/api/auth/logout', { method: 'POST' }),
+  me: () => request<User>('/api/auth/me'),
+  publicClinic: () => request<Pick<ClinicProfile, 'name' | 'phone' | 'currency' | 'currency_locked' | 'local_first'>>('/api/public/clinic'),
+  clinic: () => request<ClinicProfile>('/api/clinic'),
+  updateClinic: (body: Omit<ClinicProfile, 'local_first' | 'currency_locked'>) => request<ClinicProfile>('/api/clinic', {method:'PUT', body:JSON.stringify(body)}),
+  myPermissions: () => request<{is_admin: boolean; permissions: string[]}>('/api/auth/me/permissions'),
+  users: () => request<StaffUser[]>('/api/users'),
+  userPhoto: (id:number) => download(`/api/users/${id}/photo`),
+  uploadUserPhoto: (id:number, file:File) => { const form=new FormData(); form.append('file',file); return request<{id:number;user_id:number;sha256:string;size_bytes:number;content_type:string}>(`/api/users/${id}/photo`,{method:'POST',body:form}); },
+  deleteUserPhoto: (id:number) => request<{ok:boolean}>(`/api/users/${id}/photo`,{method:'DELETE'}),
+  permissionCatalog: () => request<{permission_keys: string[]}>('/api/permissions/catalog'),
+  userPermissions: (id: number) => request<{user_id: number; is_admin: boolean; permissions: Record<string, boolean>}>(`/api/users/${id}/permissions`),
+  setUserPermissions: (id: number, permissions: Array<{permission_key: string; allowed: boolean}>) => request<{ok: boolean}>(`/api/users/${id}/permissions`, { method: 'PUT', body: JSON.stringify(permissions) }),
+  createUser: (body: {username: string; full_name: string; password: string; is_admin?: boolean}) => request<StaffUser>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
+  disableUser: (id: number) => request<{ok: boolean}>(`/api/users/${id}/disable`, { method: 'PATCH' }),
+  resetUserPassword: (id:number, new_password:string) => request<{ok:boolean;sessions_revoked:boolean}>(`/api/users/${id}/reset-password`, {method:'POST',body:JSON.stringify({new_password})}),
+  logPetPrint: (id:number) => request<{ok:boolean}>(`/api/pets/${id}/print`, {method:'POST'}),
+  invoices: () => request<Invoice[]>('/api/finance/invoices'),
+  invoiceDetail: (id:number) => request<InvoiceDetail>(`/api/finance/invoices/${id}`),
+  logInvoicePrint: (id:number) => request<{ok:boolean}>(`/api/finance/invoices/${id}/print`, {method:'POST'}),
+  createInvoice: (body: {visit_id:number; items:Array<{description:string;quantity:string;unit_price:string}>; discount:string}) => request<Record<string,string>>('/api/finance/invoices', { method: 'POST', body: JSON.stringify(body) }),
+  addRefund: (id:number, amount:string, method:string) => request<{refund_id:number;net_paid:string;outstanding:string;status:string}>(`/api/finance/invoices/${id}/refunds`, { method:'POST', body:JSON.stringify({amount,method}) }),
+  addPayment: (id: number, amount: string, method: string) => request<{payment_id: number; paid: string; outstanding: string; status: string}>(`/api/finance/invoices/${id}/payments`, { method: 'POST', body: JSON.stringify({amount, method}) }),
+  owners: (q = '') => request<Owner[]>(`/api/owners?q=${encodeURIComponent(q)}`),
+  createOwner: (body: {full_name: string; phone: string; email?: string; address?: string; notes?: string}) => request<Owner>('/api/owners', { method: 'POST', body: JSON.stringify(body) }),
+  updateOwner: (id:number, body: {full_name: string; phone: string; email?: string; address?: string; notes?: string}) => request<Owner>(`/api/owners/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  archiveOwner: (id:number) => request<{ok:boolean}>(`/api/owners/${id}/archive`, {method:'POST'}),
+  ownerPhoto: (id:number) => download(`/api/owners/${id}/photo`),
+  deleteOwnerPhoto: (id:number) => request<{ok:boolean}>(`/api/owners/${id}/photo`,{method:'DELETE'}),
+  uploadOwnerPhoto: (id:number, file:File) => { const form=new FormData(); form.append('file',file); return request<{id:number;sha256:string;size_bytes:number;content_type:string}>(`/api/owners/${id}/photo`,{method:'POST',body:form}); },
+  owner: (id: number) => request<{owner: Owner; pet_count: number; pets: Pet[]}>(`/api/owners/${id}`),
+  createPet: (ownerId: number, body: {name: string; species: string; breed?: string; sex?: string; date_of_birth?:string; color?:string; distinguishing_marks?:string; microchip_id?:string; reproductive_status?:string}) => request<Pet>(`/api/owners/${ownerId}/pets`, { method: 'POST', body: JSON.stringify(body) }),
+  updatePet: (id:number, body: {name:string; species:string; breed?:string; sex?:string; date_of_birth?:string; color?:string; distinguishing_marks?:string; microchip_id?:string; reproductive_status?:string}) => request<Pet>(`/api/pets/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  archivePet: (id:number) => request<{ok:boolean}>(`/api/pets/${id}/archive`, {method:'POST'}),
+  petPhoto: (id:number) => download(`/api/pets/${id}/photo`),
+  deletePetPhoto: (id:number) => request<{ok:boolean}>(`/api/pets/${id}/photo`,{method:'DELETE'}),
+  uploadPetPhoto: (id:number, file:File) => { const form=new FormData(); form.append('file',file); return request<{id:number;sha256:string;size_bytes:number;content_type:string}>(`/api/pets/${id}/photo`,{method:'POST',body:form}); },
+  pet: (id: number) => request<{pet: Pet; owner: Owner}>(`/api/pets/${id}`),
+  visits: (id: number) => request<Visit[]>(`/api/pets/${id}/visits`),
+  petMedicalReport: (id: number) => request<PetMedicalReport>(`/api/pets/${id}/medical-report`),
+  createVisit: (id: number, body: {chief_complaint: string; history?: string; assessment?: string; plan?: string}) => request<Visit>(`/api/pets/${id}/visits`, { method: 'POST', body: JSON.stringify(body) }),
+  updateMedicalHistory: (id:number, body:Record<string, unknown>) => request<{pet_id:number;medical_history:Record<string,unknown>}>(`/api/pets/${id}/medical-history`, {method:'PUT',body:JSON.stringify(body)}),
+  addVital: (visitId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/visits/${visitId}/vitals`, {method:'POST',body:JSON.stringify(body)}),
+  addDiagnosis: (visitId:number, body:{name:string;status:string;notes?:string}) => request<{id:number}>(`/api/visits/${visitId}/diagnoses`, {method:'POST',body:JSON.stringify(body)}),
+  addPrescription: (visitId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/visits/${visitId}/prescriptions`, {method:'POST',body:JSON.stringify(body)}),
+  addVaccination: (petId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/pets/${petId}/vaccinations`, {method:'POST',body:JSON.stringify(body)}),
+  addDiagnosticTest: (visitId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/visits/${visitId}/diagnostic-tests`, {method:'POST',body:JSON.stringify(body)}),
+  addProcedure: (visitId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/visits/${visitId}/procedures`, {method:'POST',body:JSON.stringify(body)}),
+  addAnesthesiaRecord: (visitId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/visits/${visitId}/anesthesia`, {method:'POST',body:JSON.stringify(body)}),
+  addAnesthesiaObservation: (recordId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/anesthesia/${recordId}/observations`, {method:'POST',body:JSON.stringify(body)}),
+  updateAnesthesiaRecord: (recordId:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/anesthesia/${recordId}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteAnesthesiaRecord: (recordId:number) => request<{ok:boolean}>(`/api/anesthesia/${recordId}`, {method:'DELETE'}),
+  addFollowUp: (petId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/pets/${petId}/followups`, {method:'POST',body:JSON.stringify(body)}),
+  addHospitalization: (petId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/pets/${petId}/hospitalizations`, {method:'POST',body:JSON.stringify(body)}),
+  dischargeHospitalization: (id:number, discharge_notes?:string) => request<{ok:boolean;status:string;discharged_at:string}>(`/api/hospitalizations/${id}/discharge`, {method:'POST',body:JSON.stringify({discharge_notes})}),
+  downloadAttachment: (id:number) => download(`/api/attachments/${id}/download`),
+  deleteAttachment: (id:number) => request<{ok:boolean}>(`/api/attachments/${id}`,{method:'DELETE'}),
+  updateVisit: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/visits/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteVisit: (id:number) => request<{ok:boolean}>(`/api/visits/${id}`, {method:'DELETE'}),
+  updateVital: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/vitals/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteVital: (id:number) => request<{ok:boolean}>(`/api/vitals/${id}`, {method:'DELETE'}),
+  updateDiagnosis: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/diagnoses/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteDiagnosis: (id:number) => request<{ok:boolean}>(`/api/diagnoses/${id}`, {method:'DELETE'}),
+  updatePrescription: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/prescriptions/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deletePrescription: (id:number) => request<{ok:boolean}>(`/api/prescriptions/${id}`, {method:'DELETE'}),
+  updateDiagnosticTest: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/diagnostic-tests/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteDiagnosticTest: (id:number) => request<{ok:boolean}>(`/api/diagnostic-tests/${id}`, {method:'DELETE'}),
+  updateProcedure: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/procedures/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteProcedure: (id:number) => request<{ok:boolean}>(`/api/procedures/${id}`, {method:'DELETE'}),
+  updateVaccination: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/vaccinations/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteVaccination: (id:number) => request<{ok:boolean}>(`/api/vaccinations/${id}`, {method:'DELETE'}),
+  updateFollowUp: (id:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/followups/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteFollowUp: (id:number) => request<{ok:boolean}>(`/api/followups/${id}`, {method:'DELETE'}),
+  uploadAttachment: (petId:number, file:File, visitId?:number) => { const form = new FormData(); form.append('file',file); if (visitId) form.append('visit_id',String(visitId)); return request<{id:number;original_name:string;size_bytes:number;sha256:string}>(`/api/pets/${petId}/attachments`,{method:'POST',body:form}); },
+  audit: () => request<Array<Record<string, unknown>>>('/api/audit/events?limit=100'),
+};

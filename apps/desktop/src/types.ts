@@ -1,0 +1,134 @@
+export type User = {
+  id: number;
+  username: string;
+  full_name: string;
+  is_admin: boolean;
+  is_active: boolean;
+  photo_available?: boolean;
+};
+
+export type Owner = {
+  id: number;
+  owner_code: string;
+  full_name: string;
+  phone: string;
+  email?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  archived: boolean;
+  created_at: string;
+};
+
+export type Pet = {
+  id: number;
+  pet_code: string;
+  owner_id: number;
+  name: string;
+  species: string;
+  breed?: string | null;
+  sex?: string | null;
+  date_of_birth?: string | null;
+  color?: string | null;
+  distinguishing_marks?: string | null;
+  microchip_id?: string | null;
+  reproductive_status?: string | null;
+  medical_history?: Record<string, unknown>;
+};
+
+export type Visit = {
+  id: number;
+  visit_code: string;
+  pet_id: number;
+  visited_at: string;
+  chief_complaint: string;
+  history?: string | null;
+  assessment?: string | null;
+  plan?: string | null;
+};
+
+export type Invoice = {
+  id: number;
+  invoice_code: string;
+  owner_id: number;
+  owner_name: string;
+  pet_name: string;
+  visit_code: string;
+  subtotal: string;
+  discount: string;
+  total: string;
+  currency: string;
+  paid: string;
+  outstanding: string;
+  status: string;
+  created_at: string;
+};
+
+export type StaffUser = User;
+
+
+export type MedicalVital = {
+  id: number; weight_kg?: number | null; temperature_c?: number | null;
+  heart_rate_bpm?: number | null; respiratory_rate_min?: number | null;
+  mucous_membranes?: string | null; crt_seconds?: number | null;
+  hydration?: string | null; body_condition_score?: number | null;
+  pain_score?: number | null; notes?: string | null;
+};
+export type MedicalDiagnosis = {id:number; name:string; status:string; notes?:string|null};
+export type MedicalPrescription = {id:number; medication_name:string; active_ingredient?:string|null; dose:string; route:string; frequency:string; duration:string; instructions?:string|null};
+export type MedicalDiagnosticTest = {id:number; test_name:string; specimen?:string|null; result?:string|null; reference_range?:string|null; status:string; performed_at?:string|null; notes?:string|null};
+export type MedicalProcedure = {id:number; procedure_name:string; performed_at?:string|null; surgeon?:string|null; anesthesia?:string|null; findings?:string|null; complications?:string|null; notes?:string|null};
+export type AnesthesiaObservation = {
+  id:number; recorded_at:string; heart_rate_bpm?:number|null; respiratory_rate_min?:number|null;
+  spo2_percent?:number|null; etco2_mmhg?:number|null; bp_systolic_mmhg?:number|null;
+  bp_diastolic_mmhg?:number|null; bp_mean_mmhg?:number|null; temperature_c?:number|null;
+  anesthetic_depth?:string|null; notes?:string|null;
+};
+export type AnesthesiaRecord = {
+  id:number; visit_id:number; procedure_id?:number|null; asa_status?:string|null; fasted_hours?:number|null;
+  preanesthetic_assessment?:string|null; premedication?:string|null; induction_agent?:string|null;
+  induction_dose?:string|number|null; induction_dose_unit?:string|null; induction_route?:string|null;
+  maintenance_agent?:string|null; maintenance_mode?:string|null; oxygen_flow_l_min?:number|null;
+  airway_device?:string|null; airway_size?:string|null; analgesia?:string|null; fluid_therapy?:string|null;
+  complications?:string|null; recovery_status?:string|null; recovery_notes?:string|null; anesthetist?:string|null;
+  notes?:string|null; observations:AnesthesiaObservation[];
+};
+export type MedicalReportVisit = Visit & {
+  subjective?: string | null; objective?: string | null;
+  vitals?: MedicalVital[]; diagnoses?: MedicalDiagnosis[];
+  prescriptions?: MedicalPrescription[]; diagnostic_tests?: MedicalDiagnosticTest[];
+  procedures?: MedicalProcedure[]; anesthesia_records?:Array<{record:AnesthesiaRecord;observations:AnesthesiaObservation[]}>;
+};
+export type MedicalVaccination = {
+  id:number; vaccine_name:string; manufacturer?:string|null; indication?:string|null;
+  administered_at:string; dose_value?:string|number|null; dose_unit?:string|null;
+  volume_ml?:string|number|null; concentration?:string|null; route?:string|null;
+  injection_site?:string|null; lot_number?:string|null; batch_expiry?:string|null;
+  booster_at?:string|null; administered_by?:string|null; notes?:string|null;
+};
+export type MedicalHospitalization = {
+  id:number; admitted_at:string; discharged_at?:string|null; reason:string;
+  ward_or_cage?:string|null; status:string; care_notes?:string|null; discharge_notes?:string|null;
+};
+export type MedicalFollowUp = {id:number; due_at:string; description:string; status:string; visit_id?:number|null};
+export type MedicalAttachment = {id:number; visit_id?:number|null; original_name:string; content_type:string; size_bytes:number; sha256:string; uploaded_at:string};
+export type PetMedicalReport = {
+  pet: Pet; owner?: Owner | null; medical_history?: Record<string, unknown>;
+  visits?: MedicalReportVisit[]; vaccinations?: MedicalVaccination[];
+  hospitalizations?: MedicalHospitalization[]; followups?: MedicalFollowUp[];
+  attachments?: MedicalAttachment[];
+};
+
+
+export type InvoiceDetail = Invoice & {
+  clinic_name: string; clinic_phone: string; clinic_email?: string | null;
+  clinic_address?: string | null; clinic_license_number?: string | null;
+  owner_phone: string; pet_id: number; pet_species: string; visit_id: number;
+  items: Array<{id:number;description:string;quantity:string;unit_price:string;line_total:string}>;
+  payments: Array<{id:number;amount:string;method:string;reference?:string|null;kind:'payment'|'refund';paid_at:string;created_by:number}>;
+};
+
+
+export type ClinicProfile = {
+  name: string; phone: string; email?: string | null; address?: string | null;
+  license_number?: string | null; currency: string; currency_locked: boolean; local_first: boolean;
+};

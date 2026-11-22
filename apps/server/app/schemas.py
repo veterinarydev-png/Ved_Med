@@ -1,0 +1,611 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+import re
+from decimal import Decimal
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BootstrapIn(BaseModel):
+    token: str
+    username: str = Field(min_length=3, max_length=80)
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=12, max_length=256)
+
+
+class DiagnosticTestIn(BaseModel):
+    test_name: str = Field(min_length=1, max_length=180)
+    specimen: str | None = Field(default=None, max_length=120)
+    result: str | None = Field(default=None, max_length=20000)
+    reference_range: str | None = Field(default=None, max_length=180)
+    status: str = "pending"
+    performed_at: datetime | None = None
+    notes: str | None = Field(default=None, max_length=10000)
+
+    @field_validator("test_name")
+    @classmethod
+    def test_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("test_name cannot be blank")
+        return value
+
+    @field_validator("performed_at")
+    @classmethod
+    def performed_at_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("performed_at must include a timezone")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def valid_test_status(cls, value: str) -> str:
+        if value not in {"pending", "completed", "cancelled", "abnormal", "normal"}:
+            raise ValueError("Invalid diagnostic test status")
+        return value
+
+
+class ProcedureIn(BaseModel):
+    procedure_name: str = Field(min_length=1, max_length=180)
+    performed_at: datetime | None = None
+    surgeon: str | None = None
+    anesthesia: str | None = None
+    findings: str | None = None
+    complications: str | None = None
+    notes: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("procedure_name")
+    @classmethod
+    def procedure_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("procedure_name cannot be blank")
+        return value
+
+    @field_validator("performed_at")
+    @classmethod
+    def performed_at_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("performed_at must include a timezone")
+        return value
+
+
+class AnesthesiaRecordIn(BaseModel):
+    procedure_id: int | None = Field(default=None, ge=1)
+    preanesthetic_assessment: str | None = Field(default=None, max_length=20000)
+    asa_status: str | None = None
+    fasted_hours: float | None = Field(default=None, ge=0, le=72)
+    premedication: str | None = Field(default=None, max_length=10000)
+    induction_agent: str | None = Field(default=None, max_length=180)
+    induction_dose: Decimal | None = Field(default=None, gt=0, le=100000)
+    induction_dose_unit: str | None = Field(default=None, max_length=40)
+    induction_route: str | None = Field(default=None, max_length=80)
+    induction_at: datetime | None = None
+    maintenance_agent: str | None = Field(default=None, max_length=180)
+    maintenance_mode: str | None = Field(default=None, max_length=100)
+    oxygen_flow_l_min: float | None = Field(default=None, ge=0, le=100)
+    airway_device: str | None = Field(default=None, max_length=100)
+    airway_size: str | None = Field(default=None, max_length=40)
+    analgesia: str | None = Field(default=None, max_length=10000)
+    fluid_therapy: str | None = Field(default=None, max_length=10000)
+    complications: str | None = Field(default=None, max_length=10000)
+    recovery_status: str | None = None
+    recovered_at: datetime | None = None
+    recovery_notes: str | None = Field(default=None, max_length=10000)
+    anesthetist: str | None = Field(default=None, max_length=160)
+    notes: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("induction_at", "recovered_at")
+    @classmethod
+    def anesthesia_times_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Anesthesia timestamps must include a timezone")
+        return value
+
+    @field_validator("asa_status")
+    @classmethod
+    def valid_asa_status(cls, value: str | None) -> str | None:
+        allowed = {"I", "II", "III", "IV", "V", "VI", "I-E", "II-E", "III-E", "IV-E", "V-E"}
+        if value is not None and value not in allowed:
+            raise ValueError("Invalid ASA physical status")
+        return value
+
+    @field_validator("recovery_status")
+    @classmethod
+    def valid_recovery_status(cls, value: str | None) -> str | None:
+        allowed = {"not_started", "recovering", "stable", "recovered", "complicated"}
+        if value is not None and value not in allowed:
+            raise ValueError("Invalid recovery status")
+        return value
+
+
+class AnesthesiaObservationIn(BaseModel):
+    recorded_at: datetime | None = None
+    heart_rate_bpm: int | None = Field(default=None, ge=1, le=1000)
+    respiratory_rate_min: int | None = Field(default=None, ge=1, le=500)
+    spo2_percent: float | None = Field(default=None, ge=0, le=100)
+    etco2_mmhg: float | None = Field(default=None, ge=0, le=200)
+    bp_systolic_mmhg: float | None = Field(default=None, ge=0, le=500)
+    bp_diastolic_mmhg: float | None = Field(default=None, ge=0, le=500)
+    bp_mean_mmhg: float | None = Field(default=None, ge=0, le=500)
+    temperature_c: float | None = Field(default=None, ge=20, le=50)
+    anesthetic_depth: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("recorded_at")
+    @classmethod
+    def require_aware_timestamp_when_set(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            # The API accepts naive local timestamps only when explicitly supplied
+            # by the desktop client, which converts browser local time to ISO UTC.
+            raise ValueError("recorded_at must include a timezone")
+        return value
+
+
+class AnesthesiaObservationOut(ORMModel):
+    id: int
+    recorded_at: datetime
+    heart_rate_bpm: int | None
+    respiratory_rate_min: int | None
+    spo2_percent: float | None
+    etco2_mmhg: float | None
+    bp_systolic_mmhg: float | None
+    bp_diastolic_mmhg: float | None
+    bp_mean_mmhg: float | None
+    temperature_c: float | None
+    anesthetic_depth: str | None
+    notes: str | None
+
+
+class AnesthesiaRecordOut(ORMModel):
+    id: int
+    visit_id: int
+    procedure_id: int | None
+    preanesthetic_assessment: str | None
+    asa_status: str | None
+    fasted_hours: float | None
+    premedication: str | None
+    induction_agent: str | None
+    induction_dose: Decimal | None
+    induction_dose_unit: str | None
+    induction_route: str | None
+    induction_at: datetime | None
+    maintenance_agent: str | None
+    maintenance_mode: str | None
+    oxygen_flow_l_min: float | None
+    airway_device: str | None
+    airway_size: str | None
+    analgesia: str | None
+    fluid_therapy: str | None
+    complications: str | None
+    recovery_status: str | None
+    recovered_at: datetime | None
+    recovery_notes: str | None
+    anesthetist: str | None
+    notes: str | None
+    created_by: int
+    created_at: datetime
+    observations: list[AnesthesiaObservationOut] = []
+
+
+class AnesthesiaRecordCreateIn(AnesthesiaRecordIn):
+    initial_observation: AnesthesiaObservationIn | None = None
+
+
+class HospitalizationIn(BaseModel):
+    admitted_at: datetime | None = None
+    reason: str = Field(min_length=1, max_length=20000)
+    ward_or_cage: str | None = Field(default=None, max_length=80)
+    care_notes: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("reason")
+    @classmethod
+    def hospitalization_reason_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason cannot be blank")
+        return value
+
+    @field_validator("admitted_at")
+    @classmethod
+    def admitted_at_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("admitted_at must include a timezone")
+        return value
+
+
+class DischargeIn(BaseModel):
+    discharge_notes: str | None = Field(default=None, max_length=10000)
+
+
+class BootstrapStatusOut(BaseModel):
+    bootstrap_required: bool
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=256)
+    device_id: str = Field(default="unknown", max_length=120)
+
+    @field_validator("username", "device_id", mode="before")
+    @classmethod
+    def strip_login_metadata(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class UserOut(ORMModel):
+    id: int
+    username: str
+    full_name: str
+    is_admin: bool
+    is_active: bool
+    photo_available: bool = False
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=12, max_length=256)
+    is_admin: bool = False
+
+
+class PermissionIn(BaseModel):
+    permission_key: str = Field(min_length=1, max_length=100)
+    allowed: bool
+
+
+class OwnerCreate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    phone: str = Field(min_length=5, max_length=32)
+    email: str | None = Field(default=None, max_length=160)
+    address: str | None = Field(default=None, max_length=2000)
+    notes: str | None = Field(default=None, max_length=10000)
+
+    @field_validator("full_name", "phone", mode="before")
+    @classmethod
+    def strip_owner_identity(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def validate_owner_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if len(value) > 160 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Invalid email address")
+        return value
+
+
+class OwnerOut(ORMModel):
+    id: int
+    owner_code: str
+    full_name: str
+    phone: str
+    email: str | None
+    address: str | None
+    notes: str | None
+    archived: bool
+    created_at: datetime
+
+
+class PetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    species: str = Field(min_length=2, max_length=80)
+    breed: str | None = Field(default=None, max_length=120)
+    sex: str | None = Field(default=None, max_length=40)
+    date_of_birth: date | None = None
+    color: str | None = Field(default=None, max_length=80)
+    distinguishing_marks: str | None = Field(default=None, max_length=2000)
+    microchip_id: str | None = Field(default=None, max_length=120)
+    reproductive_status: str | None = Field(default=None, max_length=80)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def date_of_birth_not_in_future(cls, value: date | None) -> date | None:
+        if value is not None and value > date.today():
+            raise ValueError("Pet date of birth cannot be in the future")
+        return value
+
+
+class PetOut(ORMModel):
+    id: int
+    pet_code: str
+    owner_id: int
+    name: str
+    species: str
+    breed: str | None
+    sex: str | None
+    date_of_birth: date | None
+    color: str | None
+    distinguishing_marks: str | None
+    microchip_id: str | None
+    reproductive_status: str | None
+    medical_history: dict
+    archived: bool
+    created_at: datetime
+
+
+class MedicalHistoryIn(BaseModel):
+    allergies: list[str] = Field(default_factory=list, max_length=100)
+    chronic_conditions: list[str] = Field(default_factory=list, max_length=100)
+    previous_diseases: list[str] = Field(default_factory=list, max_length=100)
+    surgeries: list[str] = Field(default_factory=list, max_length=100)
+    injuries: list[str] = Field(default_factory=list, max_length=100)
+    current_medications: list[str] = Field(default_factory=list, max_length=100)
+    previous_medications: list[str] = Field(default_factory=list, max_length=100)
+    poisoning_history: list[str] = Field(default_factory=list, max_length=100)
+    diet: str | None = Field(default=None, max_length=2000)
+    parasite_control: str | None = Field(default=None, max_length=2000)
+    vaccination_summary: str | None = Field(default=None, max_length=5000)
+    notes: str | None = Field(default=None, max_length=20000)
+
+    @field_validator(
+        "allergies", "chronic_conditions", "previous_diseases", "surgeries",
+        "injuries", "current_medications", "previous_medications", "poisoning_history",
+        mode="before",
+    )
+    @classmethod
+    def validate_history_lists(cls, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("Medical history entries must be a list")
+        if len(value) > 100:
+            raise ValueError("A medical history list cannot contain more than 100 entries")
+        cleaned = []
+        for item in value:
+            if not isinstance(item, str) or len(item) > 300:
+                raise ValueError("Each medical history entry must be text up to 300 characters")
+            if item.strip():
+                cleaned.append(item.strip())
+        return cleaned
+
+
+class VisitCreate(BaseModel):
+    chief_complaint: str = Field(min_length=1, max_length=4000)
+    history: str | None = Field(default=None, max_length=20000)
+    subjective: str | None = Field(default=None, max_length=20000)
+    objective: str | None = Field(default=None, max_length=20000)
+    assessment: str | None = Field(default=None, max_length=20000)
+    plan: str | None = Field(default=None, max_length=20000)
+    visited_at: datetime | None = None
+    follow_up_at: datetime | None = None
+
+    @field_validator("chief_complaint")
+    @classmethod
+    def chief_complaint_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("chief_complaint cannot be blank")
+        return value
+
+    @field_validator("visited_at", "follow_up_at")
+    @classmethod
+    def visit_times_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Visit timestamps must include a timezone")
+        return value
+
+
+class VisitOut(ORMModel):
+    id: int
+    visit_code: str
+    pet_id: int
+    visited_at: datetime
+    chief_complaint: str
+    history: str | None
+    subjective: str | None
+    objective: str | None
+    assessment: str | None
+    plan: str | None
+    follow_up_at: datetime | None
+    created_by: int
+
+
+class VitalIn(BaseModel):
+    weight_kg: float | None = Field(default=None, gt=0, le=5000)
+    temperature_c: float | None = Field(default=None, ge=20, le=50)
+    heart_rate_bpm: int | None = Field(default=None, ge=1, le=1000)
+    respiratory_rate_min: int | None = Field(default=None, ge=1, le=500)
+    mucous_membranes: str | None = Field(default=None, max_length=120)
+    crt_seconds: float | None = Field(default=None, ge=0, le=30)
+    hydration: str | None = Field(default=None, max_length=120)
+    body_condition_score: float | None = Field(default=None, ge=1, le=9)
+    pain_score: float | None = Field(default=None, ge=0, le=10)
+    notes: str | None = Field(default=None, max_length=10000)
+
+
+class DiagnosisIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    status: str = "differential"
+    notes: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("name")
+    @classmethod
+    def diagnosis_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Diagnosis name cannot be blank")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def valid_status(cls, value: str) -> str:
+        if value not in {"differential", "suspected", "confirmed", "ruled_out"}:
+            raise ValueError("Invalid diagnosis status")
+        return value
+
+
+class PrescriptionIn(BaseModel):
+    medication_name: str = Field(min_length=1, max_length=180)
+    active_ingredient: str | None = Field(default=None, max_length=180)
+    dose: str = Field(min_length=1, max_length=160)
+    route: str = Field(min_length=1, max_length=100)
+    frequency: str = Field(min_length=1, max_length=100)
+    duration: str = Field(min_length=1, max_length=100)
+    instructions: str | None = Field(default=None, max_length=10000)
+
+    @field_validator("medication_name", "dose", "route", "frequency", "duration", mode="before")
+    @classmethod
+    def trim_required_prescription_text(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("Required prescription fields cannot be blank")
+        return value
+
+
+class VaccinationIn(BaseModel):
+    vaccine_name: str = Field(min_length=1, max_length=180)
+    manufacturer: str | None = Field(default=None, max_length=180)
+    indication: str | None = Field(default=None, max_length=10000)
+    administered_at: datetime
+    dose_value: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=4)
+    dose_unit: str | None = Field(default=None, max_length=40)
+    volume_ml: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=4)
+    concentration: str | None = Field(default=None, max_length=100)
+    route: str | None = Field(default=None, max_length=80)
+    injection_site: str | None = Field(default=None, max_length=100)
+    lot_number: str | None = Field(default=None, max_length=100)
+    batch_expiry: date | None = None
+    booster_at: datetime | None = None
+    administered_by: str | None = Field(default=None, max_length=160)
+    notes: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("vaccine_name")
+    @classmethod
+    def vaccine_name_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("vaccine_name cannot be blank")
+        return value
+
+    @field_validator("administered_at", "booster_at")
+    @classmethod
+    def vaccination_times_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Vaccination timestamps must include a timezone")
+        return value
+
+    @model_validator(mode="after")
+    def vaccination_dates_are_coherent(self):
+        administered_date = self.administered_at.date()
+        if self.batch_expiry is not None and self.batch_expiry < administered_date:
+            raise ValueError("Vaccine batch must not be expired on the administration date")
+        if self.booster_at is not None and self.booster_at <= self.administered_at:
+            raise ValueError("Booster date must be later than the administration date")
+        return self
+
+
+class InvoiceItemIn(BaseModel):
+    description: str = Field(min_length=1, max_length=250)
+    quantity: Decimal = Field(default=Decimal("1"), gt=0, max_digits=12, decimal_places=3)
+    unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+
+
+class InvoiceCreate(BaseModel):
+    visit_id: int = Field(ge=1)
+    items: list[InvoiceItemIn] = Field(min_length=1, max_length=200)
+    discount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
+
+
+class PaymentIn(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    method: str = Field(default="cash", min_length=1, max_length=30)
+    reference: str | None = Field(default=None, max_length=200)
+
+    @field_validator("method")
+    @classmethod
+    def valid_payment_method(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"cash", "card", "bank_transfer", "wallet"}:
+            raise ValueError("Unsupported payment method")
+        return value
+
+
+class RefundIn(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    method: str = Field(default="cash", min_length=1, max_length=30)
+    reference: str | None = Field(default=None, max_length=200)
+
+    @field_validator("method")
+    @classmethod
+    def valid_refund_method(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"cash", "card", "bank_transfer", "wallet"}:
+            raise ValueError("Unsupported refund method")
+        return value
+
+
+class FollowUpIn(BaseModel):
+    due_at: datetime
+    description: str = Field(min_length=1, max_length=10000)
+    visit_id: int | None = Field(default=None, ge=1)
+    status: str = "pending"
+
+    @field_validator("due_at")
+    @classmethod
+    def due_at_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("due_at must include a timezone")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def valid_followup_status(cls, value: str) -> str:
+        if value not in {"pending", "completed", "cancelled", "missed"}:
+            raise ValueError("Invalid follow-up status")
+        return value
+
+
+class ClinicProfileUpdate(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    phone: str = Field(default="", max_length=40)
+    email: str | None = Field(default=None, max_length=160)
+    address: str | None = Field(default=None, max_length=2000)
+    license_number: str | None = Field(default=None, max_length=100)
+    currency: str = Field(default="EGP", min_length=3, max_length=3)
+
+    @field_validator("name", "phone", "currency", mode="before")
+    @classmethod
+    def strip_required_strings(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("currency")
+    @classmethod
+    def valid_currency_code(cls, value: str) -> str:
+        value = value.upper()
+        if not re.fullmatch(r"[A-Z]{3}", value):
+            raise ValueError("Currency must be a three-letter ISO-style code")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def clinic_name_not_blank(cls, value: str) -> str:
+        if len(value.strip()) < 2:
+            raise ValueError("Clinic name must contain at least two characters")
+        return value.strip()
+
+    @field_validator("email")
+    @classmethod
+    def valid_optional_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Invalid email address")
+        return value
+
+    @field_validator("address", "license_number")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
