@@ -2,7 +2,7 @@
 
 Source: 0.4.16 candidate | Snapshot: 23 November 2026
 Feature branch: `phase-1/inventory-stock`
-Pull request: not opened yet; CI validation is pending
+Pull request: [#3 — feat: add inventory batches and FEFO dispensing](https://github.com/veterinarydev-png/Ved_Med/pull/3) (open, draft; not merged)
 
 ## Verified baseline inherited from 0.4.15
 - 58 backend/API tests passed (one upstream Starlette/httpx deprecation warning).
@@ -12,7 +12,7 @@ Pull request: not opened yet; CI validation is pending
 - Automated NSIS install, application-process launch and uninstall smoke test passed.
 - The 0.4.15 source PR was merged. The latest published GitHub Release is still 0.4.14.
 
-These results validate the 0.4.15 baseline, not the new 0.4.16 inventory changes.
+These results validate the 0.4.15 baseline, not the 0.4.16 inventory changes.
 
 ## Implemented in the 0.4.16 candidate
 
@@ -32,13 +32,15 @@ These results validate the 0.4.15 baseline, not the new 0.4.16 inventory changes
 - Dispense allocations and stock movement records are protected against ordinary update/delete operations; linked prescriptions/vaccinations cannot be deleted or detached through normal API routes.
 - Inventory visibility separates expired stock and medication/vaccine quantities with unverified expiry. The desktop workspace exposes SKU search, balances, low-stock alerts, batches, expiry, receipts, stock movements and adjustments.
 
-## 0.4.16 verification still pending
-- Backend/API test suite including FEFO issue, vaccine lots, receipt settlement, expiry rejection, audit visibility, permission boundaries and append-only guards.
-- Fresh SQLite Alembic migration through `0009_inventory_stock`.
-- Python compile and release-version consistency.
-- TypeScript type-check, Vite production bundle and Windows x64 NSIS build.
-- Automated clean-runner installer install/launch/uninstall smoke test.
-- The 0.4.16 CI run must pass before this branch is merged.
+## 0.4.16 CI verification — passed
+- GitHub Actions run `45219971809` on commit `7ee76180a347c419f2bb7e28d3dc526833d28419` completed successfully on 23 November 2026.
+- Backend/API suite: **68 passed**, one warning.
+- Python compile and release-version consistency checks passed.
+- Fresh SQLite Alembic migration completed through `0009_inventory_stock`.
+- Frontend production build and Windows x64 NSIS installer build passed.
+- Automated clean-runner NSIS install, application launch and uninstall smoke test passed.
+- The workflow's GitHub Release asset publishing step was skipped because this run was triggered by `pull_request`; no 0.4.16 installer release was published.
+- PR #3 remains open and in draft while the final UI fixes are validated by a fresh CI run.
 
 ## Not implemented or not accepted yet
 - Editing/deactivating inventory item records and SKU/unit changes after receiving stock.
@@ -55,7 +57,7 @@ These results validate the 0.4.15 baseline, not the new 0.4.16 inventory changes
 - Google sign-in, phone OTP, cloud sync, in-app backup/restore and in-app server/LAN setup wizard remain unimplemented.
 
 ## Decision
-0.4.16 is a development candidate, not a production-certified clinic system. Do not use live clinic stock or financial records until this branch passes CI and the PostgreSQL, LAN, permissions, backup/recovery and controlled clinic-pilot gates pass.
+0.4.16 is a development candidate, not a production-certified clinic system. The CI checks for the current candidate passed, but the PR is not merged and the application is not production-certified. Do not use live clinic stock or financial records until PostgreSQL, LAN, permissions, backup/recovery and controlled clinic-pilot gates pass.
 
 ## Pipeline
 0.4.15 baseline -> 0.4.16 inventory/FEFO -> item maintenance/returns/stocktake -> Auth/RBAC hardening -> Backup/Restore -> PostgreSQL 17 -> LAN/TLS -> Cloud Sync -> E2E/Security/Performance -> Clinic pilot -> Release candidate.
