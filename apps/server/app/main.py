@@ -775,12 +775,112 @@ def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, u
 @app.post("/api/pets/{pet_id}/vaccinations")
 def add_vaccination(pet_id: int, payload: VaccinationIn, request: Request, user: User = Depends(require_permission("vaccinations.create")), db: Session = Depends(get_db)):
     pet = ensure_parent_pet_view(db, user, pet_id)
-    row = Vaccination(pet_id=pet.id, **payload.model_dump())
+    inventory_item = None
+    selected_batch = None
+    requested_quantity = payload.dispense_quantity
+
+    if payload.inventory_item_id is not None:
+        if not user.is_admin and not _has_permission(db, user.id, "inventory.create"):
+            request.state.denied_permission = "inventory.create"
+            raise HTTPException(403, "Inventory create permission is required to dispense vaccine stock")
+        inventory_item = db.scalar(
+            select(InventoryItem).where(
+                InventoryItem.id == payload.inventory_item_id,
+                InventoryItem.category == "vaccine",
+                InventoryItem.is_active.is_(True),
+            ).with_for_update()
+        )
+        if not inventory_item:
+            raise HTTPException(404, "Active vaccine inventory item not found")
+
+        today = clinic_today()
+        batches = db.scalars(
+            select(InventoryBatch)
+            .where(
+                InventoryBatch.item_id == inventory_item.id,
+                InventoryBatch.remaining_quantity > 0,
+                InventoryBatch.expiry_date.is_not(None),
+                InventoryBatch.expiry_date >= today,
+            )
+            .order_by(
+                InventoryBatch.expiry_date.asc(),
+                InventoryBatch.received_at.asc(),
+                InventoryBatch.id.asc(),
+            )
+            .with_for_update()
+        ).all()
+        # A single vaccine administration must come from one physical lot so
+        # its lot number and expiry remain exact in the patient's record.
+        selected_batch = next(
+            (batch for batch in batches if Decimal(batch.remaining_quantity) >= requested_quantity),
+            None,
+        )
+        if selected_batch is None:
+            available = sum(
+                (stock_quantity(Decimal(batch.remaining_quantity)) for batch in batches),
+                Decimal("0.000"),
+            )
+            raise HTTPException(
+                409,
+                f"No single non-expired vaccine batch can supply {requested_quantity} {inventory_item.stock_unit}; "
+                f"total available across valid batches is {available}",
+            )
+
+    vaccination_data = payload.model_dump(exclude={"inventory_item_id", "dispense_quantity"})
+    if inventory_item and selected_batch:
+        vaccination_data["vaccine_name"] = inventory_item.name
+        vaccination_data["lot_number"] = selected_batch.batch_number
+        vaccination_data["batch_expiry"] = selected_batch.expiry_date
+
+    row = Vaccination(pet_id=pet.id, **vaccination_data)
     db.add(row)
     db.flush()
-    log_event(db, request, user, "CREATE", "vaccination", row.id, new_value=payload.model_dump())
+
+    dispense_record = None
+    allocations = []
+    if inventory_item and selected_batch and requested_quantity is not None:
+        dispense_record = InventoryDispense(
+            prescription_id=None,
+            vaccination_id=row.id,
+            inventory_item_id=inventory_item.id,
+            dispensed_quantity=requested_quantity,
+            created_by=user.id,
+        )
+        db.add(dispense_record)
+        db.flush()
+        before = stock_quantity(Decimal(selected_batch.remaining_quantity))
+        selected_batch.remaining_quantity = stock_quantity(before - requested_quantity)
+        movement = _create_stock_movement(
+            db, item_id=inventory_item.id, batch_id=selected_batch.id,
+            source_type="vaccination", source_id=row.id, direction="out",
+            quantity=requested_quantity, unit_cost=Decimal(selected_batch.unit_cost),
+            reason=f"Vaccine administered for vaccination record #{row.id}",
+            created_by=user.id,
+        )
+        allocations.append({
+            "batch_id": selected_batch.id, "batch_number": selected_batch.batch_number,
+            "expiry_date": selected_batch.expiry_date.isoformat(),
+            "quantity": str(requested_quantity), "movement_code": movement.movement_code,
+        })
+
+    log_event(db, request, user, "CREATE", "vaccination", row.id, new_value=vaccination_data)
+    if dispense_record and inventory_item:
+        log_event(
+            db, request, user, "STOCK_DISPENSE", "inventory_dispense", dispense_record.id,
+            new_value={
+                "vaccination_id": row.id, "inventory_item_id": inventory_item.id,
+                "dispensed_quantity": str(requested_quantity),
+                "stock_unit": inventory_item.stock_unit, "stock_allocations": allocations,
+            },
+        )
     db.commit()
-    return {"id": row.id, "pet_id": pet.id, **payload.model_dump(mode="json")}
+    return {
+        "id": row.id, "pet_id": pet.id, **row.__dict__,
+        "inventory_item_id": inventory_item.id if inventory_item else None,
+        "dispensed_quantity": str(requested_quantity) if inventory_item else None,
+        "stock_unit": inventory_item.stock_unit if inventory_item else None,
+        "stock_allocations": allocations,
+    }
 
 
 @app.post("/api/pets/{pet_id}/followups")
@@ -2323,7 +2423,18 @@ def update_vaccination(vaccination_id: int, payload: VaccinationIn, request: Req
     row = db.get(Vaccination, vaccination_id)
     if not row: raise HTTPException(404, "Vaccination not found")
     ensure_parent_pet_view(db, user, row.pet_id)
-    _update_record_fields(db, request, user, row, "vaccination", payload.model_dump(exclude_unset=True))
+    dispense_record = db.scalar(
+        select(InventoryDispense).where(InventoryDispense.vaccination_id == row.id)
+    )
+    changes = payload.model_dump(exclude_unset=True)
+    if dispense_record and (
+        ("inventory_item_id" in changes and changes["inventory_item_id"] != dispense_record.inventory_item_id)
+        or ("dispense_quantity" in changes and changes["dispense_quantity"] != dispense_record.dispensed_quantity)
+    ):
+        raise HTTPException(409, "A vaccination linked to issued stock cannot change its stock allocation")
+    changes.pop("inventory_item_id", None)
+    changes.pop("dispense_quantity", None)
+    _update_record_fields(db, request, user, row, "vaccination", changes)
     return {"ok": True, "vaccination_id": row.id}
 
 
@@ -2332,6 +2443,8 @@ def delete_vaccination(vaccination_id: int, request: Request, user: User = Depen
     row = db.get(Vaccination, vaccination_id)
     if not row: raise HTTPException(404, "Vaccination not found")
     ensure_parent_pet_view(db, user, row.pet_id)
+    if db.scalar(select(InventoryDispense.id).where(InventoryDispense.vaccination_id == row.id)):
+        raise HTTPException(409, "A vaccination that dispensed stock cannot be deleted; use a documented inventory adjustment if correction is required")
     _delete_record(db, request, user, row, "vaccination")
     return {"ok": True}
 
