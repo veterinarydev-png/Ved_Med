@@ -1,3 +1,7 @@
+export type BackupEntry = { filename:string; size_bytes:number; modified_at:string };
+export type BackupsSnapshot = { configured:boolean; destination:string|null; directory_available:boolean; directory_writable:boolean; items:BackupEntry[] };
+export type BackupVerifyResult = { valid:boolean; created_at:string; file_count:number; database_engine:string; size_bytes:number; sha256:string };
+
 export type User = {
   id: number;
   username: string;

@@ -1,6 +1,6 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.16` candidate  
+**Source version:** `0.4.17` candidate  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
 
-> **Release status:** Version 0.4.16 is a source candidate on `phase-1/inventory-stock`. GitHub Actions run `45219971809` passed: 68 backend tests, Python compile, fresh SQLite migration through `0009_inventory_stock`, frontend/Windows NSIS build, and automated installer install/launch/uninstall smoke test. PR [#3](https://github.com/veterinarydev-png/Ved_Med/pull/3) remains open and in draft; the candidate has not been merged or published. The latest published installer remains [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development system, not a production-certified clinic deployment. Use dummy data until PostgreSQL 17, real LAN/multi-device operation, backup/recovery and controlled clinic-pilot acceptance gates pass.
+> **Release status:** Version 0.4.16 inventory (PR #3) is merged to `main` and passed 68 backend tests, fresh SQLite migration through `0009_inventory_stock`, TypeScript/Vite, Windows NSIS build, and automated install/launch/uninstall smoke testing. Version 0.4.17 is a backup-management candidate on `phase-2/backup-restore`; its new API, SQLite restore drill and Windows installer checks are still pending. The latest published installer remains [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development system, not a production-certified clinic deployment. Use dummy data until a PostgreSQL 17 restore drill, real LAN/multi-device operation, backup/recovery and controlled clinic-pilot acceptance gates pass.
 
 ## What is implemented
 
@@ -27,12 +27,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Inventory tracks medications, vaccines, consumables and equipment by SKU and unit, with batch-level quantity, supplier, cost, lot and expiry. Stock receipts, FEFO issues and adjustments create append-only quantity movements. Medication prescriptions and vaccine administrations can optionally dispense from stock; paid purchases post to the existing expense/cashbook ledger.
 - Append-only audit events with hash chaining and application/DB protection against ordinary edits/deletes.
 - Private clinic CA / HTTPS certificate generator, LocalSubnet firewall helper, database-backed readiness probe (`/health/ready`) and Windows Task Scheduler scripts for automatic API startup/restart.
-- Encrypted USB backup using chunked AES-256-GCM streaming (VMBK02), Scrypt key derivation, SHA-256 manifests, path-safe extraction, verification, PostgreSQL dump/restore support and rollback preparation for failed restores. Older VMBK01 backups remain readable within a size cap. Local file writes coordinate with PostgreSQL backup locking.
+- Encrypted backup using chunked AES-256-GCM streaming (VMBK02), Scrypt key derivation, SHA-256 manifests, path-safe extraction, verification, PostgreSQL dump/restore support and rollback preparation for failed restores. Older VMBK01 backups remain readable within a size cap. Local file writes coordinate with PostgreSQL backup locking. Version 0.4.17 adds in-app backup listing, encrypted backup creation and integrity verification against an explicit server-configured destination; destructive restore remains an offline operator procedure.
 
 ### Desktop UI
 
 - Tauri 2 + React + TypeScript source for Windows.
-- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook; inventory UI for item search, batches, expiry, receipts, movements, adjustments and one-time receipt settlement; audit view and administrator-managed clinic identity settings.
+- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook; inventory UI for item search, batches, expiry, receipts, movements, adjustments and one-time receipt settlement; backup workspace for encrypted backup creation, listing and verification; audit view and administrator-managed clinic identity settings.
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
 - Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. With inventory permissions, medication prescriptions may dispense using FEFO, and vaccine administrations may dispense one complete dose from a single FEFO batch; the actual lot and expiry are copied into the vaccination record. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
@@ -158,7 +158,9 @@ Run `scripts/allow-lan-api.ps1` as Administrator on the server to allow TCP/8765
 
 ## Encrypted USB backup and restore
 
-Create an encrypted backup:
+For the in-app backup workspace, set `VETMED_BACKUP_DIR` in `apps/server/.env` to a dedicated folder on a separate filesystem (for example `E:/VetMedBackups`), then run `scripts/install-api-task.ps1` elevated so the LocalSystem API task can validate the drive and receive folder access. The Windows installer refuses the system drive. Restart the API after changing the destination. The desktop page can then create an encrypted backup and verify its integrity. A missing/disconnected target fails closed; the API does not silently fall back to the system drive.
+
+Create an encrypted backup manually when needed:
 
 ```powershell
 .\scripts\backup-to-usb.ps1 -Destination E:\VetMedBackups
@@ -176,7 +178,7 @@ Restore is destructive. Stop the API, confirm the target DB and test on staging 
 .\scripts\restore-backup.ps1 -File E:\VetMedBackups\VetMed_YYYYMMDD_HHMMSS.vmbak -ConfirmDestructive
 ```
 
-A backup is not accepted until a separate restore test has succeeded and its records, files and audit verification have been checked.
+If automatic rollback also fails during a restore, the tool attempts to create an encrypted pre-restore recovery archive and reports its path. Keep the API stopped and preserve the original backup and recovery archive for manual recovery. A backup is not accepted until a separate restore test has succeeded and its records, files and audit verification have been checked.
 
 ## Architecture
 

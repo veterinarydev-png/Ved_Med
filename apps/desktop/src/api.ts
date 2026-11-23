@@ -1,4 +1,4 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryBatch, InventoryReceipt, StockMovement } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryBatch, InventoryReceipt, StockMovement, BackupsSnapshot, BackupVerifyResult } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
@@ -153,4 +153,7 @@ export const api = {
   uploadAttachment: (petId:number, file:File, visitId?:number) => { const form = new FormData(); form.append('file',file); if (visitId) form.append('visit_id',String(visitId)); return request<{id:number;original_name:string;size_bytes:number;sha256:string}>(`/api/pets/${petId}/attachments`,{method:'POST',body:form}); },
   audit: () => request<Array<Record<string, unknown>>>('/api/audit/events?limit=100'),
   verifyAudit: () => request<{valid:boolean;first_invalid_event_id:number|null}>('/api/audit/verify'),
+  backups: () => request<BackupsSnapshot>('/api/backups'),
+  createBackup: (passphrase:string) => request<{filename:string;size_bytes:number;sha256:string;modified_at:string}>('/api/backups',{method:'POST',body:JSON.stringify({passphrase})}),
+  verifyBackup: (filename:string,passphrase:string) => request<BackupVerifyResult>(`/api/backups/${encodeURIComponent(filename)}/verify`,{method:'POST',body:JSON.stringify({passphrase})}),
 };

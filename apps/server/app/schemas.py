@@ -11,6 +11,17 @@ class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class BackupPassphraseIn(BaseModel):
+    passphrase: str = Field(min_length=16, max_length=256)
+
+    @field_validator("passphrase")
+    @classmethod
+    def reject_blank_backup_passphrase(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Backup passphrase cannot be blank")
+        return value
+
+
 class BootstrapIn(BaseModel):
     token: str
     username: str = Field(min_length=3, max_length=80)

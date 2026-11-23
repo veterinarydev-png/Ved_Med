@@ -8,6 +8,15 @@ DATA_DIR = Path(os.getenv("VETMED_DATA_DIR", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DATABASE_URL = os.getenv("VETMED_DATABASE_URL", f"sqlite:///{DATA_DIR / 'vetmed_dev.db'}")
+_backup_dir_value = os.getenv("VETMED_BACKUP_DIR", "").strip()
+BACKUP_DIR_CONFIGURED = bool(_backup_dir_value)
+if _backup_dir_value:
+    _backup_path = Path(_backup_dir_value).expanduser()
+    BACKUP_DIR = _backup_path if _backup_path.is_absolute() else (BASE_DIR / _backup_path).resolve()
+else:
+    # Shown for setup guidance only. API writes are disabled until an operator
+    # explicitly configures a dedicated backup destination in the server .env.
+    BACKUP_DIR = DATA_DIR / "backups"
 SESSION_TTL_HOURS = int(os.getenv("VETMED_SESSION_TTL_HOURS", "12"))
 BOOTSTRAP_TOKEN_FILE = Path(os.getenv("VETMED_BOOTSTRAP_TOKEN_FILE", DATA_DIR / "bootstrap.token"))
 BOOTSTRAP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -28,7 +37,7 @@ PERMISSION_KEYS = [
         "hospitalization", "followups", "attachments", "anesthesia", "finance", "expenses", "inventory", "users",
         "permissions", "audit", "backups", "reports", "clinic",
     )
-    for action in ("view", "create", "edit", "delete", "export", "print", "manage")
+    for action in (("view", "create", "verify", "manage") if module == "backups" else ("view", "create", "edit", "delete", "export", "print", "manage"))
 ]
 DEFAULT_USER_VIEW_PERMISSIONS = {
     "owners.view", "pets.view", "medical_history.view", "visits.view",

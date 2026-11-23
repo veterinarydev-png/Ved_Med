@@ -104,7 +104,7 @@ def pack_backup(passphrase: str, folder: Path, output: Path) -> None:
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise ValueError(f"Backup source contains a symbolic link: {path}")
-        if path.is_file() and path.name != "manifest.json":
+        if path.is_file() and path != (folder / "manifest.json"):
             manifest_files.append({"path": path.relative_to(folder).as_posix(), "size": path.stat().st_size, "sha256": sha256(path)})
     manifest = {
         "format": "VetMedBackup",
@@ -273,7 +273,7 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
     actual_files = {
         path.relative_to(payload_dir).as_posix()
         for path in payload_dir.rglob("*")
-        if path.is_file() and path.name != "manifest.json"
+        if path.is_file() and path != manifest_path
     }
     if actual_files != seen:
         raise ValueError("Backup contains files that are missing from its integrity manifest")
@@ -317,6 +317,27 @@ def create_backup(destination: Path, database_url: str, data_dir: Path, passphra
     return output
 
 
+def _atomic_restore_copy(source: Path, destination: Path) -> None:
+    """Copy a verified restore file to a sibling temporary file, then atomically replace."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix=f".{destination.name}.", suffix=".restore.tmp",
+            dir=destination.parent, delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            with source.open("rb") as source_stream:
+                shutil.copyfileobj(source_stream, temporary, length=CHUNK_BYTES)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, destination)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: str, confirm: bool) -> None:
     if not confirm:
         raise RuntimeError("Restore is destructive. Supply --confirm-destructive after stopping the API and verifying the target.")
@@ -340,10 +361,30 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
         staged_database = payload / database_name
         if not staged_database.is_file():
             raise RuntimeError("Verified database file is missing from the backup")
+        # Validate the staged database before touching the live database or uploads.
+        if database_engine == "postgresql":
+            if parsed.get_backend_name() != "postgresql" or not shutil.which("pg_restore") or not shutil.which("pg_dump"):
+                raise RuntimeError("PostgreSQL restore requires matching PostgreSQL URL and pg_dump/pg_restore tools")
+            listing = subprocess.run(["pg_restore", "--list", str(staged_database)], check=True, capture_output=True, text=True)
+            if not listing.stdout.strip():
+                raise RuntimeError("PostgreSQL backup contains no restorable objects")
+        else:
+            if parsed.get_backend_name() != "sqlite":
+                raise RuntimeError("Backup database type does not match the configured database")
+            with sqlite3.connect(staged_database) as candidate:
+                integrity = candidate.execute("PRAGMA integrity_check").fetchone()
+                if not integrity or integrity[0] != "ok":
+                    raise RuntimeError("SQLite backup database failed PRAGMA integrity_check")
         staged_uploads = payload / "uploads"
+        if not staged_uploads.is_dir():
+            raise RuntimeError("Verified upload directory is missing from the backup")
         live_uploads = data_dir / "uploads"
         rollback_uploads = stage / "uploads.rollback"
-        if live_uploads.exists():
+        had_live_uploads = live_uploads.exists()
+        # Copy rather than rename: the temp directory may be on a different
+        # volume from VETMED_DATA_DIR, and a failed cross-volume rename must
+        # never make the exception handler delete the only live attachment copy.
+        if had_live_uploads:
             shutil.copytree(live_uploads, rollback_uploads)
         db_backup: Path | None = None
         if info["database_engine"] == "postgresql":
@@ -357,37 +398,115 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
                 raise RuntimeError("Backup database type does not match the configured database")
             db_path = Path(unquote(parsed.database or ""))
             if not db_path.is_absolute(): db_path = Path.cwd() / db_path
+            if db_path.exists():
+                # A stopped API should leave no active SQLite writers. Checkpoint
+                # WAL before copying/replacing the main file so a stale -wal file
+                # cannot replay changes over the restored snapshot on next startup.
+                live_db = sqlite3.connect(db_path, timeout=15)
+                try:
+                    checkpoint = live_db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                finally:
+                    live_db.close()
+                if checkpoint and checkpoint[0] != 0:
+                    raise RuntimeError("SQLite WAL checkpoint is busy. Keep the API stopped and retry after all database connections have closed.")
+            for suffix in ("-wal", "-shm", "-journal"):
+                sidecar = Path(str(db_path) + suffix)
+                if sidecar.exists():
+                    if sidecar.stat().st_size > 0:
+                        raise RuntimeError(f"SQLite sidecar file still contains data: {sidecar.name}. Do not restore until the database is cleanly closed.")
+                    sidecar.unlink()
             db_backup = stage / "pre_restore.sqlite"
             if db_path.exists(): shutil.copy2(db_path, db_backup)
-        old_uploads_moved = False
         try:
             data_dir.mkdir(parents=True, exist_ok=True)
             if live_uploads.exists():
-                live_uploads.rename(stage / "live_uploads_old")
-                old_uploads_moved = True
+                shutil.rmtree(live_uploads)
             shutil.copytree(staged_uploads, live_uploads)
             if info["database_engine"] == "postgresql":
                 args, env = pg_env(database_url)
-                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
+                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
             else:
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
-                db_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(payload / info["database_file"], db_path)
-        except Exception:
-            shutil.rmtree(live_uploads, ignore_errors=True)
-            if old_uploads_moved and (stage / "live_uploads_old").exists():
-                (stage / "live_uploads_old").rename(live_uploads)
+                _atomic_restore_copy(staged_database, db_path)
+        except Exception as restore_error:
+            upload_rollback_error: Exception | None = None
+            try:
+                if live_uploads.exists():
+                    shutil.rmtree(live_uploads)
+                if had_live_uploads and rollback_uploads.exists():
+                    shutil.copytree(rollback_uploads, live_uploads)
+            except Exception as exc:
+                upload_rollback_error = exc
+
+            database_rollback_error: Exception | None = None
             if info["database_engine"] == "postgresql" and db_backup and db_backup.exists():
                 args, env = pg_env(database_url)
-                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--no-owner", str(db_backup)], env=env, check=False)
+                try:
+                    subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
+                except Exception as exc:
+                    database_rollback_error = exc
             elif info["database_engine"] != "postgresql" and db_backup and db_backup.exists():
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
-                shutil.copy2(db_backup, db_path)
-            raise
-        else:
-            shutil.rmtree(stage / "live_uploads_old", ignore_errors=True)
+                try:
+                    _atomic_restore_copy(db_backup, db_path)
+                except Exception as exc:
+                    database_rollback_error = exc
+
+            if upload_rollback_error or database_rollback_error:
+                failed_parts = []
+                if upload_rollback_error: failed_parts.append("attachment-store rollback failed")
+                if database_rollback_error: failed_parts.append("database rollback failed")
+
+                # TemporaryDirectory cleanup would otherwise remove the only
+                # pre-restore copy when automatic rollback itself fails. Before
+                # leaving this scope, preserve an encrypted, independently
+                # restorable recovery snapshot next to the source backup; fall
+                # back to the protected application data directory if needed.
+                recovery_snapshot: Path | None = None
+                recovery_snapshot_error: Exception | None = None
+                if db_backup and db_backup.is_file():
+                    try:
+                        recovery_payload = stage / "rollback-recovery"
+                        recovery_payload.mkdir(parents=True, exist_ok=True)
+                        database_recovery_name = "database.dump" if info["database_engine"] == "postgresql" else "database.sqlite"
+                        shutil.copy2(db_backup, recovery_payload / database_recovery_name)
+                        recovery_uploads = recovery_payload / "uploads"
+                        if rollback_uploads.is_dir():
+                            shutil.copytree(rollback_uploads, recovery_uploads)
+                        else:
+                            recovery_uploads.mkdir()
+                        (recovery_payload / "backup-info.json").write_text(
+                            json.dumps({
+                                "database_file": database_recovery_name,
+                                "database_engine": info["database_engine"],
+                                "purpose": "pre-restore-rollback",
+                            }, indent=2),
+                            encoding="utf-8",
+                        )
+                        recovery_name = f"VetMed_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.vmbak"
+                        for recovery_directory in (path.parent, data_dir / "restore-recovery"):
+                            try:
+                                recovery_directory.mkdir(parents=True, exist_ok=True)
+                                candidate = recovery_directory / recovery_name
+                                pack_backup(passphrase, recovery_payload, candidate)
+                                recovery_snapshot = candidate
+                                break
+                            except Exception as exc:
+                                recovery_snapshot_error = exc
+                    except Exception as exc:
+                        recovery_snapshot_error = exc
+
+                message = "Restore failed and " + " and ".join(failed_parts) + ". Keep the API stopped."
+                if recovery_snapshot:
+                    message += f" An encrypted pre-restore recovery snapshot was saved to: {recovery_snapshot}"
+                else:
+                    message += " WARNING: an encrypted recovery snapshot could not be saved; do not delete the original backup or temporary recovery material until a database administrator completes manual recovery."
+                    if recovery_snapshot_error:
+                        message += f" Recovery snapshot error: {type(recovery_snapshot_error).__name__}"
+                raise RuntimeError(message) from (database_rollback_error or upload_rollback_error)
+            raise restore_error
     print(f"Restore completed. Verified manifest created at {manifest.get('created_at')}.")
 
 
