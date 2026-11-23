@@ -24,6 +24,8 @@ def client():
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
     app.state.test_session_factory = TestingSession
 
     def override_get_db():
