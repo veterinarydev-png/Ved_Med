@@ -178,7 +178,7 @@ Restore is destructive. Stop the API, confirm the target DB and test on staging 
 .\scripts\restore-backup.ps1 -File E:\VetMedBackups\VetMed_YYYYMMDD_HHMMSS.vmbak -ConfirmDestructive
 ```
 
-A backup is not accepted until a separate restore test has succeeded and its records, files and audit verification have been checked.
+If automatic rollback also fails during a restore, the tool attempts to create an encrypted pre-restore recovery archive and reports its path. Keep the API stopped and preserve the original backup and recovery archive for manual recovery. A backup is not accepted until a separate restore test has succeeded and its records, files and audit verification have been checked.
 
 ## Architecture
 
