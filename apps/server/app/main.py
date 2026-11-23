@@ -7,14 +7,14 @@ from io import BytesIO
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, or_, select, text as sql_text
+from sqlalchemy import case, func, or_, select, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
@@ -26,13 +26,13 @@ from .config import (
 )
 from .database import Base, engine, get_db
 from .models import (
-    AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, Diagnosis, DiagnosticTest, FollowUp, Hospitalization,
+    AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry, Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization,
     ClinicProfile, Invoice, InvoiceItem, LoginAttempt, Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto,
     User, UserPermission, UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    InvoiceCreate, LoginIn, MedicalHistoryIn, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
+    ExpenseCreate, InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
@@ -172,6 +172,24 @@ def ensure_visit_scope(db: Session, user: User, visit_id: int) -> Visit:
 
 def money(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _create_cashbook_entry(
+    db: Session, *, direction: str, source_type: str, source_id: int,
+    category: str, description: str, amount: Decimal, method: str,
+    reference: str | None, occurred_at: datetime, created_by: int | None,
+) -> CashbookEntry:
+    entry = CashbookEntry(
+        entry_code=f"CB-TMP-{uuid.uuid4().hex[:12].upper()}",
+        direction=direction, source_type=source_type, source_id=source_id,
+        category=category, description=description[:240], amount=money(amount),
+        currency=CURRENCY, method=method, reference=reference,
+        occurred_at=occurred_at, created_by=created_by,
+    )
+    db.add(entry)
+    db.flush()
+    finalize_code(entry, "entry_code", "CB")
+    return entry
 
 
 @app.get("/health")
@@ -735,6 +753,13 @@ def add_payment(invoice_id: int, payload: PaymentIn, request: Request, user: Use
         raise HTTPException(422, "Payment exceeds outstanding balance")
     row = Payment(invoice_id=invoice.id, amount=amount, method=payload.method, reference=payload.reference, kind="payment", created_by=user.id)
     db.add(row)
+    db.flush()
+    _create_cashbook_entry(
+        db, direction="income", source_type="payment", source_id=row.id,
+        category="invoice_payment", description=f"Invoice {invoice.invoice_code} payment",
+        amount=amount, method=row.method, reference=row.reference,
+        occurred_at=row.paid_at, created_by=user.id,
+    )
     new_paid = paid + amount
     invoice.status = "paid" if new_paid == total else "partial"
     log_event(db, request, user, "PAYMENT", "invoice", invoice.id, old_value={"paid": str(paid), "status": "unpaid" if paid == 0 else "partial"}, new_value={"paid": str(new_paid), "status": invoice.status, "amount": str(amount)})
@@ -755,11 +780,193 @@ def refund_payment(invoice_id: int, payload: RefundIn, request: Request, user: U
         raise HTTPException(422, "Refund exceeds net paid amount")
     row = Payment(invoice_id=invoice.id, amount=amount, method=payload.method, reference=payload.reference, kind="refund", created_by=user.id)
     db.add(row)
+    db.flush()
+    _create_cashbook_entry(
+        db, direction="expense", source_type="refund", source_id=row.id,
+        category="invoice_refund", description=f"Refund for invoice {invoice.invoice_code}",
+        amount=amount, method=row.method, reference=row.reference,
+        occurred_at=row.paid_at, created_by=user.id,
+    )
     net = paid - amount
     invoice.status = "refunded" if net == 0 and paid == total else ("unpaid" if net == 0 else "partial" if net < total else "paid")
     log_event(db, request, user, "REFUND", "invoice", invoice.id, old_value={"net_paid": str(paid)}, new_value={"net_paid": str(net), "refund": str(amount)})
     db.commit()
     return {"refund_id": row.id, "net_paid": str(net), "outstanding": str(total - net), "status": invoice.status}
+
+
+@app.get("/api/finance/expenses")
+def list_expenses(
+    from_date: date | None = None,
+    to_date: date | None = None,
+    limit: int = 200,
+    user: User = Depends(require_permission("finance.view")),
+    db: Session = Depends(get_db),
+):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "from_date cannot be later than to_date")
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    filters = []
+    if from_date:
+        filters.append(Expense.occurred_at >= datetime.combine(from_date, datetime.min.time(), tzinfo=timezone.utc))
+    if to_date:
+        filters.append(Expense.occurred_at < datetime.combine(to_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc))
+    rows = db.execute(
+        select(Expense, User.full_name).outerjoin(User, User.id == Expense.created_by)
+        .where(*filters).order_by(Expense.occurred_at.desc(), Expense.id.desc()).limit(limit)
+    ).all()
+    log_event(db, Request(scope={"type": "http", "headers": [], "client": None, "server": None, "method": "GET", "path": "/api/finance/expenses", "query_string": b"", "scheme": "http", "http_version": "1.1", "asgi": {"version": "3.0"}}), user, "VIEW_EXPENSES", "expense")
+    db.commit()
+    return [{
+        "id": item.id, "expense_code": item.expense_code, "category": item.category,
+        "description": item.description, "amount": str(item.amount), "currency": item.currency,
+        "method": item.payment_method, "reference": item.reference, "vendor": item.vendor,
+        "occurred_at": item.occurred_at, "notes": item.notes, "created_by_name": actor_name,
+    } for item, actor_name in rows]
+
+
+@app.post("/api/finance/expenses")
+def create_expense(
+    payload: ExpenseCreate,
+    request: Request,
+    user: User = Depends(require_permission("expenses.create")),
+    db: Session = Depends(get_db),
+):
+    amount = money(payload.amount)
+    if amount <= 0:
+        raise HTTPException(422, "Expense must be at least 0.01 after currency rounding")
+    occurred_at = payload.occurred_at or utcnow()
+    expense = Expense(
+        expense_code=next_code(db, Expense, "expense_code", "EXP"),
+        category=payload.category, description=payload.description,
+        amount=amount, currency=CURRENCY, payment_method=payload.method,
+        reference=payload.reference, vendor=payload.vendor,
+        occurred_at=occurred_at, notes=payload.notes, created_by=user.id,
+    )
+    db.add(expense)
+    db.flush()
+    finalize_code(expense, "expense_code", "EXP")
+    _create_cashbook_entry(
+        db, direction="expense", source_type="expense", source_id=expense.id,
+        category=expense.category, description=expense.description, amount=amount,
+        method=expense.payment_method, reference=expense.reference,
+        occurred_at=expense.occurred_at, created_by=user.id,
+    )
+    log_event(
+        db, request, user, "EXPENSE_CREATE", "expense", expense.id,
+        new_value={"category": expense.category, "amount": str(amount), "method": expense.payment_method},
+    )
+    db.commit()
+    return {
+        "id": expense.id, "expense_code": expense.expense_code,
+        "category": expense.category, "description": expense.description,
+        "amount": str(amount), "currency": CURRENCY, "method": expense.payment_method,
+        "occurred_at": expense.occurred_at,
+    }
+
+
+@app.get("/api/finance/cashbook")
+def cashbook(
+    from_date: date | None = None,
+    to_date: date | None = None,
+    method: str | None = None,
+    direction: str | None = None,
+    limit: int = 200,
+    user: User = Depends(require_permission("finance.view")),
+    db: Session = Depends(get_db),
+):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, "from_date cannot be later than to_date")
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    if method is not None and method not in {"cash", "card", "bank_transfer", "wallet"}:
+        raise HTTPException(422, "Unsupported payment method")
+    if direction is not None and direction not in {"income", "expense"}:
+        raise HTTPException(422, "Unsupported cashbook direction")
+    filters = []
+    if from_date:
+        filters.append(CashbookEntry.occurred_at >= datetime.combine(from_date, datetime.min.time(), tzinfo=timezone.utc))
+    if to_date:
+        filters.append(CashbookEntry.occurred_at < datetime.combine(to_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc))
+    if method:
+        filters.append(CashbookEntry.method == method)
+    if direction:
+        filters.append(CashbookEntry.direction == direction)
+
+    totals = db.execute(select(
+        func.coalesce(func.sum(case((CashbookEntry.direction == "income", CashbookEntry.amount), else_=0)), 0),
+        func.coalesce(func.sum(case((CashbookEntry.direction == "expense", CashbookEntry.amount), else_=0)), 0),
+    ).where(*filters)).one()
+    method_rows = db.execute(
+        select(CashbookEntry.method, CashbookEntry.direction, func.sum(CashbookEntry.amount))
+        .where(*filters).group_by(CashbookEntry.method, CashbookEntry.direction)
+    ).all()
+    method_totals = {key: {"income": Decimal("0.00"), "expense": Decimal("0.00")} for key in ("cash", "card", "bank_transfer", "wallet")}
+    for row_method, row_direction, row_amount in method_rows:
+        method_totals[row_method][row_direction] = money(Decimal(row_amount or 0))
+    cash_income = method_totals["cash"]["income"]
+    cash_expenses = method_totals["cash"]["expense"]
+    rows = db.execute(
+        select(CashbookEntry, User.full_name)
+        .outerjoin(User, User.id == CashbookEntry.created_by)
+        .where(*filters)
+        .order_by(CashbookEntry.occurred_at.desc(), CashbookEntry.id.desc())
+        .limit(limit)
+    ).all()
+    count = db.scalar(select(func.count()).select_from(CashbookEntry).where(*filters)) or 0
+    opening_balance_set = bool(db.scalar(select(func.count()).select_from(CashbookEntry).where(CashbookEntry.source_type == "opening_balance")))
+    log_event(db, request, user, "VIEW_CASHBOOK", "cashbook", new_value={"from_date": str(from_date) if from_date else None, "to_date": str(to_date) if to_date else None})
+    db.commit()
+    income_total, expense_total = money(Decimal(totals[0] or 0)), money(Decimal(totals[1] or 0))
+    return {
+        "currency": CURRENCY,
+        "summary": {
+            "total_income": str(income_total),
+            "total_expenses": str(expense_total),
+            "net_movement": str(income_total - expense_total),
+            "cash_balance": str(cash_income - cash_expenses),
+            "entries_count": count,
+            "opening_balance_set": opening_balance_set,
+        },
+        "method_totals": [{
+            "method": key, "income": str(value["income"]), "expenses": str(value["expense"]),
+            "net": str(value["income"] - value["expense"]),
+        } for key, value in method_totals.items()],
+        "entries": [{
+            "id": entry.id, "entry_code": entry.entry_code, "direction": entry.direction,
+            "source_type": entry.source_type, "source_id": entry.source_id,
+            "category": entry.category, "description": entry.description,
+            "amount": str(entry.amount), "currency": entry.currency, "method": entry.method,
+            "reference": entry.reference, "occurred_at": entry.occurred_at,
+            "created_by_name": actor_name,
+        } for entry, actor_name in rows],
+    }
+
+
+@app.post("/api/finance/cashbook/opening-balance")
+def set_opening_balance(
+    payload: OpeningBalanceCreate,
+    request: Request,
+    user: User = Depends(require_permission("finance.manage")),
+    db: Session = Depends(get_db),
+):
+    exists = db.scalar(select(CashbookEntry.id).where(CashbookEntry.source_type == "opening_balance").limit(1))
+    if exists:
+        raise HTTPException(409, "Opening balance has already been recorded; use an audited adjustment entry instead")
+    amount = money(payload.amount)
+    if amount <= 0:
+        raise HTTPException(422, "Opening balance must be at least 0.01")
+    entry = _create_cashbook_entry(
+        db, direction=payload.direction, source_type="opening_balance", source_id=1,
+        category="opening_balance", description="Opening cash balance",
+        amount=amount, method="cash", reference=None, occurred_at=utcnow(), created_by=user.id,
+    )
+    log_event(
+        db, request, user, "OPENING_BALANCE_SET", "cashbook", entry.id,
+        new_value={"direction": payload.direction, "amount": str(amount), "currency": CURRENCY},
+    )
+    db.commit()
+    return {"entry_id": entry.id, "entry_code": entry.entry_code, "direction": entry.direction, "amount": str(amount), "currency": CURRENCY}
 
 
 @app.put("/api/owners/{owner_id}")
