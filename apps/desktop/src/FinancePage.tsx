@@ -152,10 +152,11 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
       </div>
       {!cashbook ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل دفتر الخزينة…</div> : <>
         <div className="stats-grid cashbook-summary">
-          <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>يشمل دفعات الفواتير والرصيد الافتتاحي</small></div>
+          <div className="stat-card"><span>الرصيد الافتتاحي</span><strong>{moneyLabel(cashbook.summary.opening_balance)}</strong><small>يُسجل مرة واحدة ولا يُحسب كإيراد</small></div>
+          <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>دفعات الفواتير فقط</small></div>
           <div className="stat-card"><span>إجمالي المصروفات</span><strong>{moneyLabel(cashbook.summary.total_expenses)}</strong><small>يشمل المصروفات والاستردادات</small></div>
-          <div className="stat-card"><span>صافي الحركة</span><strong>{moneyLabel(cashbook.summary.net_movement)}</strong><small>كل طرق الدفع مجتمعة</small></div>
-          <div className="stat-card"><span>صافي النقدية</span><strong>{moneyLabel(cashbook.summary.cash_balance)}</strong><small>حركات الدفع النقدي فقط</small></div>
+          <div className="stat-card"><span>صافي الحركة</span><strong>{moneyLabel(cashbook.summary.net_movement)}</strong><small>الحركة التشغيلية دون الرصيد الافتتاحي</small></div>
+          <div className="stat-card"><span>رصيد النقدية الحالي</span><strong>{moneyLabel(cashbook.summary.cash_balance)}</strong><small>الرصيد الافتتاحي + صافي حركات النقد</small></div>
         </div>
         {!cashbook.summary.opening_balance_set && <p className="notice warning">لم يتم تسجيل رصيد افتتاحي حتى الآن. صافي النقدية المعروض هو صافي الحركات المسجلة فقط، وليس رصيدًا افتتاحيًا فعليًا.</p>}
         {cashbook.entries.length === 0 ? <div className="empty-state compact"><p>لا توجد حركات مالية في الدفتر بعد.</p></div> : <div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>رقم الحركة</th><th>النوع</th><th>البيان</th><th>التصنيف</th><th>طريقة الدفع</th><th>المبلغ</th></tr></thead><tbody>{cashbook.entries.map(entry=><tr key={entry.id}><td>{new Date(entry.occurred_at).toLocaleString('ar-EG')}</td><td><span className="code-pill">{entry.entry_code}</span></td><td><span className={entry.direction==='income'?'active-pill':'status-pill'}>{entry.direction==='income'?'وارد':'منصرف'}</span></td><td>{entry.description}<small className="block-sub">{entry.created_by_name || 'مستخدم غير متاح'}{entry.reference ? ' · '+entry.reference : ''}</small></td><td>{categoryLabel(entry.category)}</td><td>{methodLabel(entry.method)}</td><td className={entry.direction==='income'?'online-text':'danger-text'}>{entry.direction==='expense'?'−':'+'}{moneyLabel(entry.amount)}</td></tr>)}</tbody></table></div>}
