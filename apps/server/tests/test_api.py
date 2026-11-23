@@ -1339,7 +1339,9 @@ def test_inventory_receipt_paid_to_cashbook_and_fefo_dispense(client, admin_head
 
     cashbook = client.get("/api/finance/cashbook", headers=admin_headers).json()
     assert cashbook["summary"]["total_expenses"] == "98.00"
-    assert any(row["source_type"] == "inventory_purchase" and row["source_id"] == receipt.json()["id"] for row in cashbook["entries"])
+    stock_expense = next(row for row in cashbook["entries"] if row["source_type"] == "expense" and row["category"] == "medicines")
+    assert stock_expense["description"] == "Stock purchase from Vet Wholesale"
+    assert receipt.json()["expense_code"] is not None
 
 
 def test_inventory_rejects_expired_batches_and_insufficient_dispense(client, admin_headers):
@@ -1371,7 +1373,7 @@ def test_inventory_rejects_expired_batches_and_insufficient_dispense(client, adm
     remaining = {row["batch_number"]: row["remaining_quantity"] for row in batches}
     assert remaining == {"EXPIRED": "20.000", "VALID": "4.000"}
     report = client.get(f"/api/pets/{pet['id']}/medical-report", headers=admin_headers).json()
-    assert not any(p.get("inventory_item_id") == item["id"] for visit_row in report["visits"] for p in visit_row.get("prescriptions", []))
+    assert not any(p.get("medication_name") == "Expired Test Drug" for visit_row in report["visits"] for p in visit_row.get("prescriptions", []))
 
 
 def test_unpaid_inventory_receipt_posts_cashbook_once_when_paid(client, admin_headers):
@@ -1403,7 +1405,7 @@ def test_unpaid_inventory_receipt_posts_cashbook_once_when_paid(client, admin_he
     assert duplicate.status_code == 409
     after = client.get("/api/finance/cashbook", headers=admin_headers).json()
     assert after["summary"]["total_expenses"] == "50.00"
-    assert sum(1 for row in after["entries"] if row["source_type"] == "inventory_purchase") == 1
+    assert sum(1 for row in after["entries"] if row["source_type"] == "expense" and row["category"] == "medicines") == 1
 
 
 def test_inventory_adjustments_are_audited_and_stock_ledger_is_append_only(client, admin_headers):
