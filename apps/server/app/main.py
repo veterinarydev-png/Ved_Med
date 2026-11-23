@@ -1268,16 +1268,6 @@ def create_inventory_receipt(
     if len(items_by_id) != len(item_ids) or any(not item.is_active for item in item_rows):
         raise HTTPException(422, "Every receipt line must reference an active inventory item")
 
-    for line in payload.items:
-        exists = db.scalar(
-            select(InventoryBatch.id).where(
-                InventoryBatch.item_id == line.inventory_item_id,
-                InventoryBatch.batch_number == line.batch_number,
-            ).limit(1)
-        )
-        if exists:
-            raise HTTPException(409, f"Batch {line.batch_number} already exists for {items_by_id[line.inventory_item_id].name}")
-
     total_cost = money(sum((line.quantity * line.unit_cost for line in payload.items), Decimal("0.00")))
     if payload.paid and total_cost <= 0:
         raise HTTPException(422, "Rounded purchase total must be greater than 0.00 for a paid receipt")
