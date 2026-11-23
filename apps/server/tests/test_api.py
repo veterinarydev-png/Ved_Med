@@ -1693,5 +1693,7 @@ def test_medication_and_vaccine_receipts_require_expiry_dates(client, admin_head
         },
     )
     assert expired_at_receipt.status_code == 422
-    assert "already expired" in expired_at_receipt.json()["detail"].lower()
+    detail = expired_at_receipt.json()["detail"]
+    detail_text = " ".join(str(part) for part in detail) if isinstance(detail, list) else str(detail)
+    assert "already expired" in detail_text.lower()
 
