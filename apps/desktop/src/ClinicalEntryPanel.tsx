@@ -24,10 +24,16 @@ export default function ClinicalEntryPanel({ pet, visits, report, permissions, i
   const can = (key:string) => isAdmin || permissions.includes(key);
   const canDispenseStock = can('inventory.view') && can('inventory.create');
   useEffect(() => {
-    if (!canDispenseStock) { setStockItems([]); return; }
+    let cancelled = false;
+    if (!canDispenseStock) { setStockItems([]); setStockItemsLoading(false); return () => { cancelled = true; }; }
+    if (active !== 'prescription' && active !== 'vaccination') { setStockItemsLoading(false); return () => { cancelled = true; }; }
     setStockItemsLoading(true);
-    api.inventoryItems().then(setStockItems).catch(() => setStockItems([])).finally(() => setStockItemsLoading(false));
-  }, [canDispenseStock]);
+    api.inventoryItems()
+      .then(items => { if (!cancelled) setStockItems(items); })
+      .catch(() => { if (!cancelled) setStockItems([]); })
+      .finally(() => { if (!cancelled) setStockItemsLoading(false); });
+    return () => { cancelled = true; };
+  }, [canDispenseStock, active]);
   useEffect(() => {
     if (!active) return;
     const handleKeyDown = (event: KeyboardEvent) => {
