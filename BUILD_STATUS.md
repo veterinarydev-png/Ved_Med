@@ -3,7 +3,7 @@
 Source: 0.4.17 candidate | Snapshot: 23 November 2026
 Base: `main` includes merged inventory release increment 0.4.16
 Feature branch: `phase-2/backup-restore`
-Pull request: being prepared; not yet opened
+Pull request: [#4](https://github.com/veterinarydev-png/Ved_Med/pull/4) open as draft; Windows installer CI still in progress
 
 ## Verified main baseline — 0.4.16 inventory
 
@@ -19,7 +19,7 @@ Pull request: being prepared; not yet opened
 ## Implemented in 0.4.17 candidate — backup management and recovery hardening
 
 ### In-app backup operations
-- Server backup destination is explicit through `VETMED_BACKUP_DIR`; the API refuses to create/verify files when this setting is blank, the target is missing, or it is not writable. Production mode checks that the backup target resides on a different filesystem from the clinic data directory. It does not fall back to the application disk if an external drive is disconnected.
+- Server backup destination is explicit through `VETMED_BACKUP_DIR`; the API refuses all operations when this setting is blank or the target is missing. Creating backups requires write access; verifying existing backups requires read access only. Production mode checks that the backup target resides on a different filesystem from the clinic data directory. It does not fall back to the application disk if an external drive is disconnected.
 - Permission-gated API supports backup listing, encrypted backup creation and integrity verification; `backups.verify` is an explicit permission key distinct from `backups.create`. Passphrases are sent only for the request and are not stored by the application.
 - Arabic desktop backup workspace displays storage status and backup files, creates encrypted backups and verifies a selected file without restoring it.
 - Backup create/verify actions are recorded in the append-only audit chain and are visible under the `backups.view` permission.
@@ -27,14 +27,14 @@ Pull request: being prepared; not yet opened
 
 ### Restore safety
 - Restore remains a deliberate offline maintenance operation; no in-session destructive restore endpoint or button is exposed.
-- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database. SQLite database replacement uses a sibling temporary file and atomic replace; existing upload files are copied into rollback staging rather than renamed across volumes, and rollback failures are reported explicitly.
+- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database. SQLite WAL is checkpointed before replacement, SQLite database replacement uses a sibling temporary file and atomic replace; existing upload files are copied into rollback staging rather than renamed across volumes, and rollback failures are reported explicitly.
 - PostgreSQL restore and automatic rollback use `--exit-on-error`; if automatic rollback fails the tool reports that explicitly and instructs the operator to keep the API stopped.
-- Added API tests for permission boundaries, create/list/verify, wrong passphrase, path traversal and missing destination fail-closed behavior.
+- Added API tests for permission boundaries, create/list/verify, wrong passphrase, path traversal, missing destination fail-closed behavior and verification from a read-only destination.
 - Added an isolated SQLite recovery drill that verifies both database values and uploaded-file restoration.
 
 ## 0.4.17 verification still pending
-- Backend/API tests for the new endpoints and backup tests have not yet run in GitHub Actions.
-- SQLite backup/restore drill must pass on the CI runner.
+- Backend/API tests, Python compilation, version consistency and fresh SQLite migration are passing in GitHub Actions run `45232926987`; the Windows installer job is still in progress.
+- The SQLite backup/restore drill, including active-WAL refusal and upload restoration, passed in the backend CI job.
 - TypeScript/Vite and Windows NSIS build + install/launch/uninstall smoke test must pass for 0.4.17.
 - The code path for PostgreSQL dump listing and restore rollback still requires a staging PostgreSQL 17 restore drill. It has not been validated against a real PostgreSQL server in this increment.
 - The in-app backup UI requires an operator to set `VETMED_BACKUP_DIR` to a dedicated external filesystem or mounted backup volume accessible to the server. The Windows API-task installer checks that a local backup drive is ready, rejects the Windows system drive, attempts to grant LocalSystem modify access, and resolves relative backup paths consistently.
@@ -50,7 +50,7 @@ Pull request: being prepared; not yet opened
 - Code signing, SmartScreen assessment, committed `apps/desktop/package-lock.json`, branded print/PDF templates and printer acceptance.
 
 ## Decision
-0.4.16 inventory is merged and CI-verified. The 0.4.17 backup-management candidate is not yet CI-verified or merged. The application is not production-certified. Use test data until PostgreSQL, LAN, backup/recovery, permissions and controlled clinic-pilot acceptance gates pass.
+0.4.16 inventory is merged and CI-verified. The 0.4.17 backend/API and SQLite restore checks have passed; its Windows build and installer smoke test remain pending, and PR #4 is not merged. The application is not production-certified. Use test data until PostgreSQL, LAN, backup/recovery, permissions and controlled clinic-pilot acceptance gates pass.
 
 ## Pipeline
 0.4.16 inventory -> 0.4.17 backup management/recovery hardening -> offline PostgreSQL 17 restore drill -> inventory maintenance/returns/stocktake -> Auth/RBAC hardening -> LAN/TLS -> Cloud Sync -> E2E/Security/Performance -> Clinic pilot -> Release candidate.
