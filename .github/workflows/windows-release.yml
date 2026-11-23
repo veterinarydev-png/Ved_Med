@@ -87,6 +87,15 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($api)) { $api = 'https://vetmed.local:8765' }
           ./scripts/build-desktop-windows.ps1 -ApiBaseUrl $api
 
+      - name: Smoke test NSIS install, launch and uninstall
+        shell: pwsh
+        run: |
+          $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
+          $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found in $bundle." }
+          ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName
+
+
       # Release assets are separate from Actions artifact storage. This avoids
       # the account/repository Actions artifact quota while keeping a durable
       # versioned installer download on the repository's Releases page.

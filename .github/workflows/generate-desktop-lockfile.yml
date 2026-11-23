@@ -1,0 +1,55 @@
+name: Generate desktop npm lockfile
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/generate-desktop-lockfile.yml'
+      - 'apps/desktop/package.json'
+
+permissions:
+  contents: write
+
+jobs:
+  generate-lockfile:
+    name: Generate and validate package-lock.json
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Pin npm 10.9.2
+        run: npm install --global npm@10.9.2
+
+      - name: Generate lockfile and validate clean install
+        working-directory: apps/desktop
+        run: |
+          npm --version
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          node -e "const p=require('./package.json'); const l=require('./package-lock.json'); if(l.lockfileVersion!==3 || l.version!==p.version || l.packages[''].version!==p.version) throw new Error('package-lock.json metadata mismatch'); console.log('Verified lockfile for desktop version '+p.version)"
+
+      - name: Push lockfile branch
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C automation/desktop-lockfile
+          git add apps/desktop/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No lockfile changes to publish."
+            exit 0
+          fi
+          git commit -m "build: lock desktop npm dependencies"
+          git push --force origin HEAD:refs/heads/automation/desktop-lockfile

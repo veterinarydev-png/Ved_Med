@@ -1,44 +1,46 @@
-# Vet med 0.4.14 — One-click Windows desktop build
+# Vet med 0.4.14 — Windows desktop build and install
 
-على Windows 10/11 بنظام 64-bit، فك ضغط الحزمة. أسهل طريقة هي الضغط مرتين على `START_VET_MED_BUILD.cmd`، أو افتح PowerShell داخل مجلد `Vet_med` وشغّل:
+## Published installer
+
+Download `Vet.med_0.4.14_x64-setup.exe` from:
+https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14
+
+Compare the SHA-256 with `Vet-med-release-manifest.txt` before distribution.
+
+This installer is the desktop client only. It does not install PostgreSQL, the FastAPI clinic server, TLS certificates or the LAN firewall rule.
+
+## Build from source
+
+On Windows 10/11 x64, double-click `START_VET_MED_BUILD.cmd`, or run:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
 .\BUILD_VET_MED_ONE_CLICK.ps1 -ApiBaseUrl https://vetmed.local:8765
 ```
 
-السكربت يقوم بالآتي بالترتيب:
+The bootstrap checks/installs Node.js 22, npm 10, Rust MSVC, Microsoft C++ Build Tools and WebView2. The build runs TypeScript/Vite, creates the Tauri NSIS installer and writes a SHA-256 manifest.
 
-1. يتحقق من Windows x64 ووجود `winget`.
-2. يثبت Node.js 22.x عند الحاجة، وRust stable، وأدوات Microsoft C++ Build Tools اللازمة لـMSVC.
-3. يجهّز بيئة Visual Studio للمترجم `cl.exe` ويختار Rust target `x86_64-pc-windows-msvc`.
-4. يتحقق من WebView2 Runtime ويثبت Microsoft Evergreen Runtime عند غيابه (يتطلب اتصالاً بخوادم Microsoft).
-5. يثبت تبعيات React/Vite، ثم يشغّل TypeScript type-check وVite production build.
-6. يبني Tauri NSIS `.exe` ويكتب `Vet-med-release-manifest.txt` وبصمة SHA-256.
+Output: `apps\desktop\src-tauri\target\release\bundle\nsis\`
 
-الناتج:
-`apps\desktop\src-tauri\target\release\bundle\nsis\`
+## npm lockfile
 
-## إعداد عنوان الخادم
-
-العنوان الافتراضي هو `https://vetmed.local:8765`. يجب أن يشير DNS أو ملف hosts إلى IP جهاز الخادم، وأن يكون الشهادة صالحة لهذا الاسم. يمكن تمرير عنوان آخر إلى السكربت، وسيُسمح للأصل نفسه في CSP الخاصة بالنسخة المبنية:
+The repository has no committed `apps/desktop/package-lock.json` yet. On an Internet-connected Windows build PC:
 
 ```powershell
-.\BUILD_VET_MED_ONE_CLICK.ps1 -ApiBaseUrl https://192.168.1.10:8765
+.\scripts\refresh-desktop-lockfile.ps1
+git add apps/desktop/package-lock.json
+git commit -m "build: lock desktop npm dependencies"
+git push
 ```
 
-لكن يجب عند استخدام IP أن يحتوي SAN في شهادة الخادم على هذا الـIP، وأن تثبّت شهادة CA على كل جهاز عميل. لا تستخدم HTTP على شبكة العيادة.
+The lockfile must be committed so future builds use `npm ci`.
 
-يمكن استخدام npm mirror معتمد:
+## Separate server deployment
 
-```powershell
-.\BUILD_VET_MED_ONE_CLICK.ps1 -Registry https://<approved-npm-mirror>/
-```
+The clinic server must be set up separately: PostgreSQL 17 (5432 loopback-only), FastAPI runtime, Alembic migrations, protected data/uploads, clinic TLS CA/certificate, Windows ACLs, scheduled API startup, local-subnet firewall and first-admin bootstrap.
 
-## ما الذي لا يفعله السكربت؟
+Follow `README.md` and `docs/USER_GUIDE_AR.md`; confirm `/health/ready` from each client. Do not enter real patient data before PostgreSQL, permissions, LAN/TLS and backup/restore acceptance.
 
-هذا السكربت يبني **برنامج سطح المكتب للعميل** فقط. لا يثبت قاعدة PostgreSQL ولا يجهز API على جهاز الخادم ولا ينشئ حساب المدير أو شهادات العيادة. هذه خطوات نشر منفصلة موثقة في `README.md` و`docs/USER_GUIDE_AR.md`؛ لا تعتبر العيادة جاهزة للاستخدام حتى تنجح اختبارات PostgreSQL وLAN/TLS والصلاحيات والنسخ الاحتياطي والاستعادة.
+## 0.4.14 CI evidence
 
-## GitHub Actions
-
-الملف `.github/workflows/windows-release.yml` يشغّل 53 اختبار API، ويفحص Python والمهاجرات، ثم يبني NSIS على Windows runner ويرفع EXE وملف SHA-256 كـArtifact. وجود الملف داخل المصدر لا يعني أن workflow نُفّذ؛ تأكد من نجاح تشغيله في تبويب Actions بعد رفع المصدر إلى GitHub.
+Workflow 45122270536: 53 backend tests, Python compile, SQLite migration smoke test, TypeScript, Vite, PowerShell syntax, Windows NSIS build and Release upload all passed. This does not replace clean Windows installation or PostgreSQL/LAN/recovery acceptance.
