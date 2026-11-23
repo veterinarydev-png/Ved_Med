@@ -802,7 +802,9 @@ def add_vaccination(pet_id: int, payload: VaccinationIn, request: Request, user:
                 InventoryBatch.item_id == inventory_item.id,
                 InventoryBatch.remaining_quantity > 0,
                 InventoryBatch.expiry_date.is_not(None),
-                InventoryBatch.expiry_date >= today,
+                InventoryBatch.expiry_date >= max(
+                today, payload.administered_at.astimezone(ZoneInfo("Africa/Cairo")).date()
+            ),
             )
             .order_by(
                 InventoryBatch.expiry_date.asc(),
@@ -1323,7 +1325,7 @@ def list_inventory_items(
             "is_active": item.is_active, "on_hand": str(on_hand),
             "available_quantity": str(available), "expired_quantity": str(expired),
             "unverified_quantity": str(unverified),
-            "low_stock": available <= Decimal(item.reorder_level),
+            "low_stock": Decimal(item.reorder_level) > 0 and available <= Decimal(item.reorder_level),
         })
     return result
 
@@ -1359,7 +1361,7 @@ def create_inventory_item(
         "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
         "is_active": item.is_active, "on_hand": "0.000", "available_quantity": "0.000",
         "expired_quantity": "0.000", "unverified_quantity": "0.000",
-        "low_stock": Decimal("0") <= Decimal(item.reorder_level),
+        "low_stock": Decimal(item.reorder_level) > 0,
     }
 
 
