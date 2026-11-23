@@ -1,3 +1,14 @@
+## 0.4.16 — 2026-11-23
+
+- Added inventory items for medications, vaccines, consumables and equipment with SKU, stock unit, reorder level and reference sale price.
+- Added supplier stock receipts with batch/lot, expiry, quantity and unit cost; receipts can be paid immediately or recorded unpaid and settled later.
+- Linked paid stock purchases to the existing EGP expense and cashbook ledgers without introducing a second financial source type.
+- Added batch stock balances, append-only stock movements, documented inbound/outbound adjustments, low-stock/expiry visibility and protection against editing issued-stock records.
+- Added FEFO medicine dispensing from prescription forms and FEFO vaccine dispensing from vaccination records; vaccine administration uses one physical batch so the patient's lot and expiry remain exact.
+- Medication/vaccine batches require an expiry date; expired and unknown-expiry medication/vaccine stock is not considered available for automatic dispensing.
+- Added an Arabic inventory workspace, optional clinical stock selectors and granular inventory permission checks.
+- Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.16`.
+
 ## 0.4.15 — 2026-11-23
 
 - Added EGP-only clinic expenses with validated categories, payment methods, vendor/reference metadata and independent permissions.
