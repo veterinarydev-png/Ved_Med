@@ -1603,7 +1603,9 @@ def list_inventory_batches(
     db.commit()
     return [{
         "id": batch.id, "item_id": item.id, "sku": item.sku, "item_name": item.name,
-        "stock_unit": item.stock_unit, "receipt_id": receipt.id, "receipt_code": receipt.receipt_code,
+        "category": item.category, "stock_unit": item.stock_unit,
+        "expiry_missing": bool(item.category in {"medication", "vaccine"} and batch.expiry_date is None),
+        "receipt_id": receipt.id, "receipt_code": receipt.receipt_code,
         "supplier": receipt.supplier, "batch_number": batch.batch_number,
         "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
         "received_quantity": str(batch.received_quantity), "remaining_quantity": str(batch.remaining_quantity),
