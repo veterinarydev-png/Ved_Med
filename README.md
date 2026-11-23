@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
 
-> **Release status:** Version 0.4.16 inventory (PR #3) is merged to `main` and passed 68 backend tests, fresh SQLite migration through `0009_inventory_stock`, TypeScript/Vite, Windows NSIS build, and automated install/launch/uninstall smoke testing. Version 0.4.17 is a backup-management candidate on `phase-2/backup-restore`; its new API, SQLite restore drill and Windows installer checks are still pending. The latest published installer remains [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development system, not a production-certified clinic deployment. Use dummy data until a PostgreSQL 17 restore drill, real LAN/multi-device operation, backup/recovery and controlled clinic-pilot acceptance gates pass.
+> **Release status (23 November 2026):** Source version `0.4.17` is on `main`: inventory (PR #3) and backup management/recovery (PR #4) are merged. PR #5 adds the reproducible desktop npm lockfile and its backend/SQLite migration/Windows installer checks passed (81 backend tests); it remains open as Draft. PR #6 fixes PostgreSQL trigger-function quoting and adds a PostgreSQL 17 migration/immutable-ledger CI gate; its latest workflow run is pending. The latest published installer remains [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development system, not a production-certified clinic deployment. Use dummy data until PostgreSQL staging restore, real LAN/multi-device operation, backup/recovery and controlled clinic-pilot gates pass.
 
 ## What is implemented
 
@@ -42,12 +42,13 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 
 ## Not finished / not accepted for production
 
-- The published 0.4.14 Windows NSIS installer passed GitHub-hosted install/launch/uninstall smoke testing; this does not replace a physical clinic-PC first-launch, API-connectivity, upgrade and restart acceptance test. The 0.4.16 candidate still needs its own CI build and installer smoke test.
-- The 0.4.15 baseline passed GitHub Actions TypeScript/Vite, 58 backend tests, SQLite migration through 0008 and Windows installer smoke testing. The 0.4.16 inventory candidate has not yet passed its CI gates. PostgreSQL 17 migration and concurrency remain unverified.
-- No committed `apps/desktop/package-lock.json` exists. Generate it using `scripts/refresh-desktop-lockfile.ps1`, validate with `npm ci`, and commit it.
+- The 0.4.17 source candidate has passed 81 backend tests, Python compilation, release-version consistency, fresh SQLite migration through `0009_inventory_stock`, TypeScript/Vite, Windows NSIS packaging and automated install/launch/uninstall smoke testing on PR #5. This is CI-runner evidence, not a physical clinic-PC acceptance test.
+- `apps/desktop/package-lock.json` is proposed in PR #5 but is not yet merged to `main`; the PR remains Draft.
+- PostgreSQL 17 migration and database-trigger acceptance are not yet verified. PR #6 adds a dedicated PostgreSQL 17 CI service and fixes invalid PL/pgSQL dollar-quote delimiters in migrations 0008 and 0009; the new acceptance workflow must pass before those fixes are accepted.
+- The latest published Windows installer remains v0.4.14. A PR build does not publish a release asset.
 - PostgreSQL deployment, TLS, firewall, Windows ACLs, simultaneous multi-device writes and server recovery need real environment testing.
 - A physical encrypted PostgreSQL + attachments backup/restore drill is still required.
-- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, automatic invoice lines from stock sale prices, Google sign-in, phone OTP, cloud sync and in-app backup/restore are not implemented.
+- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, automatic invoice lines from stock sale prices, Google sign-in, phone OTP and cloud sync are not implemented. Destructive restore remains an offline operator procedure; in-app backup listing, creation and verification are implemented.
 - In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows and species-specific clinical decision support remain incomplete.
 - English/LTR localization, branded PDF/receipt templates, printer acceptance and release signing are pending.
 
