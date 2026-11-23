@@ -829,7 +829,7 @@ def list_expenses(
     from_date: date | None = None,
     to_date: date | None = None,
     limit: int = 200,
-    user: User = Depends(require_permission("finance.view")),
+    user: User = Depends(require_permission("expenses.view")),
     db: Session = Depends(get_db),
 ):
     if from_date and to_date and from_date > to_date:
@@ -1930,6 +1930,8 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "attachment": "attachments.view",
         "profile_photo": "attachments.view",
         "invoice": "finance.view",
+        "expense": "expenses.view",
+        "cashbook": "finance.view",
         "clinic": "clinic.view",
         "user": "users.view",
         "session": "users.view",
