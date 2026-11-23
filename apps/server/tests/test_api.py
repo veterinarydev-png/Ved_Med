@@ -5,6 +5,7 @@ from decimal import Decimal
 from app.audit import verify_audit_chain
 from app.database import get_db
 from app.main import app
+from sqlalchemy import select
 
 
 def test_health(client):
@@ -1351,12 +1352,34 @@ def test_inventory_rejects_expired_batches_and_insufficient_dispense(client, adm
         json={
             "supplier": "Test Supplier", "paid": False,
             "items": [
-                {"inventory_item_id": item["id"], "batch_number": "EXPIRED", "expiry_date": "2020-01-01", "quantity": "20", "unit_cost": "1.00"},
                 {"inventory_item_id": item["id"], "batch_number": "VALID", "expiry_date": "2027-12-31", "quantity": "4", "unit_cost": "1.00"},
             ],
         },
     )
     assert receipt.status_code == 200, receipt.text
+
+    # Simulate legacy/imported stock with an expired lot. The API correctly
+    # refuses new expired receipts, but FEFO must also exclude old expired rows.
+    from datetime import date
+    from app.models import InventoryBatch, StockMovement, User
+    with app.state.test_session_factory() as db:
+        admin_id = db.scalar(select(User.id).where(User.username == "admin"))
+        legacy_expired = InventoryBatch(
+            item_id=item["id"], receipt_id=receipt.json()["id"], batch_number="EXPIRED",
+            expiry_date=date(2020, 1, 1), received_quantity=Decimal("20.000"),
+            remaining_quantity=Decimal("20.000"), unit_cost=Decimal("1.00"),
+            created_by=admin_id,
+        )
+        db.add(legacy_expired)
+        db.flush()
+        db.add(StockMovement(
+            movement_code="SM-LEGACY-EXPIRED-0001", item_id=item["id"], batch_id=legacy_expired.id,
+            source_type="receipt", source_id=receipt.json()["id"], direction="in",
+            quantity=Decimal("20.000"), unit_cost=Decimal("1.00"),
+            reason="Legacy expired batch imported for regression test", created_by=admin_id,
+        ))
+        db.commit()
+
     pet, visit = _create_inventory_test_visit(client, admin_headers)
     response = client.post(
         f"/api/visits/{visit['id']}/prescriptions",
