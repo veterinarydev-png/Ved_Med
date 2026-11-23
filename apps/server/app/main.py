@@ -276,7 +276,7 @@ def readiness():
     return {"status": "ready", "service": "vetmed-api", "version": app.version, "database": "reachable", "storage": "writable"}
 
 
-_BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\\.vmbak\\Z")
+_BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\.vmbak\Z")
 
 
 def _require_backup_storage() -> None:
