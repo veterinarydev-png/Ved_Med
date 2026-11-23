@@ -6,6 +6,7 @@
 - Hardened clinic settings: when the existing clinic profile cannot be loaded, the edit form is withheld and an explicit retry action is shown so default values cannot accidentally overwrite saved identity data.
 - Added Escape-key handling and accessible dialog semantics to shared, clinical, user and finance dialogs.
 - Improved responsive invoice-composer layout and dynamic interaction states.
+- Made the Windows release manifest read its version from `apps/desktop/package.json`, preventing stale hard-coded installer version labels.
 - Updated UI interaction audit to distinguish implemented controls from operator-script-only backup/restore and modules not currently implemented in the app.
 - Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.14`.
 

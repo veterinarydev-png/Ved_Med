@@ -14,6 +14,11 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Desktop = Join-Path $Root 'apps\desktop'
 $TauriConfig = Join-Path $Desktop 'src-tauri\tauri.conf.json'
 $Output = Join-Path $Desktop 'src-tauri\target\release\bundle\nsis'
+$PackageJson = Join-Path $Desktop 'package.json'
+if (!(Test-Path $PackageJson)) { throw "Desktop package metadata not found: $PackageJson" }
+$PackageMetadata = Get-Content $PackageJson -Raw | ConvertFrom-Json
+$AppVersion = [string]$PackageMetadata.version
+if ([string]::IsNullOrWhiteSpace($AppVersion)) { throw 'Desktop package version is empty; refusing to create a misleading release manifest.' }
 $TempConfig = Join-Path ([IO.Path]::GetTempPath()) ("vetmed-tauri-build-{0}.json" -f [guid]::NewGuid().ToString('N'))
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -61,10 +66,10 @@ $ApiOrigin = $ApiUri.GetLeftPart([UriPartial]::Authority)
 $NodeVersion = [version]((& node -p 'process.versions.node').ToString().Trim())
 $NpmVersion = [version]((& npm --version).ToString().Trim())
 if ($NodeVersion -lt [version]'20.19.0' -or $NodeVersion -ge [version]'23.0.0') {
-    throw "Unsupported Node.js $NodeVersion. Vet med 0.4.12 requires Node.js >=20.19 and <23 (recommended: 22.x)."
+    throw "Unsupported Node.js $NodeVersion. Vet med requires Node.js >=20.19 and <23 (recommended: 22.x)."
 }
 if ($NpmVersion -lt [version]'10.0.0' -or $NpmVersion -ge [version]'11.0.0') {
-    throw "Unsupported npm $NpmVersion. Vet med 0.4.12 requires npm >=10 and <11."
+    throw "Unsupported npm $NpmVersion. Vet med requires npm >=10 and <11."
 }
 
 $RustHost = (& rustc -vV 2>$null | Where-Object { $_ -like 'host:*' } | Select-Object -First 1)
@@ -104,7 +109,7 @@ try {
     $Hash = (Get-FileHash -Path $Installer.FullName -Algorithm SHA256).Hash
     $Manifest = @(
         'Product: Vet med',
-        'Version: 0.4.12',
+        "Version: $AppVersion",
         "Built (local): $([DateTimeOffset]::Now.ToString('o'))",
         "API origin: $ApiOrigin",
         "Node.js: $NodeVersion",
