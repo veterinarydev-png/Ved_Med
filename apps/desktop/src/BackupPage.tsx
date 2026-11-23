@@ -67,7 +67,7 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
       <div><p className="eyebrow">BACKUP & RECOVERY CONTROL</p><h1>النسخ الاحتياطي والاستعادة</h1><p className="muted">نسخ مشفرة لقاعدة البيانات ومرفقات المرضى، مع سجل تدقيق والتحقق من سلامة الملف.</p></div>
       <div className="heading-actions">
         <button type="button" className="secondary" onClick={()=>void load()} disabled={loading}>{loading?'جارٍ التحديث…':'تحديث ↻'}</button>
-        {canCreate && <button type="button" className="primary" onClick={()=>{setShowCreate(v=>!v);setError('');setMessage('');}} disabled={!snapshot.directory_available}>＋ إنشاء نسخة مشفرة</button>}
+        {canCreate && <button type="button" className="primary" onClick={()=>{setShowCreate(!showCreate);setPassphrase('');setConfirmPassphrase('');setError('');setMessage('');}} disabled={!snapshot.directory_available}>＋ إنشاء نسخة مشفرة</button>}
       </div>
     </div>
 
@@ -91,7 +91,7 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
     {snapshot.directory_available && <div className="panel backup-destination"><b>وجهة النسخ الحالية</b><code dir="ltr">{snapshot.destination}</code><small className="muted">الخادم يكتب إلى هذا المسار فقط. تأكد أن الوجهة على وسيط منفصل وأن لديك نسخة إضافية خارج العيادة.</small></div>}
 
     {showCreate && canCreate && snapshot.directory_available && <section className="panel backup-create-panel">
-      <div className="panel-heading"><div><h2>إنشاء نسخة احتياطية مشفرة</h2><p className="muted">يتم تضمين قاعدة البيانات ومجلد المرفقات في ملف واحد مشفر.</p></div><button type="button" className="text-button" onClick={()=>setShowCreate(false)} disabled={creating}>إغلاق</button></div>
+      <div className="panel-heading"><div><h2>إنشاء نسخة احتياطية مشفرة</h2><p className="muted">يتم تضمين قاعدة البيانات ومجلد المرفقات في ملف واحد مشفر.</p></div><button type="button" className="text-button" onClick={()=>{setShowCreate(false);setPassphrase('');setConfirmPassphrase('');}} disabled={creating}>إغلاق</button></div>
       <form className="form-stack backup-form" onSubmit={create}>
         <label>كلمة مرور تشفير النسخة<input type="password" autoComplete="new-password" minLength={16} maxLength={256} required value={passphrase} onChange={e=>setPassphrase(e.target.value)} /></label>
         <label>تأكيد كلمة المرور<input type="password" autoComplete="new-password" minLength={16} maxLength={256} required value={confirmPassphrase} onChange={e=>setConfirmPassphrase(e.target.value)} /></label>
@@ -123,8 +123,8 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
       <div className="notice warning">لا توجد استعادة مباشرة داخل الجلسة الحالية عمدًا. فشل الاستعادة أو فشل الرجوع التلقائي في PostgreSQL يتطلب بقاء الخادم متوقفًا ومراجعة مسؤول قاعدة البيانات.</div>
     </section>
 
-    {verifyTarget && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!verifying)setVerifyTarget(null);}}><section className="modal" role="dialog" aria-modal="true" aria-label="التحقق من نسخة احتياطية">
-      <div className="modal-heading"><h2>التحقق من ملف النسخة</h2><button type="button" onClick={()=>setVerifyTarget(null)} disabled={verifying}>×</button></div>
+    {verifyTarget && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!verifying){setVerifyTarget(null);setVerifyPassphrase('');}}}><section className="modal" role="dialog" aria-modal="true" aria-label="التحقق من نسخة احتياطية">
+      <div className="modal-heading"><h2>التحقق من ملف النسخة</h2><button type="button" onClick={()=>{setVerifyTarget(null);setVerifyPassphrase('');}} disabled={verifying}>×</button></div>
       <p className="muted">{verifyTarget.filename}</p>
       <form className="form-stack" onSubmit={verify}>
         <label>كلمة مرور فك التحقق<input type="password" autoComplete="current-password" minLength={16} required autoFocus value={verifyPassphrase} onChange={e=>setVerifyPassphrase(e.target.value)}/></label>
