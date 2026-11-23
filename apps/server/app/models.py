@@ -321,7 +321,7 @@ class InventoryReceipt(Base):
 class InventoryBatch(Base):
     __tablename__ = "inventory_batches"
     __table_args__ = (
-        UniqueConstraint("item_id", "batch_number", name="uq_inventory_batch_item_number"),
+        Index("ix_inventory_batches_item_batch", "item_id", "batch_number"),
         CheckConstraint("received_quantity > 0", name="ck_inventory_batch_received_positive"),
         CheckConstraint("remaining_quantity >= 0 AND remaining_quantity <= received_quantity", name="ck_inventory_batch_remaining_range"),
         CheckConstraint("unit_cost >= 0", name="ck_inventory_batch_unit_cost"),
