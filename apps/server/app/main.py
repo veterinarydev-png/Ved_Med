@@ -974,16 +974,16 @@ def set_opening_balance(
     amount = money(payload.amount)
     if amount <= 0:
         raise HTTPException(422, "Opening balance must be at least 0.01")
-    entry = _create_cashbook_entry(
-        db, direction=payload.direction, source_type="opening_balance", source_id=1,
-        category="opening_balance", description="Opening cash balance",
-        amount=amount, method="cash", reference=None, occurred_at=utcnow(), created_by=user.id,
-    )
-    log_event(
-        db, request, user, "OPENING_BALANCE_SET", "cashbook", entry.id,
-        new_value={"direction": payload.direction, "amount": str(amount), "currency": CURRENCY},
-    )
     try:
+        entry = _create_cashbook_entry(
+            db, direction=payload.direction, source_type="opening_balance", source_id=1,
+            category="opening_balance", description="Opening cash balance",
+            amount=amount, method="cash", reference=None, occurred_at=utcnow(), created_by=user.id,
+        )
+        log_event(
+            db, request, user, "OPENING_BALANCE_SET", "cashbook", entry.id,
+            new_value={"direction": payload.direction, "amount": str(amount), "currency": CURRENCY},
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
