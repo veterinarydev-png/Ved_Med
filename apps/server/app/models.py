@@ -152,6 +152,8 @@ class Prescription(Base):
     frequency: Mapped[str] = mapped_column(String(120))
     duration: Mapped[str] = mapped_column(String(120))
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    inventory_item_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=True, index=True)
+    dispensed_quantity: Mapped[float | None] = mapped_column(Numeric(12, 3), nullable=True)
 
 
 class Vaccination(Base):
@@ -271,6 +273,110 @@ class CashbookEntry(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InventoryItem(Base):
+    __tablename__ = "inventory_items"
+    __table_args__ = (
+        UniqueConstraint("sku", name="uq_inventory_items_sku"),
+        CheckConstraint("category IN ('medication', 'vaccine', 'consumable', 'equipment')", name="ck_inventory_item_category"),
+        CheckConstraint("reorder_level >= 0", name="ck_inventory_item_reorder_level"),
+        CheckConstraint("default_sale_price IS NULL OR default_sale_price >= 0", name="ck_inventory_item_sale_price"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sku: Mapped[str] = mapped_column(String(48))
+    name: Mapped[str] = mapped_column(String(180), index=True)
+    category: Mapped[str] = mapped_column(String(24), index=True)
+    active_ingredient: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    dosage_form: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    stock_unit: Mapped[str] = mapped_column(String(40))
+    reorder_level: Mapped[float] = mapped_column(Numeric(12, 3), default=0, nullable=False)
+    default_sale_price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InventoryReceipt(Base):
+    __tablename__ = "inventory_receipts"
+    __table_args__ = (
+        UniqueConstraint("receipt_code", name="uq_inventory_receipts_code"),
+        CheckConstraint("status IN ('unpaid', 'paid')", name="ck_inventory_receipt_status"),
+        CheckConstraint("total_cost >= 0", name="ck_inventory_receipt_total_cost"),
+        CheckConstraint("payment_method IS NULL OR payment_method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_inventory_receipt_payment_method"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    receipt_code: Mapped[str] = mapped_column(String(32))
+    supplier: Mapped[str] = mapped_column(String(180))
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="unpaid", nullable=False)
+    total_cost: Mapped[float] = mapped_column(Numeric(12, 2), default=0, nullable=False)
+    payment_method: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InventoryBatch(Base):
+    __tablename__ = "inventory_batches"
+    __table_args__ = (
+        UniqueConstraint("item_id", "batch_number", name="uq_inventory_batch_item_number"),
+        CheckConstraint("received_quantity > 0", name="ck_inventory_batch_received_positive"),
+        CheckConstraint("remaining_quantity >= 0 AND remaining_quantity <= received_quantity", name="ck_inventory_batch_remaining_range"),
+        CheckConstraint("unit_cost >= 0", name="ck_inventory_batch_unit_cost"),
+        Index("ix_inventory_batches_item_expiry", "item_id", "expiry_date"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), index=True)
+    receipt_id: Mapped[int] = mapped_column(ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), index=True)
+    batch_number: Mapped[str] = mapped_column(String(100))
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    received_quantity: Mapped[float] = mapped_column(Numeric(12, 3))
+    remaining_quantity: Mapped[float] = mapped_column(Numeric(12, 3))
+    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+class InventoryAdjustment(Base):
+    __tablename__ = "inventory_adjustments"
+    __table_args__ = (
+        CheckConstraint("direction IN ('in', 'out')", name="ck_inventory_adjustment_direction"),
+        CheckConstraint("quantity > 0", name="ck_inventory_adjustment_quantity_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id", ondelete="RESTRICT"), index=True)
+    direction: Mapped[str] = mapped_column(String(8))
+    quantity: Mapped[float] = mapped_column(Numeric(12, 3))
+    reason: Mapped[str] = mapped_column(String(500))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StockMovement(Base):
+    """Append-only quantity ledger. Batch remaining quantities are the locked projection."""
+    __tablename__ = "stock_movements"
+    __table_args__ = (
+        UniqueConstraint("movement_code", name="uq_stock_movement_code"),
+        UniqueConstraint("source_type", "source_id", "batch_id", name="uq_stock_movement_source_batch"),
+        CheckConstraint("source_type IN ('receipt', 'prescription', 'adjustment')", name="ck_stock_movement_source_type"),
+        CheckConstraint("direction IN ('in', 'out')", name="ck_stock_movement_direction"),
+        CheckConstraint("quantity > 0", name="ck_stock_movement_quantity_positive"),
+        Index("ix_stock_movements_item_time", "item_id", "occurred_at"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    movement_code: Mapped[str] = mapped_column(String(32))
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id", ondelete="RESTRICT"), index=True)
+    source_type: Mapped[str] = mapped_column(String(24))
+    source_id: Mapped[int] = mapped_column(Integer)
+    direction: Mapped[str] = mapped_column(String(8))
+    quantity: Mapped[float] = mapped_column(Numeric(12, 3))
+    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    reason: Mapped[str] = mapped_column(String(500))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 
 class FollowUp(Base):
