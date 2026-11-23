@@ -248,6 +248,7 @@ class CashbookEntry(Base):
     __table_args__ = (
         UniqueConstraint("source_type", "source_id", name="uq_cashbook_source"),
         CheckConstraint("direction IN ('income', 'expense')", name="ck_cashbook_direction"),
+        CheckConstraint("source_type IN ('payment', 'refund', 'expense', 'opening_balance')", name="ck_cashbook_source_type"),
         CheckConstraint("amount > 0", name="ck_cashbook_amount_positive"),
         CheckConstraint("currency = 'EGP'", name="ck_cashbook_currency_egp"),
         CheckConstraint("method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_cashbook_method"),
