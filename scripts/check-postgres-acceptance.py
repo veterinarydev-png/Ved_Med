@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import uuid
+from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import create_engine, delete, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
+
+SERVER_SOURCE = Path(__file__).resolve().parents[1] / "apps" / "server"
+sys.path.insert(0, str(SERVER_SOURCE))
 
 from app.models import (
     AuditEvent,
