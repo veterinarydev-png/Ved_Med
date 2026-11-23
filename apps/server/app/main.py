@@ -29,7 +29,7 @@ from .database import Base, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryReceipt, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
@@ -708,14 +708,19 @@ def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, u
     if inventory_item:
         prescription_data["medication_name"] = inventory_item.name
         prescription_data["active_ingredient"] = inventory_item.active_ingredient or payload.active_ingredient
-    row = Prescription(
-        visit_id=visit_id,
-        inventory_item_id=inventory_item.id if inventory_item else None,
-        dispensed_quantity=requested_quantity if inventory_item else None,
-        **prescription_data,
-    )
+    row = Prescription(visit_id=visit_id, **prescription_data)
     db.add(row)
     db.flush()
+    dispense_record = None
+    if inventory_item and requested_quantity is not None:
+        dispense_record = InventoryDispense(
+            prescription_id=row.id,
+            inventory_item_id=inventory_item.id,
+            dispensed_quantity=requested_quantity,
+            created_by=user.id,
+        )
+        db.add(dispense_record)
+        db.flush()
 
     allocations = []
     if inventory_item and requested_quantity is not None:
