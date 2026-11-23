@@ -182,7 +182,9 @@ def _create_cashbook_entry(
     reference: str | None, occurred_at: datetime, created_by: int | None,
 ) -> CashbookEntry:
     entry = CashbookEntry(
-        entry_code=f"CB-TMP-{uuid.uuid4().hex[:12].upper()}",
+        # The final code is assigned before INSERT so the append-only trigger
+        # never needs a follow-up UPDATE after the row is written.
+        entry_code=f"CB-{uuid.uuid4().hex[:12].upper()}",
         direction=direction, source_type=source_type, source_id=source_id,
         category=category, description=description[:240], amount=money(amount),
         currency=CURRENCY, method=method, reference=reference,
@@ -190,7 +192,6 @@ def _create_cashbook_entry(
     )
     db.add(entry)
     db.flush()
-    finalize_code(entry, "entry_code", "CB")
     return entry
 
 
