@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sqlite3
 import tarfile
 import tempfile
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from cryptography.exceptions import InvalidTag
 
+import app.backup_tool as backup_tool
 from app.backup_tool import _atomic_restore_copy, _extract_verified_tar, create_backup, decrypt_backup, restore_backup
 
 
@@ -110,6 +112,43 @@ def test_sqlite_restore_refuses_busy_wal_without_touching_live_data(tmp_path):
         reader.close()
 
     assert _read_value(database) == "after"
+
+
+def test_failed_rollback_preserves_encrypted_recovery_snapshot(tmp_path, monkeypatch):
+    database = tmp_path / "clinic.sqlite"
+    _set_value(database, "before-restore")
+    data_dir = tmp_path / "data"
+    uploads = data_dir / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "patient.txt").write_text("original attachment", encoding="utf-8")
+    destination = tmp_path / "backups"
+    destination.mkdir()
+    backup = create_backup(destination, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
+
+    _set_value(database, "after-change")
+    (uploads / "patient.txt").write_text("changed attachment", encoding="utf-8")
+
+    def fail_atomic_copy(source: Path, target: Path) -> None:
+        raise OSError("simulated database replacement and rollback failure")
+
+    monkeypatch.setattr(backup_tool, "_atomic_restore_copy", fail_atomic_copy)
+    with pytest.raises(RuntimeError, match="encrypted pre-restore recovery snapshot"):
+        restore_backup(backup, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE, confirm=True)
+
+    recovery_files = [item for item in destination.glob("VetMed_*.vmbak") if item != backup]
+    assert len(recovery_files) == 1
+    recovery = recovery_files[0]
+    with tempfile.TemporaryDirectory(prefix="vetmed-test-recovery-") as temporary:
+        manifest = decrypt_backup(recovery, PASSPHRASE, Path(temporary))
+        info = json.loads((Path(temporary) / "payload" / "backup-info.json").read_text(encoding="utf-8"))
+        assert manifest["format"] == "VetMedBackup"
+        assert info["purpose"] == "pre-restore-rollback"
+        assert info["database_file"] == "database.sqlite"
+        with sqlite3.connect(Path(temporary) / "payload" / info["database_file"]) as restored:
+            assert restored.execute("SELECT value FROM recovery_probe").fetchone()[0] == "after-change"
+        assert (Path(temporary) / "payload" / "uploads" / "patient.txt").read_text(encoding="utf-8") == "original attachment"
+
+    assert _read_value(database) == "after-change"
 
 
 def test_restore_requires_explicit_destructive_confirmation(tmp_path):
