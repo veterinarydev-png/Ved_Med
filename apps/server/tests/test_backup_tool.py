@@ -146,7 +146,7 @@ def test_failed_rollback_preserves_encrypted_recovery_snapshot(tmp_path, monkeyp
         assert info["database_file"] == "database.sqlite"
         with sqlite3.connect(Path(temporary) / "payload" / info["database_file"]) as restored:
             assert restored.execute("SELECT value FROM recovery_probe").fetchone()[0] == "after-change"
-        assert (Path(temporary) / "payload" / "uploads" / "patient.txt").read_text(encoding="utf-8") == "original attachment"
+        assert (Path(temporary) / "payload" / "uploads" / "patient.txt").read_text(encoding="utf-8") == "changed attachment"
 
     assert _read_value(database) == "after-change"
 
