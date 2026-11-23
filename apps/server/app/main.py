@@ -1003,7 +1003,7 @@ def set_opening_balance(
     try:
         entry = _create_cashbook_entry(
             db, direction=payload.direction, source_type="opening_balance", source_id=1,
-            category="opening_balance", description="Opening cash balance",
+            category="opening_balance", description="الرصيد الافتتاحي للنقدية",
             amount=amount, method="cash", reference=None, occurred_at=utcnow(), created_by=user.id,
         )
         log_event(
