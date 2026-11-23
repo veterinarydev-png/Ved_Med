@@ -875,7 +875,7 @@ def add_vaccination(pet_id: int, payload: VaccinationIn, request: Request, user:
         )
     db.commit()
     return {
-        "id": row.id, "pet_id": pet.id, **row.__dict__,
+        "id": row.id, "pet_id": pet.id, **vaccination_data,
         "inventory_item_id": inventory_item.id if inventory_item else None,
         "dispensed_quantity": str(requested_quantity) if inventory_item else None,
         "stock_unit": inventory_item.stock_unit if inventory_item else None,
