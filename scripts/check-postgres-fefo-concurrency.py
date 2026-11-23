@@ -4,7 +4,7 @@ import asyncio
 import os
 import sys
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -115,7 +115,7 @@ async def main_async() -> None:
         item_id = item_response.json()["id"]
 
         expiry_date = (
-            __import__("datetime").datetime.now(ZoneInfo("Africa/Cairo")).date()
+            datetime.now(ZoneInfo("Africa/Cairo")).date()
             + timedelta(days=90)
         ).isoformat()
         receipt_response = await client.post(
