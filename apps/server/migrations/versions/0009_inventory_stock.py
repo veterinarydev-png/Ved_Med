@@ -111,7 +111,7 @@ def upgrade():
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.UniqueConstraint("movement_code", name="uq_stock_movement_code"),
         sa.UniqueConstraint("source_type", "source_id", "batch_id", name="uq_stock_movement_source_batch"),
-        sa.CheckConstraint("source_type IN ('receipt', 'prescription', 'adjustment')", name="ck_stock_movement_source_type"),
+        sa.CheckConstraint("source_type IN ('receipt', 'prescription', 'vaccination', 'adjustment')", name="ck_stock_movement_source_type"),
         sa.CheckConstraint("direction IN ('in', 'out')", name="ck_stock_movement_direction"),
         sa.CheckConstraint("quantity > 0", name="ck_stock_movement_quantity_positive"),
     )
@@ -122,15 +122,19 @@ def upgrade():
     op.create_table(
         "inventory_dispenses",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("prescription_id", sa.Integer(), sa.ForeignKey("prescriptions.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("prescription_id", sa.Integer(), sa.ForeignKey("prescriptions.id", ondelete="RESTRICT"), nullable=True),
+        sa.Column("vaccination_id", sa.Integer(), sa.ForeignKey("vaccinations.id", ondelete="RESTRICT"), nullable=True),
         sa.Column("inventory_item_id", sa.Integer(), sa.ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("dispensed_quantity", sa.Numeric(12, 3), nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("prescription_id", name="uq_inventory_dispense_prescription"),
+        sa.UniqueConstraint("vaccination_id", name="uq_inventory_dispense_vaccination"),
+        sa.CheckConstraint("(prescription_id IS NOT NULL AND vaccination_id IS NULL) OR (prescription_id IS NULL AND vaccination_id IS NOT NULL)", name="ck_inventory_dispense_single_source"),
         sa.CheckConstraint("dispensed_quantity > 0", name="ck_inventory_dispense_quantity_positive"),
     )
     op.create_index("ix_inventory_dispenses_prescription_id", "inventory_dispenses", ["prescription_id"])
+    op.create_index("ix_inventory_dispenses_vaccination_id", "inventory_dispenses", ["vaccination_id"])
     op.create_index("ix_inventory_dispenses_inventory_item_id", "inventory_dispenses", ["inventory_item_id"])
 
     bind = op.get_bind()
@@ -187,6 +191,7 @@ def downgrade():
         bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_inventory_dispense_mutation()")
 
     op.drop_index("ix_inventory_dispenses_inventory_item_id", table_name="inventory_dispenses")
+    op.drop_index("ix_inventory_dispenses_vaccination_id", table_name="inventory_dispenses")
     op.drop_index("ix_inventory_dispenses_prescription_id", table_name="inventory_dispenses")
     op.drop_table("inventory_dispenses")
     op.drop_index("ix_stock_movements_item_time", table_name="stock_movements")
