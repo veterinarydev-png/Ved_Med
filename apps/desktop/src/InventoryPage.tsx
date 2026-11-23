@@ -109,7 +109,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
   async function saveAdjustment(event:FormEvent) {
-    event.preventDefault(); if(!adjustmentBatch) return; setBusy(true); setError(''); setMessage('');
+    event.preventDefault(); if(!adjustmentBatch) return; if(adjustmentBatch.expired && adjustmentDraft.direction==='in'){setError('لا يمكن إضافة كمية إلى دفعة منتهية الصلاحية.');return;} setBusy(true); setError(''); setMessage('');
     try {
       const result=await api.adjustInventoryBatch(adjustmentBatch.id,adjustmentDraft);
       setAdjustmentBatch(null); setAdjustmentDraft({direction:'out',quantity:'',reason:''});
@@ -181,7 +181,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="panel-heading"><div><h2>دفعات المخزون والصلاحية</h2><p className="muted">الدفعات المنتهية لا تُستخدم في الصرف التلقائي.</p></div></div>
       {batches.length===0 ? <div className="empty-state compact"><p>لا توجد دفعات مستلمة حتى الآن.</p></div> :
       <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th><th>تكلفة الوحدة</th><th>المورد</th><th>إجراء</th></tr></thead><tbody>
-        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && !batch.expired && <button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button>}</td></tr>})}
+        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button>}</td></tr>})}
       </tbody></table></div>}
     </section>
 
@@ -233,7 +233,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="modal-heading"><h2>تسوية كمية الدفعة</h2><button type="button" onClick={()=>setAdjustmentBatch(null)} disabled={busy}>×</button></div>
       <p className="muted">{adjustmentBatch.item_name} · {adjustmentBatch.batch_number} · المتبقي {adjustmentBatch.remaining_quantity} {adjustmentBatch.stock_unit}</p>
       <form className="form-stack" onSubmit={saveAdjustment}>
-        <label>نوع التسوية<select value={adjustmentDraft.direction} onChange={e=>setAdjustmentDraft(v=>({...v,direction:e.target.value as 'in'|'out'}))}><option value="out">نقص / هالك / فرق جرد</option><option value="in">زيادة / تصحيح جرد</option></select></label>
+        <label>نوع التسوية<select value={adjustmentDraft.direction} onChange={e=>setAdjustmentDraft(v=>({...v,direction:adjustmentBatch?.expired?'out':e.target.value as 'in'|'out'}))}><option value="out">نقص / هالك / فرق جرد</option><option value="in" disabled={adjustmentBatch.expired}>زيادة / تصحيح جرد</option></select></label>
         <label>الكمية<input required type="number" min="0.001" step="0.001" value={adjustmentDraft.quantity} onChange={e=>setAdjustmentDraft(v=>({...v,quantity:e.target.value}))}/></label>
         <label>سبب التسوية<input required minLength={3} maxLength={500} value={adjustmentDraft.reason} onChange={e=>setAdjustmentDraft(v=>({...v,reason:e.target.value}))}/></label>
         <small className="muted">التسوية تُسجل كحركة جديدة ولا تعدّل الحركات السابقة. لا يمكن إعادة إضافة كمية إلى دفعة منتهية.</small>
