@@ -1269,6 +1269,7 @@ def _create_inventory_item(client, admin_headers, sku="MED-001", name="Amoxicill
         },
     )
     assert response.status_code == 200, response.text
+    assert response.json()["low_stock"] is False
     return response.json()
 
 
@@ -1332,6 +1333,12 @@ def test_inventory_receipt_paid_to_cashbook_and_fefo_dispense(client, admin_head
     stock = next(row for row in items if row["id"] == item["id"])
     assert stock["available_quantity"] == "3.000"
     assert stock["low_stock"] is False
+    # A zero reorder threshold means no automatic reorder alert.
+    zero_threshold = _create_inventory_item(
+        client, admin_headers, sku="MED-NOREORDER", name="No Reorder Alert"
+    )
+    assert zero_threshold["reorder_level"] == "0.000"
+    assert zero_threshold["low_stock"] is False
 
     movements = client.get(f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers)
     assert movements.status_code == 200
