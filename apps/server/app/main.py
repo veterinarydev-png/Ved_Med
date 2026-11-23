@@ -980,7 +980,11 @@ def set_opening_balance(
         db, request, user, "OPENING_BALANCE_SET", "cashbook", entry.id,
         new_value={"direction": payload.direction, "amount": str(amount), "currency": CURRENCY},
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Opening balance has already been recorded; use an audited adjustment entry instead") from exc
     return {"entry_id": entry.id, "entry_code": entry.entry_code, "direction": entry.direction, "amount": str(amount), "currency": CURRENCY}
 
 
