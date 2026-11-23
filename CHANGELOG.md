@@ -1,10 +1,11 @@
 ## 0.4.17 — 2026-11-23
 
 - Added a permission-gated Arabic backup workspace to create encrypted database + attachment backups, list backup files and verify their passphrase, manifest and SHA-256 integrity.
-- Added explicit server-side backup destination configuration via `VETMED_BACKUP_DIR`; backup creation fails closed when the configured drive/folder is missing instead of silently falling back to the application disk.
+- Added explicit server-side backup destination configuration via `VETMED_BACKUP_DIR`; production requires a separate filesystem and backup creation fails closed when the configured drive/folder is missing instead of silently falling back to the application disk.
 - Added API audit events for backup creation and verification, with separate `backups.view/create/verify` permissions.
-- Strengthened restore preflight: SQLite `PRAGMA integrity_check` and PostgreSQL `pg_restore --list` run before replacing live files; PostgreSQL restore and rollback now stop on first error and report failed automatic rollback explicitly.
-- Added encrypted backup, API permission, wrong-passphrase, path-traversal and SQLite database + attachment restore-drill tests.
+- Strengthened restore preflight: SQLite `PRAGMA integrity_check` and PostgreSQL `pg_restore --list` run before replacing live files; SQLite DB replacement is atomic, attachment rollback staging is safe across volumes, and PostgreSQL restore/rollback stop on first error and report failed automatic rollback explicitly.
+- Added encrypted backup, API permission (including the separate `backups.verify` permission), wrong-passphrase, path-traversal, same-volume rejection and SQLite database + attachment restore-drill tests.
+- Updated the Windows API Task Scheduler installer to prepare the external backup folder for the LocalSystem service account and resolve relative backup paths consistently.
 - Kept production restore as an offline maintenance operation requiring the API to be stopped; no destructive in-session restore endpoint is exposed.
 - Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.17`.
 
