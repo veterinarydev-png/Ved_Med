@@ -1648,6 +1648,20 @@ def test_medication_and_vaccine_receipts_require_expiry_dates(client, admin_head
     assert missing_expiry.status_code == 422
     assert "Expiry date is required" in missing_expiry.json()["detail"]
 
+    vaccine_item = client.post(
+        "/api/inventory/items", headers=admin_headers,
+        json={"sku": "VAC-008", "name": "Expiry Required Vaccine", "category": "vaccine", "stock_unit": "dose"},
+    ).json()
+    missing_vaccine_expiry = client.post(
+        "/api/inventory/receipts", headers=admin_headers,
+        json={
+            "supplier": "Expiry Supplier", "paid": False,
+            "items": [{"inventory_item_id": vaccine_item["id"], "batch_number": "VAC-NO-EXP", "quantity": "1", "unit_cost": "1.00"}],
+        },
+    )
+    assert missing_vaccine_expiry.status_code == 422
+    assert "Expiry date is required" in missing_vaccine_expiry.json()["detail"]
+
     expired_at_receipt = client.post(
         "/api/inventory/receipts", headers=admin_headers,
         json={
