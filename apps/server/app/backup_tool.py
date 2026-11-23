@@ -340,11 +340,24 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
         staged_database = payload / database_name
         if not staged_database.is_file():
             raise RuntimeError("Verified database file is missing from the backup")
+        # Validate the staged database before touching the live database or uploads.
+        if database_engine == "postgresql":
+            if parsed.get_backend_name() != "postgresql" or not shutil.which("pg_restore") or not shutil.which("pg_dump"):
+                raise RuntimeError("PostgreSQL restore requires matching PostgreSQL URL and pg_dump/pg_restore tools")
+            listing = subprocess.run(["pg_restore", "--list", str(staged_database)], check=True, capture_output=True, text=True)
+            if not listing.stdout.strip():
+                raise RuntimeError("PostgreSQL backup contains no restorable objects")
+        else:
+            if parsed.get_backend_name() != "sqlite":
+                raise RuntimeError("Backup database type does not match the configured database")
+            with sqlite3.connect(f"file:{staged_database.as_posix()}?mode=ro", uri=True) as candidate:
+                integrity = candidate.execute("PRAGMA integrity_check").fetchone()
+                if not integrity or integrity[0] != "ok":
+                    raise RuntimeError("SQLite backup database failed PRAGMA integrity_check")
         staged_uploads = payload / "uploads"
+        if not staged_uploads.is_dir():
+            raise RuntimeError("Verified upload directory is missing from the backup")
         live_uploads = data_dir / "uploads"
-        rollback_uploads = stage / "uploads.rollback"
-        if live_uploads.exists():
-            shutil.copytree(live_uploads, rollback_uploads)
         db_backup: Path | None = None
         if info["database_engine"] == "postgresql":
             if parsed.get_backend_name() != "postgresql" or not shutil.which("pg_restore") or not shutil.which("pg_dump"):
@@ -368,24 +381,29 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
             shutil.copytree(staged_uploads, live_uploads)
             if info["database_engine"] == "postgresql":
                 args, env = pg_env(database_url)
-                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
+                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
             else:
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(payload / info["database_file"], db_path)
-        except Exception:
+        except Exception as restore_error:
             shutil.rmtree(live_uploads, ignore_errors=True)
             if old_uploads_moved and (stage / "live_uploads_old").exists():
                 (stage / "live_uploads_old").rename(live_uploads)
             if info["database_engine"] == "postgresql" and db_backup and db_backup.exists():
                 args, env = pg_env(database_url)
-                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--no-owner", str(db_backup)], env=env, check=False)
+                try:
+                    subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
+                except Exception as rollback_error:
+                    raise RuntimeError(
+                        "Restore failed and automatic PostgreSQL rollback also failed. Keep the API stopped and recover manually from the pre-restore dump."
+                    ) from rollback_error
             elif info["database_engine"] != "postgresql" and db_backup and db_backup.exists():
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
                 shutil.copy2(db_backup, db_path)
-            raise
+            raise restore_error
         else:
             shutil.rmtree(stage / "live_uploads_old", ignore_errors=True)
     print(f"Restore completed. Verified manifest created at {manifest.get('created_at')}.")
