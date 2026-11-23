@@ -67,7 +67,7 @@ export type CashbookEntry = {
   id: number;
   entry_code: string;
   direction: 'income' | 'expense';
-  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance';
+  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance' | 'inventory_purchase';
   source_id: number;
   category: string;
   description: string;
