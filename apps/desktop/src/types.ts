@@ -82,6 +82,7 @@ export type CashbookEntry = {
 export type CashbookSnapshot = {
   currency: 'EGP';
   summary: {
+    opening_balance: string;
     total_income: string;
     total_expenses: string;
     net_movement: string;
