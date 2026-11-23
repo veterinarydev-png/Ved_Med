@@ -1357,8 +1357,8 @@ def create_inventory_item(
     return {
         "id": item.id, "sku": item.sku, "name": item.name, "category": item.category,
         "active_ingredient": item.active_ingredient, "dosage_form": item.dosage_form,
-        "stock_unit": item.stock_unit, "reorder_level": str(item.reorder_level),
-        "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
+        "stock_unit": item.stock_unit, "reorder_level": str(stock_quantity(Decimal(item.reorder_level))),
+        "default_sale_price": str(money(Decimal(item.default_sale_price))) if item.default_sale_price is not None else None,
         "is_active": item.is_active, "on_hand": "0.000", "available_quantity": "0.000",
         "expired_quantity": "0.000", "unverified_quantity": "0.000",
         "low_stock": Decimal(item.reorder_level) > 0,
