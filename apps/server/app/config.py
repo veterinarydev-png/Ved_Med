@@ -37,7 +37,7 @@ PERMISSION_KEYS = [
         "hospitalization", "followups", "attachments", "anesthesia", "finance", "expenses", "inventory", "users",
         "permissions", "audit", "backups", "reports", "clinic",
     )
-    for action in ("view", "create", "edit", "delete", "export", "print", "manage")
+    for action in (("view", "create", "verify", "manage") if module == "backups" else ("view", "create", "edit", "delete", "export", "print", "manage"))
 ]
 DEFAULT_USER_VIEW_PERMISSIONS = {
     "owners.view", "pets.view", "medical_history.view", "visits.view",
