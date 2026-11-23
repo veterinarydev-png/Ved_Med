@@ -96,6 +96,9 @@ def test_backup_api_rejects_wrong_passphrase_and_path_traversal(client, admin_he
 
 
 def test_backup_api_requires_permissions(client, staff_headers, admin_headers):
+    assert "backups.view" in main.PERMISSION_KEYS
+    assert "backups.create" in main.PERMISSION_KEYS
+    assert "backups.verify" in main.PERMISSION_KEYS
     assert client.get("/api/backups", headers=staff_headers).status_code == 403
     denied = client.post("/api/backups", headers=staff_headers, json={"passphrase": "AValidBackupPassphrase"})
     assert denied.status_code == 403
