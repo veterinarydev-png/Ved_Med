@@ -9,7 +9,7 @@ CI run: https://github.com/veterinarydev-png/Ved_Med/actions/runs/45122270536
 - 53 backend/API tests passed (one warning); Python compile passed.
 - Fresh SQLite Alembic smoke test reached 0007_egyptian_pound_only.
 - 18 PowerShell scripts passed syntax parsing.
-- TypeScript `tsc --noEmit`, Vite 6.3.5 production bundle, and Windows x64 NSIT build passed.
+- TypeScript `tsc --noEmit`, Vite 6.3.5 production bundle, and Windows x64 NSIS build passed.
 - Installer and SHA-256 manifest were published as v0.4.14 Release assets.
 - Installer: Vet.med_0.4.14_x64-setup.exe
 - Recorded SHA-256: 225B332DF61DA0A9E1F3FBD38DF555D410892E85C5399FBBDEE0BF4D8BAD8314
