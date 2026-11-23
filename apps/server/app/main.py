@@ -279,7 +279,7 @@ def readiness():
 _BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\.vmbak\Z")
 
 
-def _require_backup_storage() -> None:
+def _require_backup_storage(*, require_write: bool = True) -> None:
     # Never fall back to the application data disk when an external target is
     # missing. A disconnected USB target must fail closed rather than silently
     # creating a second copy on the same system disk.
@@ -287,8 +287,10 @@ def _require_backup_storage() -> None:
         raise HTTPException(503, "Configure VETMED_BACKUP_DIR on the server before creating or verifying backups")
     if not BACKUP_DIR.is_dir():
         raise HTTPException(503, "The configured backup destination is unavailable. Check the server drive or network mount")
-    if not os.access(BACKUP_DIR, os.W_OK):
+    if require_write and not os.access(BACKUP_DIR, os.W_OK):
         raise HTTPException(503, "The configured backup destination is not writable")
+    if not require_write and not os.access(BACKUP_DIR, os.R_OK):
+        raise HTTPException(503, "The configured backup destination is not readable")
     if APP_ENV == "production":
         try:
             same_volume = os.stat(BACKUP_DIR).st_dev == os.stat(DATA_DIR).st_dev
@@ -359,7 +361,7 @@ def verify_backup_route(
     user: User = Depends(require_permission("backups.verify")),
     db: Session = Depends(get_db),
 ):
-    _require_backup_storage()
+    _require_backup_storage(require_write=False)
     if not _BACKUP_FILENAME_PATTERN.fullmatch(filename):
         raise HTTPException(422, "Invalid backup filename")
     path = BACKUP_DIR / filename
