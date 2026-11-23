@@ -727,7 +727,7 @@ class InventoryReceiptCreate(BaseModel):
             raise ValueError("A stock receipt cannot contain the same item/batch more than once")
         received_date = self.received_at.date() if self.received_at else utc_today()
         if any(line.expiry_date and line.expiry_date < received_date for line in self.items):
-            raise ValueError("A received batch cannot already be expired")
+            raise ValueError("Cannot receive an already expired batch")
         if self.paid and sum((line.quantity * line.unit_cost for line in self.items), Decimal("0")) <= 0:
             raise ValueError("A paid stock receipt must have a purchase value greater than zero")
         return self
