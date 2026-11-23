@@ -1279,6 +1279,10 @@ def create_inventory_receipt(
             raise HTTPException(409, f"Batch {line.batch_number} already exists for {items_by_id[line.inventory_item_id].name}")
 
     total_cost = money(sum((line.quantity * line.unit_cost for line in payload.items), Decimal("0.00")))
+    if payload.paid and total_cost <= 0:
+        raise HTTPException(422, "Rounded purchase total must be greater than 0.00 for a paid receipt")
+    if total_cost > Decimal("9999999999.99"):
+        raise HTTPException(422, "Stock receipt total exceeds the supported EGP precision")
     received_at = payload.received_at or utcnow()
     receipt = InventoryReceipt(
         receipt_code=f"RCV-{uuid.uuid4().hex[:12].upper()}",
@@ -1486,6 +1490,8 @@ def adjust_inventory_batch(
         raise HTTPException(409, f"Adjustment exceeds remaining batch stock ({remaining})")
     if payload.direction == "in" and batch.expiry_date and batch.expiry_date < clinic_today():
         raise HTTPException(409, "Expired stock cannot be added back; receive a new valid batch instead")
+    if payload.direction == "in" and received + quantity > Decimal("9999999999.999"):
+        raise HTTPException(422, "Adjusted batch quantity exceeds the supported precision")
 
     adjustment = InventoryAdjustment(
         batch_id=batch.id, direction=payload.direction, quantity=quantity,
