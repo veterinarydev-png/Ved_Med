@@ -1,4 +1,4 @@
-# Vet med — UI Interaction Audit (0.4.14)
+# Vet med — UI Interaction Audit (0.4.16 candidate)
 
 ## Scope and rule
 
@@ -21,12 +21,12 @@ This audit maps visible desktop actions to a real state change, API request, nav
 | Medical history | Update history form | `medical_history.edit` and `medical_history.view` |
 | Vitals | Add / edit / delete | `vitals.create/edit/delete` |
 | Diagnoses | Add / edit / delete | `diagnoses.create/edit/delete` |
-| Prescriptions | Add / edit / delete | `prescriptions.create/edit/delete` |
+| Prescriptions | Add / edit / delete; optionally dispense medication from FEFO stock | `prescriptions.create/edit/delete`; stock issue also requires `inventory.view` and `inventory.create` |
 | Diagnostic tests | Add / edit / delete | `diagnostics.create/edit/delete` |
 | Procedures | Add / edit / delete | `procedures.create/edit/delete` |
 | Anesthesia records | Create / edit / delete | `anesthesia.create/edit/delete` |
 | Anesthesia observations | Add subsequent reading / edit / delete | `anesthesia.create/edit/delete` |
-| Vaccinations | Add / edit / delete | `vaccinations.create/edit/delete` |
+| Vaccinations | Add / edit / delete; optionally dispense one vaccine dose from a single FEFO batch | `vaccinations.create/edit/delete`; stock issue also requires `inventory.view` and `inventory.create` |
 | Follow-ups | Schedule / edit / delete | `followups.create/edit/delete` |
 | Hospitalization | Admit / discharge | `hospitalization.create/edit` |
 | Attachments | Upload / download / delete | `attachments.create/view/delete` |
@@ -40,6 +40,7 @@ The patient timeline has filters for all visible events, visits, vaccinations an
 |---|---|
 | Users & permissions | Refresh users, select user, create user, upload/delete profile photo, set granular permission switches, save permissions, reset password, disable user |
 | Finance | Refresh invoices, create multi-item invoice with live EGP calculation, open invoice detail, add payment, add refund, print receipt |
+| Inventory | Search active SKUs; view item quantities, expiry status, receipts and stock movements; create items; receive batches; settle unpaid receipts; post documented batch adjustments | `inventory.view/create/manage`; paying a receipt also requires `finance.create` |
 | Audit | Refresh events and verify the audit hash chain; show the verification result |
 | Clinic settings | Edit clinic identity and save; financial currency is fixed to EGP |
 | WhatsApp | Opens the owner's WhatsApp destination in an external browser when a valid normalized phone number is available |
@@ -54,12 +55,12 @@ The patient timeline has filters for all visible events, visits, vaccinations an
 
 ## Explicitly not presented as completed in-app functionality
 
-The following operations still use the documented Windows operator scripts instead of an in-app screen: server install/configuration, LAN certificate/firewall setup, encrypted USB backup, backup verification and destructive restore. They are not represented as GUI buttons in this release. The current finance module covers invoices, discounts, payments, refunds, expense entry, opening balance and append-only cashbook review. Expense corrections/reversals and inventory/stock management are not yet implemented in this source baseline. Login currently uses the configured username/password flow and one-time local administrator bootstrap; phone OTP, Google sign-in and cloud sync are not implemented. PostgreSQL/LAN concurrency, Windows service operation and a physical backup/restore drill remain manual acceptance work.
+The following operations still use the documented Windows operator scripts instead of an in-app screen: server install/configuration, LAN certificate/firewall setup, encrypted USB backup, backup verification and destructive restore. They are not represented as GUI buttons in this release. Finance covers invoices, discounts, payments, refunds, expense entry, opening balance and append-only cashbook review. Inventory covers SKU setup, batch receiving, expiry-aware stock, FEFO medication/vaccine issues and documented adjustments. Item editing/deactivation, supplier returns/credit notes, unit conversions, automatic invoice line creation from stock sale prices and formal stocktake reconciliation are not implemented yet. Login currently uses the configured username/password flow and one-time local administrator bootstrap; phone OTP, Google sign-in and cloud sync are not implemented. PostgreSQL/LAN concurrency, Windows service operation and a physical backup/restore drill remain manual acceptance work.
 
 This is a source/interaction map. It does not replace testing the built application with real test accounts and a staging PostgreSQL server.
 
 
-## 0.4.14 interaction refinements
+## 0.4.16 interaction refinements
 
 - Invoice creation has add/remove line-item controls and continuously recalculates subtotal, capped discount and estimated final total in EGP. The server remains the authoritative calculator.
 - New visits include complaint, history, Subjective, Objective, Assessment and Plan fields.

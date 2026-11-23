@@ -1,4 +1,4 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryBatch, InventoryReceipt, StockMovement } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
@@ -77,6 +77,19 @@ export const api = {
   logPetPrint: (id:number) => request<{ok:boolean}>(`/api/pets/${id}/print`, {method:'POST'}),
   invoices: () => request<Invoice[]>('/api/finance/invoices'),
   cashbook: () => request<CashbookSnapshot>('/api/finance/cashbook'),
+  inventoryItems: (q = '') => request<InventoryItem[]>(`/api/inventory/items?q=${encodeURIComponent(q)}`),
+  inventoryBatches: (itemId?:number, includeDepleted = false) => request<InventoryBatch[]>(`/api/inventory/batches?${itemId ? `item_id=${itemId}&` : ''}include_depleted=${includeDepleted}`),
+  inventoryReceipts: () => request<InventoryReceipt[]>('/api/inventory/receipts'),
+  stockMovements: (itemId?:number) => request<StockMovement[]>(`/api/inventory/movements?${itemId ? `item_id=${itemId}` : ''}`),
+  createInventoryItem: (body: {sku:string;name:string;category:string;active_ingredient?:string;dosage_form?:string;stock_unit:string;reorder_level:string;default_sale_price?:string}) =>
+    request<InventoryItem>('/api/inventory/items',{method:'POST',body:JSON.stringify(body)}),
+  createInventoryReceipt: (body: {supplier:string;reference?:string;paid:boolean;payment_method?:string;items:Array<{inventory_item_id:number;batch_number:string;expiry_date?:string;quantity:string;unit_cost:string}>}) =>
+    request<{id:number;receipt_code:string;status:string;total_cost:string;expense_code?:string|null;cashbook_entry_code?:string|null;batches:Array<{batch_id:number;item_id:number;batch_number:string;quantity:string}>}>('/api/inventory/receipts',{method:'POST',body:JSON.stringify(body)}),
+  payInventoryReceipt: (id:number,payment_method:string,reference?:string) =>
+    request<{ok:boolean;receipt_id:number;status:string;expense_code:string;cashbook_entry_code:string}>(`/api/inventory/receipts/${id}/pay`,{method:'POST',body:JSON.stringify({payment_method,reference})}),
+  adjustInventoryBatch: (id:number,body:{direction:'in'|'out';quantity:string;reason:string}) =>
+    request<{id:number;batch_id:number;direction:string;quantity:string;remaining_quantity:string;movement_code:string}>(`/api/inventory/batches/${id}/adjustments`,{method:'POST',body:JSON.stringify(body)}),
+
   createExpense: (body: {category:string;description:string;amount:string;method:string;reference?:string;vendor?:string;notes?:string}) => request<{id:number;expense_code:string;amount:string;currency:'EGP'}>('/api/finance/expenses', {method:'POST',body:JSON.stringify(body)}),
   setOpeningBalance: (amount:string,direction:'income'|'expense') => request<{entry_id:number;entry_code:string;amount:string;currency:'EGP'}>('/api/finance/cashbook/opening-balance', {method:'POST',body:JSON.stringify({amount,direction})}),
   invoiceDetail: (id:number) => request<InvoiceDetail>(`/api/finance/invoices/${id}`),

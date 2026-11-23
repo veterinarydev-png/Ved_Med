@@ -1,0 +1,255 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import { api } from './api';
+import type { InventoryBatch, InventoryItem, InventoryReceipt, StockMovement } from './types';
+
+const emptyItem = {
+  sku:'', name:'', category:'medication', active_ingredient:'', dosage_form:'',
+  stock_unit:'علبة', reorder_level:'0', default_sale_price:'',
+};
+const emptyReceipt = {
+  supplier:'', reference:'', item_id:'', batch_number:'', expiry_date:'',
+  quantity:'', unit_cost:'', paid:true, payment_method:'cash',
+};
+
+function dateLabel(value?:string|null) {
+  return value ? new Date(value).toLocaleDateString('ar-EG') : 'بدون تاريخ صلاحية';
+}
+
+function statusForBatch(batch:InventoryBatch) {
+  if (batch.expired) return {label:'منتهي الصلاحية',className:'inactive-pill'};
+  if (!batch.expiry_date && batch.expiry_missing) return {label:'صلاحية غير مسجلة — غير متاح',className:'inactive-pill'};
+  if (!batch.expiry_date) return {label:'لا يتطلب صلاحية',className:'status-pill'};
+  const days = Math.ceil((new Date(batch.expiry_date+'T23:59:59').getTime()-Date.now())/86400000);
+  if (days <= 30) return {label:days <= 0 ? 'ينتهي اليوم' : `ينتهي خلال ${days} يوم`,className:'status-pill'};
+  return {label:'ساري',className:'active-pill'};
+}
+
+export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:boolean;canManage:boolean;canPay:boolean}) {
+  const [items,setItems] = useState<InventoryItem[]>([]);
+  const [batches,setBatches] = useState<InventoryBatch[]>([]);
+  const [receipts,setReceipts] = useState<InventoryReceipt[]>([]);
+  const [movements,setMovements] = useState<StockMovement[]>([]);
+  const [loading,setLoading] = useState(true);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [message,setMessage] = useState('');
+  const [query,setQuery] = useState('');
+  const [itemOpen,setItemOpen] = useState(false);
+  const [receiptOpen,setReceiptOpen] = useState(false);
+  const [adjustmentBatch,setAdjustmentBatch] = useState<InventoryBatch|null>(null);
+  const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
+  const [itemDraft,setItemDraft] = useState(emptyItem);
+  const [receiptDraft,setReceiptDraft] = useState({...emptyReceipt,paid:canPay});
+  const [adjustmentDraft,setAdjustmentDraft] = useState({direction:'out' as 'in'|'out',quantity:'',reason:''});
+  const [paymentMethod,setPaymentMethod] = useState('cash');
+  const [paymentReference,setPaymentReference] = useState('');
+
+  async function load() {
+    setLoading(true); setError('');
+    try {
+      const [nextItems,nextBatches,nextReceipts,nextMovements] = await Promise.all([
+        api.inventoryItems(), api.inventoryBatches(undefined,true), api.inventoryReceipts(), api.stockMovements(),
+      ]);
+      setItems(nextItems); setBatches(nextBatches); setReceipts(nextReceipts); setMovements(nextMovements);
+    } catch(e) { setError((e as Error).message); }
+    finally { setLoading(false); }
+  }
+  useEffect(()=>{ void load(); },[]);
+
+  const visibleItems = useMemo(()=>{
+    const q=query.trim().toLocaleLowerCase();
+    if(!q) return items;
+    return items.filter(x=>[x.sku,x.name,x.active_ingredient||''].some(v=>v.toLocaleLowerCase().includes(q)));
+  },[items,query]);
+  const lowStock = items.filter(item=>item.low_stock);
+  const expiring = batches.filter(batch=>{
+    if(!batch.expiry_date || batch.expired || Number(batch.remaining_quantity)<=0) return false;
+    const days=Math.ceil((new Date(batch.expiry_date+'T23:59:59').getTime()-Date.now())/86400000);
+    return days>=0 && days<=30;
+  });
+  const expired = batches.filter(batch=>batch.expired && Number(batch.remaining_quantity)>0);
+  const itemsWithAvailableStock = items.filter(item=>Number(item.available_quantity)>0).length;
+  const selectedReceiptItem = items.find(item=>String(item.id)===receiptDraft.item_id);
+  const expiryRequired = selectedReceiptItem?.category === 'medication' || selectedReceiptItem?.category === 'vaccine';
+
+  async function createItem(event:FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      await api.createInventoryItem({
+        sku:itemDraft.sku.trim(), name:itemDraft.name.trim(), category:itemDraft.category,
+        active_ingredient:itemDraft.active_ingredient.trim()||undefined,
+        dosage_form:itemDraft.dosage_form.trim()||undefined,
+        stock_unit:itemDraft.stock_unit.trim(), reorder_level:itemDraft.reorder_level,
+        default_sale_price:itemDraft.default_sale_price||undefined,
+      });
+      setItemOpen(false); setItemDraft(emptyItem); setMessage('تم إنشاء الصنف في دليل المخزون.');
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function receiveBatch(event:FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      const response=await api.createInventoryReceipt({
+        supplier:receiptDraft.supplier.trim(), reference:receiptDraft.reference.trim()||undefined,
+        paid:receiptDraft.paid, payment_method:receiptDraft.paid?receiptDraft.payment_method:undefined,
+        items:[{
+          inventory_item_id:Number(receiptDraft.item_id), batch_number:receiptDraft.batch_number.trim(),
+          expiry_date:receiptDraft.expiry_date||undefined, quantity:receiptDraft.quantity, unit_cost:receiptDraft.unit_cost,
+        }],
+      });
+      setReceiptOpen(false);
+      setReceiptDraft({...emptyReceipt,paid:canPay});
+      setMessage(`تم استلام الدفعة ${response.receipt_code} وإضافتها للمخزون${response.status==='paid'?' وتسجيل خروج قيمتها في الخزينة.':'.'}`);
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function saveAdjustment(event:FormEvent) {
+    event.preventDefault(); if(!adjustmentBatch) return; if(adjustmentBatch.expired && adjustmentDraft.direction==='in'){setError('لا يمكن إضافة كمية إلى دفعة منتهية الصلاحية.');return;} setBusy(true); setError(''); setMessage('');
+    try {
+      const result=await api.adjustInventoryBatch(adjustmentBatch.id,adjustmentDraft);
+      setAdjustmentBatch(null); setAdjustmentDraft({direction:'out',quantity:'',reason:''});
+      setMessage(`تم تسجيل التسوية. الرصيد الجديد للدفعة: ${result.remaining_quantity} ${adjustmentBatch.stock_unit}`);
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function settleReceipt(event:FormEvent) {
+    event.preventDefault(); if(!payReceipt) return; setBusy(true); setError(''); setMessage('');
+    try {
+      await api.payInventoryReceipt(payReceipt.id,paymentMethod,paymentReference.trim()||undefined);
+      setPayReceipt(null); setPaymentMethod('cash'); setPaymentReference('');
+      setMessage('تم سداد فاتورة استلام المخزون وربطها بدفتر الخزينة.');
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  useEffect(()=>{
+    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!payReceipt) return;
+    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setPayReceipt(null);}};
+    window.addEventListener('keydown',handle);
+    return ()=>window.removeEventListener('keydown',handle);
+  },[itemOpen,receiptOpen,adjustmentBatch,payReceipt,busy]);
+
+  const categoryLabel=(value:string)=>({
+    medication:'دواء',vaccine:'لقاح',consumable:'مستهلك طبي',equipment:'معدات',
+  }[value]||value);
+  const movementLabel=(value:string)=>({
+    receipt:'استلام مخزون',prescription:'صرف بوصفة',vaccination:'صرف لقاح',adjustment:'تسوية مخزون',
+  }[value]||value);
+
+  return <>
+    {error && <div className="notice error" role="alert">{error}</div>}
+    {message && <div className="inline-success" role="status">{message}</div>}
+    <div className="page-heading inventory-heading">
+      <div><p className="eyebrow">MEDICINE & SUPPLY CONTROL</p><h1>المخزون والدفعات</h1><p className="muted">تتبع الكميات والدفعات والصلاحية، مع صرف FEFO وربط مشتريات المخزون بالخزينة.</p></div>
+      <div className="heading-actions">
+        <button type="button" className="secondary" onClick={()=>void load()} disabled={loading}>{loading?'جارٍ التحديث…':'تحديث المخزون ↻'}</button>
+        {canCreate && <button type="button" className="secondary" onClick={()=>setItemOpen(true)}>＋ صنف جديد</button>}
+        {canCreate && <button type="button" className="primary" onClick={()=>setReceiptOpen(true)}>＋ استلام دفعة</button>}
+      </div>
+    </div>
+
+    <div className="stats-grid inventory-summary">
+      <div className="stat-card"><span>أصناف المخزون</span><strong>{items.length}</strong><small>الأصناف النشطة</small></div>
+      <div className="stat-card"><span>الأصناف تحت حد الطلب</span><strong className={lowStock.length?'danger-text':''}>{lowStock.length}</strong><small>حسب حد إعادة الطلب لكل صنف</small></div>
+      <div className="stat-card"><span>دفعات قريبة الانتهاء</span><strong>{expiring.length}</strong><small>خلال 30 يومًا</small></div>
+      <div className="stat-card"><span>دفعات منتهية وبها رصيد</span><strong className={expired.length?'danger-text':''}>{expired.length}</strong><small>مستبعدة من الصرف التلقائي</small></div>
+      <div className="stat-card"><span>أصناف متاحة للصرف</span><strong>{itemsWithAvailableStock}</strong><small>عدد الأصناف التي لديها كمية غير منتهية الصلاحية</small></div>
+    </div>
+
+    {lowStock.length>0 && <section className="panel"><div className="panel-heading"><div><h2>تنبيه إعادة الطلب</h2><p className="muted">الأصناف التي وصلت إلى حد إعادة الطلب أو انخفضت عنه.</p></div></div>
+      <div className="inventory-alert-list">{lowStock.map(item=><div className="inventory-alert-row" key={item.id}><div><b>{item.name}</b><small>{item.sku} · حد الطلب {item.reorder_level} {item.stock_unit}</small></div><strong>{item.available_quantity} {item.stock_unit}</strong></div>)}</div>
+    </section>}
+
+    <section className="panel">
+      <div className="panel-heading"><div><h2>دليل الأصناف</h2><p className="muted">{visibleItems.length} صنف ظاهر</p></div><div className="inventory-search"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ابحث بالاسم أو SKU أو المادة الفعالة…"/></div></div>
+      {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المخزون…</div> :
+      visibleItems.length===0 ? <div className="empty-state compact"><p>لا توجد أصناف مطابقة. أضف صنفًا جديدًا أو غيّر البحث.</p></div> :
+      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>إجمالي المخزون</th><th>المتاح للصرف</th><th>منتهي</th><th>صلاحية غير مسجلة</th><th>حد الطلب</th><th>الحالة</th></tr></thead><tbody>
+        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td className={Number(item.unverified_quantity)>0?'danger-text':''}>{item.unverified_quantity}</td><td>{item.reorder_level}</td><td>{item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td></tr>)}
+      </tbody></table></div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><h2>دفعات المخزون والصلاحية</h2><p className="muted">الدفعات المنتهية لا تُستخدم في الصرف التلقائي.</p></div></div>
+      {batches.length===0 ? <div className="empty-state compact"><p>لا توجد دفعات مستلمة حتى الآن.</p></div> :
+      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th><th>تكلفة الوحدة</th><th>المورد</th><th>إجراء</th></tr></thead><tbody>
+        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button>}</td></tr>})}
+      </tbody></table></div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><h2>فواتير استلام المخزون</h2><p className="muted">المشتريات غير المسددة لا تظهر كخروج نقدي حتى تسجيل السداد.</p></div></div>
+      {receipts.length===0 ? <div className="empty-state compact"><p>لا توجد فواتير استلام.</p></div> :
+      <div className="table-wrap"><table><thead><tr><th>رقم الاستلام</th><th>المورد</th><th>المرجع</th><th>التاريخ</th><th>القيمة</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
+        {receipts.map(receipt=><tr key={receipt.id}><td><span className="code-pill">{receipt.receipt_code}</span></td><td>{receipt.supplier}</td><td>{receipt.reference||'—'}</td><td>{dateLabel(receipt.received_at)}</td><td>{receipt.total_cost} ج.م.</td><td>{receipt.status==='paid'?<span className="active-pill">مسدد</span>:<span className="status-pill">غير مسدد</span>}</td><td>{receipt.status==='unpaid'&&canPay&&<button type="button" className="text-button" onClick={()=>setPayReceipt(receipt)}>تسجيل السداد</button>}</td></tr>)}
+      </tbody></table></div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><h2>آخر حركات المخزون</h2><p className="muted">سجل الاستلام والصرف والتسويات مع مصدر الحركة.</p></div></div>
+      {movements.length===0 ? <div className="empty-state compact"><p>لا توجد حركات مخزون بعد.</p></div> :
+      <div className="table-wrap"><table><thead><tr><th>التاريخ</th><th>رقم الحركة</th><th>الصنف</th><th>الدفعة</th><th>نوع الحركة</th><th>الكمية</th><th>البيان</th><th>المستخدم</th></tr></thead><tbody>
+        {movements.slice(0,80).map(movement=><tr key={movement.id}><td>{new Date(movement.occurred_at).toLocaleString('ar-EG')}</td><td><span className="code-pill">{movement.movement_code}</span></td><td>{movement.item_name}</td><td>{movement.batch_number}</td><td>{movementLabel(movement.source_type)}</td><td className={movement.direction==='in'?'online-text':'danger-text'}>{movement.direction==='in'?'+':'−'}{movement.quantity}</td><td>{movement.reason}</td><td>{movement.created_by_name}</td></tr>)}
+      </tbody></table></div>}
+    </section>
+
+    {itemOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setItemOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إضافة صنف للمخزون">
+      <div className="modal-heading"><h2>إضافة صنف للمخزون</h2><button type="button" onClick={()=>setItemOpen(false)} disabled={busy}>×</button></div>
+      <form className="form-stack" onSubmit={createItem}>
+        <div className="form-row"><label>SKU / كود الصنف<input required minLength={2} maxLength={48} value={itemDraft.sku} onChange={e=>setItemDraft(v=>({...v,sku:e.target.value.toUpperCase()}))}/></label><label>اسم الصنف<input required minLength={2} maxLength={180} value={itemDraft.name} onChange={e=>setItemDraft(v=>({...v,name:e.target.value}))}/></label></div>
+        <div className="form-row"><label>التصنيف<select value={itemDraft.category} onChange={e=>setItemDraft(v=>({...v,category:e.target.value}))}><option value="medication">دواء</option><option value="vaccine">لقاح</option><option value="consumable">مستهلك طبي</option><option value="equipment">معدات</option></select></label><label>وحدة المخزون<input required maxLength={40} value={itemDraft.stock_unit} onChange={e=>setItemDraft(v=>({...v,stock_unit:e.target.value}))} placeholder="قرص / كبسولة / زجاجة"/></label></div>
+        <label>المادة الفعالة (اختياري)<input value={itemDraft.active_ingredient} onChange={e=>setItemDraft(v=>({...v,active_ingredient:e.target.value}))}/></label>
+        <div className="form-row"><label>الشكل الدوائي<input value={itemDraft.dosage_form} onChange={e=>setItemDraft(v=>({...v,dosage_form:e.target.value}))} placeholder="قرص / شراب / حقن"/></label><label>حد إعادة الطلب<input type="number" min="0" step="0.001" value={itemDraft.reorder_level} onChange={e=>setItemDraft(v=>({...v,reorder_level:e.target.value}))}/></label></div>
+        <label>سعر البيع الافتراضي (ج.م. - اختياري)<input type="number" min="0" step="0.01" value={itemDraft.default_sale_price} onChange={e=>setItemDraft(v=>({...v,default_sale_price:e.target.value}))}/><small className="muted">للعرض المرجعي فقط حاليًا؛ لن يضاف تلقائيًا إلى الفاتورة.</small></label>
+        <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ الصنف'}</button>
+      </form>
+    </section></div>}
+
+    {receiptOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setReceiptOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="استلام دفعة مخزون">
+      <div className="modal-heading"><h2>استلام دفعة مخزون</h2><button type="button" onClick={()=>setReceiptOpen(false)} disabled={busy}>×</button></div>
+      <form className="form-stack" onSubmit={receiveBatch}>
+        <label>المورد<input required minLength={2} maxLength={180} value={receiptDraft.supplier} onChange={e=>setReceiptDraft(v=>({...v,supplier:e.target.value}))}/></label>
+        <label>الصنف<select required value={receiptDraft.item_id} onChange={e=>setReceiptDraft(v=>({...v,item_id:e.target.value}))}><option value="">اختر صنفًا</option>{items.filter(x=>x.is_active).map(item=><option key={item.id} value={item.id}>{item.sku} — {item.name} ({item.stock_unit})</option>)}</select></label>
+        <div className="form-row"><label>رقم التشغيلة / الدفعة<input required maxLength={100} value={receiptDraft.batch_number} onChange={e=>setReceiptDraft(v=>({...v,batch_number:e.target.value}))}/></label><label>تاريخ الانتهاء<input type="date" required={Boolean(expiryRequired)} value={receiptDraft.expiry_date} onChange={e=>setReceiptDraft(v=>({...v,expiry_date:e.target.value}))}/><small className="muted">{expiryRequired?'إلزامي للأدوية واللقاحات.':'اختياري لهذا التصنيف.'}</small></label></div>
+        <div className="form-row"><label>الكمية المستلمة<input required type="number" min="0.001" step="0.001" value={receiptDraft.quantity} onChange={e=>setReceiptDraft(v=>({...v,quantity:e.target.value}))}/></label><label>تكلفة الوحدة (ج.م.)<input required type="number" min="0" step="0.01" value={receiptDraft.unit_cost} onChange={e=>setReceiptDraft(v=>({...v,unit_cost:e.target.value}))}/></label></div>
+        <label>رقم فاتورة المورد / المرجع<input maxLength={120} value={receiptDraft.reference} onChange={e=>setReceiptDraft(v=>({...v,reference:e.target.value}))}/></label>
+        <label className="inventory-checkbox"><input type="checkbox" checked={receiptDraft.paid} disabled={!canPay} onChange={e=>setReceiptDraft(v=>({...v,paid:e.target.checked}))}/> تم سداد قيمة الاستلام الآن</label>
+        {receiptDraft.paid && <label>طريقة الدفع<select value={receiptDraft.payment_method} onChange={e=>setReceiptDraft(v=>({...v,payment_method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>}
+        {!canPay && <small className="muted">لا تملك صلاحية finance.create؛ سيتم تسجيل الاستلام كفاتورة غير مسددة.</small>}
+        <small className="muted">يسمح النموذج الحالي باستلام دفعة واحدة في كل عملية. يمكن استلام الكمية على دفعات متكررة لنفس رقم التشغيلة. يلزم تاريخ الانتهاء للأدوية واللقاحات.</small>
+        <button type="submit" className="primary full" disabled={busy||!receiptDraft.item_id}>{busy?'جارٍ التسجيل…':'تأكيد الاستلام وإضافة الكمية'}</button>
+      </form>
+    </section></div>}
+
+    {adjustmentBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setAdjustmentBatch(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="تسوية دفعة مخزون">
+      <div className="modal-heading"><h2>تسوية كمية الدفعة</h2><button type="button" onClick={()=>setAdjustmentBatch(null)} disabled={busy}>×</button></div>
+      <p className="muted">{adjustmentBatch.item_name} · {adjustmentBatch.batch_number} · المتبقي {adjustmentBatch.remaining_quantity} {adjustmentBatch.stock_unit}</p>
+      <form className="form-stack" onSubmit={saveAdjustment}>
+        <label>نوع التسوية<select value={adjustmentDraft.direction} onChange={e=>setAdjustmentDraft(v=>({...v,direction:adjustmentBatch?.expired?'out':e.target.value as 'in'|'out'}))}><option value="out">نقص / هالك / فرق جرد</option><option value="in" disabled={adjustmentBatch.expired}>زيادة / تصحيح جرد</option></select></label>
+        <label>الكمية<input required type="number" min="0.001" step="0.001" value={adjustmentDraft.quantity} onChange={e=>setAdjustmentDraft(v=>({...v,quantity:e.target.value}))}/></label>
+        <label>سبب التسوية<input required minLength={3} maxLength={500} value={adjustmentDraft.reason} onChange={e=>setAdjustmentDraft(v=>({...v,reason:e.target.value}))}/></label>
+        <small className="muted">التسوية تُسجل كحركة جديدة ولا تعدّل الحركات السابقة. لا يمكن إعادة إضافة كمية إلى دفعة منتهية.</small>
+        <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ التسجيل…':'تأكيد التسوية'}</button>
+      </form>
+    </section></div>}
+
+    {payReceipt && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setPayReceipt(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="سداد فاتورة المورد">
+      <div className="modal-heading"><h2>سداد فاتورة استلام</h2><button type="button" onClick={()=>setPayReceipt(null)} disabled={busy}>×</button></div>
+      <p className="muted">{payReceipt.receipt_code} · {payReceipt.supplier} · {payReceipt.total_cost} ج.م.</p>
+      <form className="form-stack" onSubmit={settleReceipt}>
+        <label>طريقة الدفع<select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>
+        <label>رقم التحويل / المرجع (اختياري)<input maxLength={120} value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/></label>
+        <small className="muted">سيُنشأ خروج مالي واحد في دفتر الخزينة ولا يمكن تسجيل السداد مرة ثانية.</small>
+        <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ السداد…':'تأكيد السداد'}</button>
+      </form>
+    </section></div>}
+  </>;
+}
