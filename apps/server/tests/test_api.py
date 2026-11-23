@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 from app.audit import verify_audit_chain
 from app.database import get_db
 from app.main import app
@@ -1171,8 +1173,10 @@ def test_cashbook_opening_balance_is_one_time_and_included_in_cash_balance(clien
     assert ledger.status_code == 200, ledger.text
     summary = ledger.json()["summary"]
     assert summary["opening_balance_set"] is True
-    assert summary["total_income"] == "1250.00"
+    assert summary["opening_balance"] == "1250.00"
+    assert summary["total_income"] == "0.00"
     assert summary["total_expenses"] == "0.00"
+    assert summary["net_movement"] == "0.00"
     assert summary["cash_balance"] == "1250.00"
     assert summary["entries_count"] == 1
 
