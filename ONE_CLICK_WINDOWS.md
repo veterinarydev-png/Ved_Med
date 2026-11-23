@@ -30,7 +30,7 @@ The repository has no committed `apps/desktop/package-lock.json` yet. On an Inte
 .\scripts\refresh-desktop-lockfile.ps1
 git add apps/desktop/package-lock.json
 git commit -m "build: lock desktop npm dependencies"
-gut push
+git push
 ```
 
 The lockfile must be committed so future builds use `npm ci`.
@@ -39,7 +39,7 @@ The lockfile must be committed so future builds use `npm ci`.
 
 The clinic server must be set up separately: PostgreSQL 17 (5432 loopback-only), FastAPI runtime, Alembic migrations, protected data/uploads, clinic TLS CA/certificate, Windows ACLs, scheduled API startup, local-subnet firewall and first-admin bootstrap.
 
-Follow `README.md` and `docs/USER_GUIDE_AR.md``; confirm `/health/ready` from each client. Do not enter real patient data before PostgreSQL, permissions, LAN/TLS and backup/restore acceptance.
+Follow `README.md` and `docs/USER_GUIDE_AR.md`; confirm `/health/ready` from each client. Do not enter real patient data before PostgreSQL, permissions, LAN/TLS and backup/restore acceptance.
 
 ## 0.4.14 CI evidence
 
