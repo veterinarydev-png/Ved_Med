@@ -325,7 +325,7 @@ class InventoryBatch(Base):
     __table_args__ = (
         Index("ix_inventory_batches_item_batch", "item_id", "batch_number"),
         CheckConstraint("received_quantity > 0", name="ck_inventory_batch_received_positive"),
-        CheckConstraint("remaining_quantity >= 0 AND remaining_quantity <= received_quantity", name="ck_inventory_batch_remaining_range"),
+        CheckConstraint("remaining_quantity >= 0", name="ck_inventory_batch_remaining_nonnegative"),
         CheckConstraint("unit_cost >= 0", name="ck_inventory_batch_unit_cost"),
         Index("ix_inventory_batches_item_expiry", "item_id", "expiry_date"),
     )
