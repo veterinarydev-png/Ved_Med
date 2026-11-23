@@ -56,7 +56,7 @@ Set-Location $Server
 & $Python -m alembic upgrade head
 if ($LASTEXITCODE -ne 0) { throw 'Database migration failed. Check PostgreSQL connectivity and credentials.' }
 $ServiceScript = Join-Path $PSScriptRoot 'run-api-service.ps1'
-$Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \`"$ServiceScript\`" -EnvFile \`"$EnvFile\`""
+$Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $ServiceScript + '" -EnvFile "' + $EnvFile + '"'
 $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $Arguments
 $Trigger = New-ScheduledTaskTrigger -AtStartup
 $Principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
