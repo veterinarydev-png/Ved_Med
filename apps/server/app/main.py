@@ -179,7 +179,15 @@ def next_code(db: Session, model, field: str, prefix: str) -> str:
     # Temporary unique value satisfies NOT NULL/UNIQUE before INSERT. Replace it
     # after flush with a code derived from the DB-generated primary key, avoiding
     # count()+1 collisions when several clinic PCs create records concurrently.
-    return f"{prefix}-TMP-{uuid.uuid4().hex.upper()}"
+    # Keep the temporary value within the actual database column length: PostgreSQL
+    # enforces VARCHAR(n), unlike SQLite's developer/test database.
+    temporary = f"{prefix}-TMP-{uuid.uuid4().hex[:16].upper()}"
+    max_length = model.__table__.c[field].type.length
+    if max_length is not None and len(temporary) > max_length:
+        raise ValueError(
+            f"Temporary {model.__name__}.{field} code exceeds its {max_length}-character column"
+        )
+    return temporary
 
 
 def finalize_code(row, field: str, prefix: str) -> None:
