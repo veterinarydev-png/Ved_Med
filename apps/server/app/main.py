@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -26,13 +27,16 @@ from .config import (
 )
 from .database import Base, engine, get_db
 from .models import (
-    AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry, Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization,
-    ClinicProfile, Invoice, InvoiceItem, LoginAttempt, Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto,
-    User, UserPermission, UserProfilePhoto, Vaccination, Visit, VitalSign,
+    AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
+    Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
+    InventoryItem, InventoryReceipt, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
+    UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    ExpenseCreate, InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
+    ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryReceiptCreate, InventoryReceiptPay,
+    InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
@@ -200,6 +204,30 @@ def ensure_visit_scope(db: Session, user: User, visit_id: int) -> Visit:
 
 def money(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def clinic_today() -> date:
+    return datetime.now(ZoneInfo("Africa/Cairo")).date()
+
+
+def stock_quantity(value: Decimal) -> Decimal:
+    return Decimal(value).quantize(Decimal("0.001"))
+
+
+def _create_stock_movement(
+    db: Session, *, item_id: int, batch_id: int, source_type: str,
+    source_id: int, direction: str, quantity: Decimal, unit_cost: Decimal,
+    reason: str, created_by: int, occurred_at: datetime | None = None,
+) -> StockMovement:
+    movement = StockMovement(
+        movement_code=f"SM-{uuid.uuid4().hex[:16].upper()}",
+        item_id=item_id, batch_id=batch_id, source_type=source_type, source_id=source_id,
+        direction=direction, quantity=stock_quantity(quantity), unit_cost=money(unit_cost),
+        reason=reason[:500], occurred_at=occurred_at or utcnow(), created_by=created_by,
+    )
+    db.add(movement)
+    db.flush()
+    return movement
 
 
 def _create_cashbook_entry(
