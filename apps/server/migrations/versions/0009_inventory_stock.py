@@ -68,12 +68,12 @@ def upgrade():
         sa.Column("unit_cost", sa.Numeric(12, 2), nullable=False),
         sa.Column("received_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
-        sa.UniqueConstraint("item_id", "batch_number", name="uq_inventory_batch_item_number"),
         sa.CheckConstraint("received_quantity > 0", name="ck_inventory_batch_received_positive"),
         sa.CheckConstraint("remaining_quantity >= 0 AND remaining_quantity <= received_quantity", name="ck_inventory_batch_remaining_range"),
         sa.CheckConstraint("unit_cost >= 0", name="ck_inventory_batch_unit_cost"),
     )
     op.create_index("ix_inventory_batches_item_id", "inventory_batches", ["item_id"])
+    op.create_index("ix_inventory_batches_item_batch", "inventory_batches", ["item_id", "batch_number"])
     op.create_index("ix_inventory_batches_receipt_id", "inventory_batches", ["receipt_id"])
     op.create_index("ix_inventory_batches_expiry_date", "inventory_batches", ["expiry_date"])
     op.create_index("ix_inventory_batches_item_expiry", "inventory_batches", ["item_id", "expiry_date"])
@@ -214,6 +214,7 @@ def downgrade():
     op.drop_index("ix_inventory_batches_item_expiry", table_name="inventory_batches")
     op.drop_index("ix_inventory_batches_expiry_date", table_name="inventory_batches")
     op.drop_index("ix_inventory_batches_receipt_id", table_name="inventory_batches")
+    op.drop_index("ix_inventory_batches_item_batch", table_name="inventory_batches")
     op.drop_index("ix_inventory_batches_item_id", table_name="inventory_batches")
     op.drop_table("inventory_batches")
     op.drop_table("inventory_receipts")
