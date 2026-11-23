@@ -44,6 +44,7 @@ def test_backup_api_create_list_verify_and_audit(client, admin_headers, monkeypa
     assert listed.status_code == 200, listed.text
     assert listed.json()["configured"] is True
     assert listed.json()["directory_available"] is True
+    assert listed.json()["directory_writable"] is True
     assert [item["filename"] for item in listed.json()["items"]] == [body["filename"]]
 
     verified = client.post(
