@@ -19,15 +19,15 @@ Pull request: being prepared; not yet opened
 ## Implemented in 0.4.17 candidate — backup management and recovery hardening
 
 ### In-app backup operations
-- Server backup destination is explicit through `VETMED_BACKUP_DIR`; the API refuses to create/verify files when this setting is blank, the target is missing, or it is not writable. It does not fall back to the application disk if an external drive is disconnected.
-- Permission-gated API supports backup listing, encrypted backup creation and integrity verification. Passphrases are sent only for the request and are not stored by the application.
+- Server backup destination is explicit through `VETMED_BACKUP_DIR`; the API refuses to create/verify files when this setting is blank, the target is missing, or it is not writable. Production mode checks that the backup target resides on a different filesystem from the clinic data directory. It does not fall back to the application disk if an external drive is disconnected.
+- Permission-gated API supports backup listing, encrypted backup creation and integrity verification; `backups.verify` is an explicit permission key distinct from `backups.create`. Passphrases are sent only for the request and are not stored by the application.
 - Arabic desktop backup workspace displays storage status and backup files, creates encrypted backups and verifies a selected file without restoring it.
 - Backup create/verify actions are recorded in the append-only audit chain and are visible under the `backups.view` permission.
 - VMBK02 backup format includes the database and uploads, chunked AES-256-GCM encryption, Scrypt-derived key, a SHA-256 manifest and safe extraction checks.
 
 ### Restore safety
 - Restore remains a deliberate offline maintenance operation; no in-session destructive restore endpoint or button is exposed.
-- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database.
+- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database. SQLite database replacement uses a sibling temporary file and atomic replace; existing upload files are copied into rollback staging rather than renamed across volumes, and rollback failures are reported explicitly.
 - PostgreSQL restore and automatic rollback use `--exit-on-error`; if automatic rollback fails the tool reports that explicitly and instructs the operator to keep the API stopped.
 - Added API tests for permission boundaries, create/list/verify, wrong passphrase, path traversal and missing destination fail-closed behavior.
 - Added an isolated SQLite recovery drill that verifies both database values and uploaded-file restoration.
@@ -37,7 +37,7 @@ Pull request: being prepared; not yet opened
 - SQLite backup/restore drill must pass on the CI runner.
 - TypeScript/Vite and Windows NSIS build + install/launch/uninstall smoke test must pass for 0.4.17.
 - The code path for PostgreSQL dump listing and restore rollback still requires a staging PostgreSQL 17 restore drill. It has not been validated against a real PostgreSQL server in this increment.
-- The in-app backup UI requires an operator to set `VETMED_BACKUP_DIR` to an existing server-accessible dedicated folder on an external disk or mounted backup volume, and grant the API service account write access.
+- The in-app backup UI requires an operator to set `VETMED_BACKUP_DIR` to a dedicated external filesystem or mounted backup volume accessible to the server. The Windows API-task installer checks that a local backup drive is ready, rejects the Windows system drive, attempts to grant LocalSystem modify access, and resolves relative backup paths consistently.
 
 ## Not implemented or not accepted yet
 - Destructive restore from the in-app UI; restore deliberately uses the offline PowerShell maintenance procedure.
