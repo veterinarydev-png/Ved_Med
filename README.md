@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams. See [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations. See [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for the visible actions, permission gates and remaining script-led operations.
 
-> **Release status:** This is a development release, not a production-certified clinic system. The 0.4.12 Windows NSIS build and CI workflow succeeded; 0.4.13 adds UI interaction and workflow improvements and must pass its own CI build. Real PostgreSQL/LAN/recovery acceptance and clinical workflow testing are still required. Do not enter real patient data until the gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` are completed.
+> **Release status:** Version 0.4.14 passed GitHub Actions backend tests, SQLite migration smoke test, TypeScript, Vite production build and Windows NSIS packaging. The installer and SHA-256 manifest are published at [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development build, not a production-certified clinic system. Clean Windows installation, PostgreSQL 17, real LAN/multi-device operation, complete workflow testing and a PostgreSQL backup/restore drill are still required. Use dummy data until the acceptance gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` pass.
 
 ## What is implemented
 
@@ -41,14 +41,15 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 
 ## Not finished / not accepted for production
 
-- Native Windows `.exe`/NSIS installer has not been built or tested in this environment.
-- Full semantic TypeScript build and Vite bundle must be verified on a network-enabled build workstation. Run `scripts/install-desktop-deps.ps1` from the project root; it installs dependencies, creates/uses `package-lock.json`, runs `npm run typecheck`, and runs the Vite production build. The Windows packaging script calls this gate before invoking Tauri. See `FRONTEND_DEPENDENCY_STATUS.md` for the observed network blocker in the current environment.
-- PostgreSQL migrations, pg_dump/pg_restore, TLS trust, firewall behavior, multi-device concurrency and Windows ACLs need actual Windows/PostgreSQL/LAN tests.
-- In-app attachment preview, richer patient/owner timeline filters, duplicate detection/merge, consent forms and dedicated emergency workflows remain incomplete. Anesthesia has a structured record and monitoring timeline, but specialized species-specific anesthesia calculators and clinical decision support are not included.
-- English labels and full LTR QA are incomplete.
-- A4 browser print layout is present; dedicated fixed-layout PDF/financial receipt/audit export templates and release signing are incomplete.
-- Cloud backup/sync is deliberately deferred; local network operation has priority.
-- Audit hash chaining is tamper-evident, not absolute immutability against a full server/database/Windows administrator.
+- The 0.4.14 Windows NSIS installer has been built and published, but has not passed a clean Windows install/launch/upgrade/uninstall acceptance test.
+- GitHub Actions passed the 0.4.14 TypeScript check, Vite build, 53 backend tests, SQLite migration smoke test and Windows NSIS build. The migration check is SQLite-only; PostgreSQL 17 is unverified.
+- No committed `apps/desktop/package-lock.json` exists. Generate it using `scripts/refresh-desktop-lockfile.ps1`, validate with `npm ci`, and commit it.
+- PostgreSQL deployment, TLS, firewall, Windows ACLs, simultaneous multi-device writes and server recovery need real environment testing.
+- A physical encrypted PostgreSQL + attachments backup/restore drill is still required.
+- Expenses/cashbook, inventory/stock, Google sign-in, phone OTP, cloud sync and in-app backup/restore are not implemented.
+- In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows and species-specific clinical decision support remain incomplete.
+- English/LTR localization, branded PDF/receipt templates, printer acceptance and release signing are pending.
+
 
 ## Repository layout
 
