@@ -1215,3 +1215,42 @@ def test_cashbook_entries_are_append_only(client, admin_headers):
             db.execute(text("UPDATE cashbook_entries SET description = 'tampered' WHERE source_type = 'expense'"))
             db.commit()
 
+
+
+def test_expense_and_cashbook_audit_events_require_source_permissions(client, admin_headers, staff_headers):
+    created = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "maintenance", "description": "AC repair", "amount": "120.00", "method": "cash"},
+    )
+    assert created.status_code == 200, created.text
+    assert client.get("/api/finance/cashbook", headers=admin_headers).status_code == 200
+
+    staff = client.get("/api/users", headers=admin_headers).json()
+    staff_id = next(row["id"] for row in staff if row["username"] == "staff")
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "audit.view", "allowed": True}],
+    ).status_code == 200
+
+    audit_only = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert audit_only.status_code == 200
+    assert not any(row["entity_type"] in {"expense", "cashbook"} for row in audit_only.json())
+
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "expenses.view", "allowed": True}],
+    ).status_code == 200
+    expense_view = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert any(row["entity_type"] == "expense" for row in expense_view.json())
+    assert not any(row["entity_type"] == "cashbook" for row in expense_view.json())
+    assert client.get("/api/finance/expenses", headers=staff_headers).status_code == 200
+    assert client.get("/api/finance/cashbook", headers=staff_headers).status_code == 403
+
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "finance.view", "allowed": True}],
+    ).status_code == 200
+    finance_view = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert any(row["entity_type"] == "cashbook" for row in finance_view.json())
+    assert client.get("/api/finance/cashbook", headers=staff_headers).status_code == 200
+
