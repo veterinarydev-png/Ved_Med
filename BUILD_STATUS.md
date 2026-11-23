@@ -1,8 +1,8 @@
 # Vet med — Build & Acceptance Status
 
-**Source drop:** `0.4.12` — Egyptian Pound-only finance enforced in UI/API/database, migration 0007 added, architecture diagrams published, and all release version identifiers aligned.
-**Last verified:** 22 November 2026.
-**Truth status:** 53 backend/API/schema tests pass in this workspace. This is an improved source release, not yet an accepted production Windows release.
+**Source drop:** `0.4.13` — interactive patient timeline, anesthesia observation actions, audit-chain verification UI, accessible mobile navigation, loading/refresh states and transition/focus behavior added.
+**Last updated:** 23 November 2026.
+**Truth status:** The 0.4.12 baseline passed 53 backend/API/schema tests, frontend type-check/Vite build, Windows NSIS packaging and GitHub Actions. Version 0.4.13 adds UI interaction work; its own CI build is pending. Neither version is production-certified until the real Windows/PostgreSQL/LAN/recovery acceptance tests pass.
 
 ## Implementation status
 
@@ -20,10 +20,10 @@
 | Audit | Per-field old/new values, timestamp to microseconds, user, device/IP; append-only database triggers and hash-chain verification; audit output obeys module view permissions | External signed checkpoints, retention/export policy, and privileged server/database tampering controls. Hash chaining is tamper-evident, not absolute immutability. |
 | Attachments | Size/type/signature controls, private random filenames, SHA-256, scoped download and audited deletion | Malware scanning, in-app preview/annotation and clinic retention policy. |
 | Backup/restore | VMBK02 streaming AES-256-GCM + Scrypt, manifest SHA-256, extraction/path checks, old VMBK01 compatibility, staged restore and rollback logic; USB helper checks the destination drive and verifies new backups; restore helper refuses an active API listener/task | Real PostgreSQL `pg_dump`/`pg_restore` and USB recovery drill on Windows; define and measure RPO/RTO. |
-| Frontend | Tauri 2 + React/TypeScript source; Arabic RTL shell, dashboards, owners/pets, clinical forms, reports, users/permissions, finance, audit and clinic settings; owner-list and status indicators are permission/readiness-aware | Install npm modules, full TypeScript type-check, Vite production build, Tauri compilation and full role-based UI walkthrough. |
+| Frontend | Tauri 2 + React/TypeScript; Arabic RTL shell, role-filtered navigation, owner/patient files, clinical forms, timeline, anesthesia observations, users/permissions, EGP finance, audit verification and clinic settings; mobile drawer, transitions, loading/empty/error states and reduced-motion support | 0.4.13 type-check/Vite/NSIS CI; then full role-based Windows UI walkthrough. |
 | Localization | Arabic-first interface | English translation and complete LTR QA are not complete. |
 | Reporting | Permission-filtered medical reports and browser/WebView print layout | Dedicated clinic-branded fixed-layout PDFs, financial receipt templates, page numbering and printer acceptance. |
-| Packaging | NSIS target, dependency gate, one-click build script, CI workflow and SHA-256 release manifest are included | No `.exe` has been built, signed, installed, upgraded or uninstalled in this workspace; CI has not yet run in the user GitHub repository. |
+| Packaging | 0.4.12 Windows x64 NSIS installer built successfully and was published as GitHub Release asset `v0.4.12`, with SHA-256 manifest; Actions pipeline now publishes Release assets instead of Actions artifacts | Run 0.4.13 CI build; install/upgrade/uninstall on actual Windows PCs; code signing and SmartScreen assessment remain future release tasks. |
 | LAN / TLS | Certificate generator, CA trust helper, firewall helper, Windows API task scripts and readiness endpoint exist | Execute on actual Windows PCs; validate HTTPS trust, DNS, firewall, simultaneous edits and recovery after server/network loss. |
 
 ## Verification performed in this workspace
@@ -31,27 +31,28 @@
 - **Backend/API/schema suite:** `53 passed` using isolated in-memory SQLite test databases.
 - **Python compile:** `python -m compileall -q app migrations tests` passed.
 - **Migrations:** fresh temporary SQLite database upgraded through `0007_egyptian_pound_only`; 25 application tables plus the Alembic revision-tracking table created. Verified on 22 November 2026 during the 0.4.12 currency-lock pass. Previous upgrade tests covered invoice currency/clinic-identity backfill.
-- **Frontend syntax:** TypeScript `transpileModule` syntax pass for all 9 `.ts` / `.tsx` source files. This is syntax validation, not semantic type-check or bundle verification.
+- **Frontend (0.4.12):** Codespaces `npm install` succeeded; `npm run typecheck` passed; `npm run build` passed and Vite produced the production `dist/` bundle. Codespaces used Node 24.22.2/npm 11.19.1 outside package.json's declared Node 20.19–22/npm 10 range and emitted an engine warning. The Windows release workflow uses Node 22. The 0.4.13 UI changes still require their own CI run.
 - **Backup unit/integration coverage:** VMBK02 encrypt/decrypt round-trip, wrong passphrase rejection, VMBK01 compatibility, SQLite backup/restore, archive path traversal, manifest checks and PostgreSQL DSN formatting are covered by tests.
 - **Security regression tests:** audit old/new values cannot bypass clinical/finance view permissions; public clinic branding excludes email/address/license; clinic settings require authentication and management permission.
 
 ## Not verified — production blockers
 
-- **Frontend build:** Still blocked in this execution environment. `npm install --no-audit --no-fund --fetch-retries=0 --fetch-timeout=8000` failed with `EAI_AGAIN registry.npmjs.org`. Direct HTTPS to the published registry IP was also blocked (`curl: (7) Could not connect`). Offline lock generation failed with `ENOTCACHED`. `npm run typecheck` stops because React and its JSX type declarations are absent; `npm run build` stops at that same type-check step before Vite. No npm lockfile or production `dist/` bundle has been produced here. See `FRONTEND_DEPENDENCY_STATUS.md` and run `scripts/install-desktop-deps.ps1` on a network-enabled Windows build workstation.
-- **Windows packaging:** no Rust/Cargo/MSVC/WebView2/Windows environment is available here; no Tauri `.exe`/NSIS installer has been produced or tested. The new GitHub Actions workflow is configured but remains unverified until it completes in the connected repository.
+- **0.4.13 frontend build:** The source changes in this drop have not yet passed their own TypeScript/Vite build. The 0.4.12 baseline did pass in Codespaces; use the next GitHub Actions run to verify these new UI components and interactions. The Codespaces Node 24/npm11 engine warning is avoided by the Windows workflow's Node 22 setup.
+- **0.4.13 Windows packaging:** The 0.4.12 NSIS installer was built and published at `https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.12`. The 0.4.13 source changes must complete their own GitHub Actions Windows build before a new installer is accepted.
 - **Production database:** no live PostgreSQL server or Docker engine is available; PostgreSQL row/advisory locking, migrations, dump/restore and concurrency remain unverified against a real server.
 - **LAN acceptance:** no Windows PowerShell execution, clinic DNS, trusted CA installation, firewall or multiple PCs are available here.
 - **Operational acceptance:** no actual USB restore drill, UPS/power-loss test, printer test or clinic staff acceptance has occurred.
 
-## Build/release changes in 0.4.12
+## Build/release changes in 0.4.13
 
-- `apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml` and FastAPI metadata all use version `0.4.12`; `scripts/check-release-version.py` checks this in CI.
+- Desktop package, Tauri config, Rust package and FastAPI metadata are aligned at `0.4.13`; `scripts/check-release-version.py` validates them.
 - `BUILD_VET_MED_ONE_CLICK.ps1` bootstraps Node.js 22, Rust MSVC and Visual C++ Build Tools using winget, then invokes the shared packaging script.
 - `scripts/build-desktop-windows.ps1` verifies Node/npm/Rust/MSVC, runs the frontend dependency/type-check/build gate, and applies a narrow Tauri CSP override for the configured API origin.
-- `.github/workflows/windows-release.yml` runs backend tests, Python compile, fresh Alembic migration and a Windows NSIS build. It uploads the installer and SHA-256 manifest.
+- `.github/workflows/windows-release.yml` uses Node 24-capable action releases (`checkout@v7`, `setup-python@v7`, `setup-node@v7`) and publishes the installer plus SHA-256 manifest as GitHub Release assets, avoiding the separate Actions artifact quota.
+- 0.4.12 CI successfully built NSIS and published the installer at Release `v0.4.12`. 0.4.13 UI source changes require a new successful CI run before installer acceptance.
 - Desktop installer generation does not provision the PostgreSQL/API server. Server deployment and the real-world acceptance gates remain separate.
 - Release archives exclude runtime data, development SQLite files, uploaded attachments, bootstrap tokens, local certificates/keys, `.env` files and backup archives; a new one-time bootstrap token is created on the server at first startup.
-- USB backup/restore PowerShell scripts received safer destination checks, automatic post-create verification and an active-API guard. Their syntax will be parsed and their behavior still must be executed on Windows; the ZIP does not count as a successful USB/restore drill.
+- USB backup/restore PowerShell scripts received safer destination checks, automatic post-create verification and an active-API guard. A physical Windows USB restore drill is still required.
 
 ## Five independent review passes
 
@@ -73,3 +74,16 @@ See `docs/FINAL_FIVE_REVIEWS.md` for findings from security/privacy, clinical-da
 6. Create encrypted USB backup, verify it independently, restore to a clean staging server, and verify medical records, files, invoices and audit chain.
 7. Validate Arabic clinical reports, financial receipts and printer output with clinic staff; complete English/LTR only if the clinic requires bilingual operation.
 8. Sign the release, archive its hashes and issue a deployment/change log.
+
+
+## UI interaction audit — 0.4.13
+
+- Patient timeline: visible on a patient file when its parent view and at least one event-family view permission are granted; filters are limited to permitted event families and refreshes after clinical create/edit/delete actions.
+- Anesthesia monitoring: add/edit/delete observation controls map to the server's independent create/edit/delete permissions.
+- Audit: refresh and audit-chain verification controls are available under `audit.view`.
+- Mobile navigation: slide-in drawer exposes every permitted section; it closes after navigation and includes an overlay close action.
+- Owner, user and finance lists expose loading/empty/error states and refresh actions where applicable.
+- Backup/restore remains an operator-run Windows workflow through the PowerShell helpers; it is not yet an in-app backup/restore screen. USB/PostgreSQL recovery drills remain required before production acceptance.
+
+
+The 0.4.13 button, navigation and interaction inventory is tracked in `docs/UI_INTERACTION_AUDIT.md`. Backup/restore remains script-led rather than an in-app screen.

@@ -16,10 +16,11 @@ const descriptions: Record<PatientTimelineItem['type'], string> = {
   followup: 'موعد متابعة',
 };
 
-export default function PatientTimeline({ petId, permissions, isAdmin }: {
+export default function PatientTimeline({ petId, permissions, isAdmin, refreshKey = 0 }: {
   petId: number;
   permissions: string[];
   isAdmin: boolean;
+  refreshKey?: number;
 }) {
   const [items, setItems] = useState<PatientTimelineItem[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
@@ -47,7 +48,7 @@ export default function PatientTimeline({ petId, permissions, isAdmin }: {
   useEffect(() => {
     setFilter('all');
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const filtered = useMemo(
     () => items.filter(item => filter === 'all' || item.type === filter),

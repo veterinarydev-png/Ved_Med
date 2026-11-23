@@ -1,4 +1,4 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
@@ -98,6 +98,7 @@ export const api = {
   pet: (id: number) => request<{pet: Pet; owner: Owner}>(`/api/pets/${id}`),
   visits: (id: number) => request<Visit[]>(`/api/pets/${id}/visits`),
   petMedicalReport: (id: number) => request<PetMedicalReport>(`/api/pets/${id}/medical-report`),
+  petTimeline: (id:number) => request<PatientTimelineItem[]>(`/api/pets/${id}/timeline`),
   createVisit: (id: number, body: {chief_complaint: string; history?: string; assessment?: string; plan?: string}) => request<Visit>(`/api/pets/${id}/visits`, { method: 'POST', body: JSON.stringify(body) }),
   updateMedicalHistory: (id:number, body:Record<string, unknown>) => request<{pet_id:number;medical_history:Record<string,unknown>}>(`/api/pets/${id}/medical-history`, {method:'PUT',body:JSON.stringify(body)}),
   addVital: (visitId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/visits/${visitId}/vitals`, {method:'POST',body:JSON.stringify(body)}),
@@ -110,6 +111,8 @@ export const api = {
   addAnesthesiaObservation: (recordId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/anesthesia/${recordId}/observations`, {method:'POST',body:JSON.stringify(body)}),
   updateAnesthesiaRecord: (recordId:number, body:Record<string,unknown>) => request<{ok:boolean}>(`/api/anesthesia/${recordId}`, {method:'PUT',body:JSON.stringify(body)}),
   deleteAnesthesiaRecord: (recordId:number) => request<{ok:boolean}>(`/api/anesthesia/${recordId}`, {method:'DELETE'}),
+  updateAnesthesiaObservation: (id:number, body:Record<string,unknown>) => request<{ok:boolean;observation_id:number}>(`/api/anesthesia-observations/${id}`, {method:'PUT',body:JSON.stringify(body)}),
+  deleteAnesthesiaObservation: (id:number) => request<{ok:boolean}>(`/api/anesthesia-observations/${id}`, {method:'DELETE'}),
   addFollowUp: (petId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/pets/${petId}/followups`, {method:'POST',body:JSON.stringify(body)}),
   addHospitalization: (petId:number, body:Record<string,unknown>) => request<{id:number}>(`/api/pets/${petId}/hospitalizations`, {method:'POST',body:JSON.stringify(body)}),
   dischargeHospitalization: (id:number, discharge_notes?:string) => request<{ok:boolean;status:string;discharged_at:string}>(`/api/hospitalizations/${id}/discharge`, {method:'POST',body:JSON.stringify({discharge_notes})}),
@@ -133,4 +136,5 @@ export const api = {
   deleteFollowUp: (id:number) => request<{ok:boolean}>(`/api/followups/${id}`, {method:'DELETE'}),
   uploadAttachment: (petId:number, file:File, visitId?:number) => { const form = new FormData(); form.append('file',file); if (visitId) form.append('visit_id',String(visitId)); return request<{id:number;original_name:string;size_bytes:number;sha256:string}>(`/api/pets/${petId}/attachments`,{method:'POST',body:form}); },
   audit: () => request<Array<Record<string, unknown>>>('/api/audit/events?limit=100'),
+  verifyAudit: () => request<{valid:boolean;first_invalid_event_id:number|null}>('/api/audit/verify'),
 };

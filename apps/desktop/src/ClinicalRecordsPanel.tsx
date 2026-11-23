@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { api } from './api';
 import type { PetMedicalReport } from './types';
 
-type Kind = 'visit' | 'vital' | 'diagnosis' | 'prescription' | 'diagnostic' | 'procedure' | 'anesthesia' | 'vaccination' | 'followup';
+type Kind = 'visit' | 'vital' | 'diagnosis' | 'prescription' | 'diagnostic' | 'procedure' | 'anesthesia' | 'anesthesia_observation' | 'vaccination' | 'followup';
 type Row = Record<string, unknown> & { id: number };
 type RecordRef = { kind: Kind; row: Row };
 type Field = { key: string; label: string; type?: string; required?: boolean; options?: Array<[string,string]>; wide?: boolean };
@@ -16,6 +16,7 @@ const meta: Record<Kind, { label: string; module: string; singular: string }> = 
   diagnostic: { label: 'الفحوصات', module: 'diagnostics', singular: 'فحص' },
   procedure: { label: 'الإجراءات والعمليات', module: 'procedures', singular: 'إجراء' },
   anesthesia: { label: 'سجلات التخدير', module: 'anesthesia', singular: 'سجل تخدير' },
+  anesthesia_observation: { label: 'قراءات مراقبة التخدير', module: 'anesthesia', singular: 'قراءة مراقبة' },
   vaccination: { label: 'التطعيمات', module: 'vaccinations', singular: 'تطعيم' },
   followup: { label: 'المتابعات', module: 'followups', singular: 'متابعة' },
 };
@@ -76,6 +77,19 @@ function fieldsFor(kind: Kind): Field[] {
       {key:'recovered_at',label:'وقت اكتمال الإفاقة',type:'datetime-local'}, {key:'recovery_notes',label:'ملاحظات الإفاقة',type:'textarea',wide:true},
       {key:'anesthetist',label:'طبيب التخدير'}, {key:'notes',label:'ملاحظات',type:'textarea',wide:true},
     ];
+    case 'anesthesia_observation': return [
+      {key:'recorded_at',label:'تاريخ ووقت القراءة',type:'datetime-local'},
+      {key:'heart_rate_bpm',label:'Heart rate / min',type:'number'},
+      {key:'respiratory_rate_min',label:'Respiratory rate / min',type:'number'},
+      {key:'spo2_percent',label:'SpO₂ %',type:'number'},
+      {key:'etco2_mmhg',label:'EtCO₂ mmHg',type:'number'},
+      {key:'bp_systolic_mmhg',label:'ضغط الدم الانقباضي',type:'number'},
+      {key:'bp_diastolic_mmhg',label:'ضغط الدم الانبساطي',type:'number'},
+      {key:'bp_mean_mmhg',label:'متوسط ضغط الدم',type:'number'},
+      {key:'temperature_c',label:'الحرارة °C',type:'number'},
+      {key:'anesthetic_depth',label:'عمق التخدير'},
+      {key:'notes',label:'ملاحظات',type:'textarea',wide:true},
+    ];
     case 'vaccination': return [
       {key:'vaccine_name',label:'اسم اللقاح',required:true}, {key:'manufacturer',label:'الشركة المصنعة'},
       {key:'indication',label:'الاستطباب',type:'textarea',wide:true},
@@ -129,6 +143,7 @@ function summary(kind: Kind, row: Row): string {
     case 'diagnostic': return `${String(row.test_name || '')} · ${String(row.status || '')}`;
     case 'procedure': return String(row.procedure_name || 'إجراء');
     case 'anesthesia': return `ASA ${String(row.asa_status || '—')} · ${String(row.induction_agent || 'تخدير')}`;
+    case 'anesthesia_observation': return `HR ${String(row.heart_rate_bpm ?? '—')} · SpO₂ ${String(row.spo2_percent ?? '—')}% · EtCO₂ ${String(row.etco2_mmhg ?? '—')}`;
     case 'vaccination': return `${String(row.vaccine_name || '')} · ${String(row.lot_number || 'دون رقم تشغيلة')}`;
     case 'followup': return `${String(row.description || '')} · ${String(row.status || '')}`;
   }
@@ -142,6 +157,7 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [addingObservationFor, setAddingObservationFor] = useState<number | null>(null);
 
   const records = useMemo(() => {
     const list: RecordRef[] = [];
@@ -152,7 +168,10 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
       for (const row of visit.prescriptions || []) list.push({kind:'prescription',row:row as unknown as Row});
       for (const row of visit.diagnostic_tests || []) list.push({kind:'diagnostic',row:row as unknown as Row});
       for (const row of visit.procedures || []) list.push({kind:'procedure',row:row as unknown as Row});
-      for (const entry of visit.anesthesia_records || []) list.push({kind:'anesthesia',row:entry.record as unknown as Row});
+      for (const entry of visit.anesthesia_records || []) {
+        list.push({kind:'anesthesia',row:entry.record as unknown as Row});
+        for (const observation of entry.observations || []) list.push({kind:'anesthesia_observation',row:observation as unknown as Row});
+      }
     }
     for (const row of report.vaccinations || []) list.push({kind:'vaccination',row:row as unknown as Row});
     for (const row of report.followups || []) list.push({kind:'followup',row:row as unknown as Row});
@@ -161,12 +180,25 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
 
   const editableCount = records.filter(({kind}) => isAdmin || permissions.includes(`${meta[kind].module}.edit`)).length;
   const deletableCount = records.filter(({kind}) => isAdmin || permissions.includes(`${meta[kind].module}.delete`)).length;
-  if (!editableCount && !deletableCount) return null;
+  const canCreateObservation = isAdmin || permissions.includes('anesthesia.create');
+  if (!editableCount && !deletableCount && !canCreateObservation) return null;
 
   function beginEdit(record: RecordRef) {
     const next: Record<string,string> = {};
     for (const field of fieldsFor(record.kind)) next[field.key] = initialValue(record.row, field);
-    setValues(next); setEditing(record); setError(''); setMessage('');
+    setValues(next); setEditing(record); setAddingObservationFor(null); setError(''); setMessage('');
+  }
+
+  function beginAddObservation(recordId: number) {
+    const offset = new Date().getTimezoneOffset() * 60000;
+    const localNow = new Date(Date.now() - offset).toISOString().slice(0,16);
+    const next: Record<string,string> = {};
+    for (const field of fieldsFor('anesthesia_observation')) next[field.key] = field.key === 'recorded_at' ? localNow : '';
+    setValues(next);
+    setEditing(null);
+    setAddingObservationFor(recordId);
+    setError('');
+    setMessage('');
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -188,12 +220,38 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
         case 'diagnostic': await api.updateDiagnosticTest(editing.row.id, body); break;
         case 'procedure': await api.updateProcedure(editing.row.id, body); break;
         case 'anesthesia': await api.updateAnesthesiaRecord(editing.row.id, body); break;
+        case 'anesthesia_observation': await api.updateAnesthesiaObservation(editing.row.id, body); break;
         case 'vaccination': await api.updateVaccination(editing.row.id, body); break;
         case 'followup': await api.updateFollowUp(editing.row.id, body); break;
       }
-      setEditing(null); setMessage('تم تحديث السجل وتوثيق التعديلات في سجل التدقيق.'); await onChanged();
+      setEditing(null); setAddingObservationFor(null); setMessage('تم تحديث السجل وتوثيق التعديلات في سجل التدقيق.'); await onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
+  }
+
+  async function saveObservation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (addingObservationFor === null) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const body: Record<string,unknown> = {};
+      for (const field of fieldsFor('anesthesia_observation')) {
+        const value = payloadValue(field, values[field.key] ?? '');
+        if (value !== undefined) body[field.key] = value;
+      }
+      const hasReading = fieldsFor('anesthesia_observation')
+        .filter(field => field.key !== 'recorded_at')
+        .some(field => body[field.key] !== undefined && body[field.key] !== null && body[field.key] !== '');
+      if (!hasReading) throw new Error('أدخل قراءة مراقبة واحدة على الأقل قبل الحفظ.');
+      await api.addAnesthesiaObservation(addingObservationFor, body);
+      setAddingObservationFor(null);
+      setMessage('تمت إضافة قراءة المراقبة إلى سجل التخدير.');
+      await onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove(record: RecordRef) {
@@ -208,6 +266,7 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
         case 'diagnostic': await api.deleteDiagnosticTest(record.row.id); break;
         case 'procedure': await api.deleteProcedure(record.row.id); break;
         case 'anesthesia': await api.deleteAnesthesiaRecord(record.row.id); break;
+        case 'anesthesia_observation': await api.deleteAnesthesiaObservation(record.row.id); break;
         case 'vaccination': await api.deleteVaccination(record.row.id); break;
         case 'followup': await api.deleteFollowUp(record.row.id); break;
       }
@@ -227,11 +286,12 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
         if (!allowEdit && !allowDelete) return null;
         return <div className="clinical-record-manage-row" key={`${record.kind}-${record.row.id}`}>
           <div><span className="record-kind">{meta[record.kind].singular}</span><b>{summary(record.kind, record.row)}</b><small>#{record.row.id}</small></div>
-          <div className="table-actions">{allowEdit && <button className="text-button" disabled={busy} onClick={() => beginEdit(record)}>تعديل</button>}{allowDelete && <button className="text-button refund-link" disabled={busy} onClick={() => void remove(record)}>حذف</button>}</div>
+          <div className="table-actions">{record.kind === 'anesthesia' && canCreateObservation && <button className="text-button" disabled={busy} onClick={() => beginAddObservation(record.row.id)}>＋ قراءة مراقبة</button>}{allowEdit && <button className="text-button" disabled={busy} onClick={() => beginEdit(record)}>تعديل</button>}{allowDelete && <button className="text-button refund-link" disabled={busy} onClick={() => void remove(record)}>حذف</button>}</div>
         </div>;
       })}
       {!records.length && <p className="muted">لا توجد سجلات قابلة للإدارة.</p>}
     </div>
+    {addingObservationFor !== null && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget && !busy)setAddingObservationFor(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>إضافة قراءة مراقبة للتخدير</h2><button type="button" onClick={()=>setAddingObservationFor(null)} disabled={busy} aria-label="إغلاق">×</button></div><form className="form-stack" onSubmit={saveObservation}><div className="clinical-edit-grid">{fieldsFor('anesthesia_observation').map(field => <label className={field.wide?'wide':''} key={field.key}>{field.label}{field.type==='textarea' ? <textarea rows={3} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/> : <input type={field.type || 'text'} step={field.type==='number'?'any':undefined} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/>}</label>)}</div><button className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ قراءة المراقبة'}</button></form></section></div>}
     {editing && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setEditing(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>تعديل {meta[editing.kind].singular}</h2><button onClick={()=>setEditing(null)}>×</button></div><form className="form-stack" onSubmit={save}><div className="clinical-edit-grid">{fieldsFor(editing.kind).map(field => <label className={field.wide?'wide':''} key={field.key}>{field.label}{field.type==='textarea' ? <textarea rows={3} required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/> : field.type==='select' ? <select required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}>{field.options?.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select> : <input type={field.type || 'text'} step={field.type==='number'?'any':undefined} required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/>}</label>)}</div><button className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ التعديل'}</button></form></section></div>}
   </section>;
 }

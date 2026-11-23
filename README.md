@@ -1,14 +1,14 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.12`  
+**Source version:** `0.4.13`  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
 Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams. See [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations. See [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for the visible actions, permission gates and remaining script-led operations.
 
-> **Release status:** This is an implemented development source baseline, not a completed or production-certified clinic release. The backend tests pass locally, and a Windows CI workflow is now configured. However, no successful remote CI run or Windows installer has yet been observed, and real PostgreSQL/LAN/recovery acceptance has not been completed. Do not enter real patient data until the gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` are completed.
+> **Release status:** This is a development release, not a production-certified clinic system. The 0.4.12 Windows NSIS build and CI workflow succeeded; 0.4.13 adds UI interaction and workflow improvements and must pass its own CI build. Real PostgreSQL/LAN/recovery acceptance and clinical workflow testing are still required. Do not enter real patient data until the gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` are completed.
 
 ## What is implemented
 
@@ -35,6 +35,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
 - Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
+- The 0.4.13 desktop interface adds a permission-aware patient timeline, follow-up refresh after clinical writes, add/edit/delete actions for anesthesia monitoring observations, audit refresh and hash-chain verification, and an accessible animated mobile navigation drawer with reduced-motion support.
 - WhatsApp opens a conversation only; the application does not send messages automatically.
 - Print invokes the browser/WebView print dialog and is audit-logged. Dedicated clinic-branded A4 PDF templates are still pending.
 

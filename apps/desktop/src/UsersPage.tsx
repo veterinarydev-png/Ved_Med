@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { StaffUser } from './types';
 import { api } from './api';
@@ -23,11 +23,14 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
   const [original, setOriginal] = useState<Record<string,boolean>>({});
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const selectionRequest = useRef(0);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [newUser, setNewUser] = useState({username:'',full_name:'',password:''});
 
   async function load() {
+    setLoading(true);
     setError('');
     try {
       const u = await api.users();
@@ -39,6 +42,7 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
         setCatalog([]);
       }
     } catch (e) { setError((e as Error).message); }
+    finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, [canViewPermissions]);
 
@@ -72,15 +76,19 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
   }, [users]);
 
   async function choose(user: StaffUser) {
+    const requestId = ++selectionRequest.current;
     setSelected(user); setMessage(''); setError('');
     if (!canViewPermissions) {
       setValues({}); setOriginal({});
       return;
     }
+    setValues({}); setOriginal({});
     try {
       const result = await api.userPermissions(user.id);
-      setValues(result.permissions); setOriginal(result.permissions);
-    } catch (e) { setError((e as Error).message); }
+      if (selectionRequest.current === requestId) { setValues(result.permissions); setOriginal(result.permissions); }
+    } catch (e) {
+      if (selectionRequest.current === requestId) setError((e as Error).message);
+    }
   }
 
   const groups = useMemo(() => {
@@ -143,24 +151,28 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
     const password = window.prompt('أدخل كلمة مرور مؤقتة جديدة (12 حرفًا على الأقل):');
     if (!password) return;
     if (password.length < 12) { setError('كلمة المرور يجب ألا تقل عن 12 حرفًا.'); return; }
+    setSaving(true);
     try { await api.resetUserPassword(selected.id, password); setMessage('تم تغيير كلمة المرور وإلغاء جميع الجلسات القديمة.'); }
     catch(e) { setError((e as Error).message); }
+    finally { setSaving(false); }
   }
 
   async function disableSelected() {
     if (!selected || selected.is_admin || !window.confirm(`تعطيل حساب ${selected.full_name}؟ سيتم إنهاء جلساته الحالية.`)) return;
+    setSaving(true);
     try { await api.disableUser(selected.id); await load(); setSelected(null); setValues({}); setMessage('تم تعطيل الحساب وإلغاء جلساته.'); }
     catch(e) { setError((e as Error).message); }
+    finally { setSaving(false); }
   }
 
   return <div className="users-layout">
     <section className="panel staff-panel">
-      <div className="panel-heading"><div><h2>حسابات الفريق</h2><p className="muted">إدارة الحسابات وحالة الدخول.</p></div>{isAdmin && <button className="primary" onClick={() => setCreating(true)}>＋ مستخدم</button>}</div>
-      {users.map(u => <button key={u.id} className={`staff-row ${selected?.id === u.id ? 'selected' : ''}`} onClick={() => choose(u)}><span className="avatar pale staff-avatar">{photoUrls[u.id] ? <img src={photoUrls[u.id]} alt={`صورة ${u.full_name}`}/> : u.full_name.slice(0,1)}</span><span className="staff-name"><b>{u.full_name}</b><small>{u.username} · {u.is_admin ? 'مدير' : 'مستخدم'}</small></span><span className={u.is_active ? 'active-pill' : 'inactive-pill'}>{u.is_active ? 'نشط' : 'معطل'}</span></button>)}
+      <div className="panel-heading"><div><h2>حسابات الفريق</h2><p className="muted">إدارة الحسابات وحالة الدخول.</p></div><div className="heading-actions"><button type="button" className="secondary" onClick={() => void load()} disabled={loading}>{loading ? 'جارٍ التحميل…' : 'تحديث ↻'}</button>{isAdmin && <button type="button" className="primary" onClick={() => setCreating(true)}>＋ مستخدم</button>}</div></div>
+      {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل حسابات الفريق…</div> : users.length ? users.map(u => <button key={u.id} type="button" className={`staff-row ${selected?.id === u.id ? 'selected' : ''}`} onClick={() => void choose(u)}><span className="avatar pale staff-avatar">{photoUrls[u.id] ? <img src={photoUrls[u.id]} alt={`صورة ${u.full_name}`}/> : u.full_name.slice(0,1)}</span><span className="staff-name"><b>{u.full_name}</b><small>{u.username} · {u.is_admin ? 'مدير' : 'مستخدم'}</small></span><span className={u.is_active ? 'active-pill' : 'inactive-pill'}>{u.is_active ? 'نشط' : 'معطل'}</span></button>) : <div className="empty-state compact"><p>لا توجد حسابات مستخدمين.</p></div>}
     </section>
     <section className="panel permission-panel">
       {!selected ? <div className="empty-state"><div className="empty-icon">♙</div><h3>اختر مستخدمًا</h3><p>ستظهر صلاحياته الفردية هنا.</p></div> : <>
-        <div className="panel-heading staff-detail-heading"><div className="staff-detail-identity"><span className="avatar staff-detail-avatar">{photoUrls[selected.id] ? <img src={photoUrls[selected.id]} alt={`صورة ${selected.full_name}`}/> : selected.full_name.slice(0,1)}</span><div><p className="eyebrow">INDIVIDUAL ACCESS CONTROL</p><h2>{selected.full_name}</h2><p className="muted">{selected.username} · {selected.is_admin ? 'مدير النظام' : 'مستخدم عادي'}</p></div></div><div className="heading-actions">{isAdmin && <><label className="photo-picker">{photoBusy ? 'جارٍ التحديث…' : 'تغيير الصورة'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={e => { const file=e.currentTarget.files?.[0]; void uploadPhoto(file); e.currentTarget.value=''; }}/></label>{selected.photo_available && <button className="danger-outline" onClick={removePhoto} disabled={photoBusy}>حذف الصورة</button>}</>}{isAdmin && !selected.is_admin && <><button className="secondary" onClick={resetPassword}>تغيير كلمة المرور</button><button className="danger-outline" onClick={disableSelected}>تعطيل الحساب</button></>}</div></div>
+        <div className="panel-heading staff-detail-heading"><div className="staff-detail-identity"><span className="avatar staff-detail-avatar">{photoUrls[selected.id] ? <img src={photoUrls[selected.id]} alt={`صورة ${selected.full_name}`}/> : selected.full_name.slice(0,1)}</span><div><p className="eyebrow">INDIVIDUAL ACCESS CONTROL</p><h2>{selected.full_name}</h2><p className="muted">{selected.username} · {selected.is_admin ? 'مدير النظام' : 'مستخدم عادي'}</p></div></div><div className="heading-actions">{isAdmin && <><label className="photo-picker">{photoBusy ? 'جارٍ التحديث…' : 'تغيير الصورة'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={e => { const file=e.currentTarget.files?.[0]; void uploadPhoto(file); e.currentTarget.value=''; }}/></label>{selected.photo_available && <button className="danger-outline" onClick={removePhoto} disabled={photoBusy}>حذف الصورة</button>}</>}{isAdmin && !selected.is_admin && <><button type="button" className="secondary" onClick={resetPassword} disabled={saving}>تغيير كلمة المرور</button><button type="button" className="danger-outline" onClick={disableSelected} disabled={saving}>تعطيل الحساب</button></>}</div></div>
         {selected.is_admin ? <div className="notice">حساب المدير يمتلك جميع الصلاحيات تلقائيًا. لا يمكن خفض صلاحيات المدير من هذه الشاشة.</div> : <>
           {!isAdmin && !canViewPermissions && <div className="notice">يمكنك عرض قائمة الحسابات، لكن ليس لديك صلاحية عرض تفاصيل صلاحياتها.</div>}
           {!isAdmin && canViewPermissions && <div className="notice">عرض فقط: تعديل الحسابات والصلاحيات متاح لمدير النظام.</div>}

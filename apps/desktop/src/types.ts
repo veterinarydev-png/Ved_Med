@@ -132,3 +132,13 @@ export type ClinicProfile = {
   name: string; phone: string; email?: string | null; address?: string | null;
   license_number?: string | null; currency: 'EGP'; currency_locked: boolean; local_first: boolean;
 };
+
+
+export type PatientTimelineItem = {
+  type: 'visit' | 'vaccination' | 'followup';
+  at: string;
+  id: number;
+  title: string;
+  code?: string;
+  status?: string;
+};

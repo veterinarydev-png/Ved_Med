@@ -106,3 +106,40 @@ All financial values are Egyptian Pound only: `EGP` in storage/API and `ج.م.` 
 ## 6. Release and operational boundary
 
 The repository contains the application source and release automation. A Windows desktop installer is not the same thing as the clinic server deployment. Production acceptance still requires real PostgreSQL migration/backup-restore checks, Windows service and ACL checks, LAN/TLS checks, multi-PC concurrency checks, and an end-to-end clinic workflow test. Do not use live patient data until the acceptance gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` pass.
+
+
+## 7. Interactive UI map (0.4.13)
+
+The desktop shell exposes these role-filtered destinations: Overview, Owners, Medical Files, Audit, Users & Permissions, Finance, and Clinic Settings. On narrow screens the same permitted destinations are presented in a slide-in drawer; the active screen uses a short transition and the UI honors `prefers-reduced-motion`.
+
+```mermaid
+flowchart TB
+    SHELL[Desktop shell / role-aware navigation]
+    OVERVIEW[Overview / refresh / add owner]
+    OWNERS[Owner directory / search / refresh / open]
+    FILE[Patient file]
+    TIMELINE[Visit · vaccination · follow-up timeline]
+    CLINICAL[Clinical entry actions]
+    MANAGE[Clinical record edit / delete]
+    MONITOR[Anesthesia monitoring observations]
+    FINANCE[Invoices · payments · refunds · receipts]
+    AUDIT[Audit events · refresh · chain verification]
+    TEAM[Users · photos · password reset · permissions]
+    SETTINGS[Clinic identity · EGP]
+
+    SHELL --> OVERVIEW
+    SHELL --> OWNERS
+    OWNERS --> FILE
+    FILE --> TIMELINE
+    FILE --> CLINICAL
+    FILE --> MANAGE
+    MANAGE --> MONITOR
+    SHELL --> FINANCE
+    SHELL --> AUDIT
+    SHELL --> TEAM
+    SHELL --> SETTINGS
+```
+
+Buttons that mutate medical or financial data are rendered only when the current account has the matching create/edit/delete/print permission; the API repeats the permission check. The patient timeline only displays event families the caller may view. Audit-chain verification is an explicit action and its result is shown to the authorized operator.
+
+The following operational tools are still script-led rather than in-app buttons: Windows server deployment, USB backup, backup verification and destructive restore. They require a real Windows/PostgreSQL recovery drill before production acceptance.

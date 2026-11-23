@@ -65,3 +65,77 @@
 .status-dot.offline{background:#c35c52;box-shadow:0 0 0 4px #f9e9e7}.stat-card .offline-text{display:block;color:#b24f49;font-size:20px;margin:6px 0 3px}
 
 .fixed-currency-field{display:flex;flex-direction:column;gap:6px;min-width:220px;padding:12px 14px;border:1px solid var(--border,#d8dee8);border-radius:12px;background:var(--surface,#fff)}.fixed-currency-field span,.fixed-currency-field small{color:var(--muted,#64748b);font-size:.86rem}.fixed-currency-field strong{font-size:1rem;color:var(--text,#172033)}
+
+
+/* Interaction, transitions, keyboard focus and patient timeline — 0.4.13 */
+:root{scroll-behavior:smooth}
+button,a,.photo-picker,.nav,.pet-row,.staff-row{transition:background-color .18s ease,color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease,opacity .18s ease}
+button:active:not(:disabled),.photo-picker:active{transform:translateY(1px) scale(.985)}
+button:disabled{cursor:not-allowed;opacity:.58}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,.staff-row:focus-visible,.pet-row:focus-visible{outline:3px solid #79b8aa;outline-offset:2px}
+.page-transition{min-width:0;animation:vetmed-page-in .22s ease both}
+@keyframes vetmed-page-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.modal-backdrop{animation:vetmed-backdrop-in .16s ease both;backdrop-filter:blur(2px)}
+.modal{animation:vetmed-modal-in .2s cubic-bezier(.2,.8,.2,1) both}
+@keyframes vetmed-backdrop-in{from{opacity:0}to{opacity:1}}
+@keyframes vetmed-modal-in{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+.panel,.stat-card{transition:border-color .18s ease,box-shadow .18s ease,transform .18s ease}
+.panel:hover{border-color:#d8e6e0}
+.stat-card:hover{transform:translateY(-2px);box-shadow:0 12px 30px #153d4010}
+.primary:hover:not(:disabled){filter:brightness(1.04);box-shadow:0 5px 15px #216c5c25}
+.secondary:hover:not(:disabled),.text-button:hover:not(:disabled){background:#eef5f2}
+.table-wrap tbody tr{transition:background-color .16s ease}
+.table-wrap tbody tr[tabindex]{cursor:pointer}
+.row-open{border:1px solid #dce9e4;background:#f6faf8;color:#3c7467;border-radius:8px;padding:6px 9px;font-size:10px;font-weight:700}
+.row-open:hover{background:#e6f2ed;border-color:#a9c8bc}
+.mobile-menu-toggle{display:none;align-items:center;justify-content:center;width:38px;height:38px;flex:none;border:1px solid #dce7e4;border-radius:10px;background:#fff;color:#315b55;font-size:20px}
+.mobile-nav-backdrop{display:none}
+.loading-spinner{display:inline-block;width:17px;height:17px;border:2px solid #d5e5df;border-top-color:#398a76;border-radius:50%;animation:vetmed-spin .7s linear infinite;vertical-align:middle;margin-left:8px}
+@keyframes vetmed-spin{to{transform:rotate(360deg)}}
+.timeline-loading{display:flex;align-items:center;justify-content:center;gap:7px;padding:22px 10px;color:#71898b;font-size:11px}
+.patient-timeline-panel{margin-bottom:14px}
+.timeline-heading{align-items:center}
+.timeline-filters{display:flex;flex-wrap:wrap;gap:7px;padding:3px 0 14px;border-bottom:1px solid #edf2f0}
+.timeline-filters button{border:1px solid #dce8e4;border-radius:20px;background:#fff;color:#6d8583;padding:6px 13px;font-size:10px}
+.timeline-filters button:hover{background:#f1f7f4}
+.timeline-filters button.active{border-color:#397c6c;background:#e8f3ee;color:#265f52;font-weight:800}
+.timeline-list{list-style:none;padding:7px 0 0;margin:0;position:relative}
+.timeline-list:before{content:'';position:absolute;right:16px;top:18px;bottom:18px;width:2px;background:#e3eeea}
+.timeline-item{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;padding:8px 0}
+.timeline-marker{z-index:1;width:33px;height:33px;border:1px solid #dcebe4;border-radius:50%;background:#f2f8f5;display:grid;place-items:center;color:#367b6a;font-size:14px}
+.timeline-vaccination .timeline-marker{background:#f4f3fb;border-color:#e7e2f4}
+.timeline-followup .timeline-marker{background:#fbf6e9;border-color:#f0e5c7}
+.timeline-card{min-width:0;border:1px solid #e8efec;border-radius:10px;background:#fff;padding:10px 12px;display:grid;gap:5px}
+.timeline-card-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#8a9c99;font-size:9px}
+.timeline-card-meta time{direction:ltr;white-space:nowrap}
+.timeline-kind{display:inline-block;border-radius:20px;padding:3px 8px;background:#eaf4ee;color:#387762}
+.timeline-kind-vaccination{background:#f1eef9;color:#70639a}
+.timeline-kind-followup{background:#fbf3e3;color:#9b7737}
+.timeline-card strong{font-size:11px;color:#31545a;overflow-wrap:anywhere}
+.timeline-card small{font-size:9px;color:#91a3a2}
+.timeline-footer{display:flex;justify-content:space-between;gap:8px;padding-top:10px;margin-top:9px;border-top:1px solid #edf2ef;color:#9aabaa;font-size:9px}
+.audit-integrity{margin:0 0 13px}
+@media(max-width:650px){
+  .sidebar{width:min(290px,86vw);padding:19px 16px;transform:translateX(105%);transition:transform .24s cubic-bezier(.2,.8,.2,1);z-index:24;box-shadow:-12px 0 35px #09232a20}
+  .sidebar.mobile-open{transform:translateX(0)}
+  .brand{padding:0 4px 20px}
+  .brand>div:last-child,.nav-label{display:block}
+  .sidebar nav{margin-top:18px}
+  .nav:not(.active){display:flex}
+  .nav{justify-content:flex-start;padding:11px 12px;font-size:12px}
+  .nav span{font-size:18px}
+  .user-info,.logout{display:block}
+  .user-chip{justify-content:flex-start}
+  .sidebar-bottom{margin-top:auto}
+  .main-area{margin-right:0;width:100%}
+  .topbar{padding:0 12px;height:58px;gap:10px}
+  .mobile-menu-toggle{display:inline-flex}
+  .mobile-nav-backdrop{display:block;position:fixed;inset:0;z-index:20;border:0;border-radius:0;background:#071d23a8;backdrop-filter:blur(2px)}
+  .timeline-heading{align-items:flex-start}
+  .timeline-heading .secondary{white-space:nowrap}
+  .timeline-card-meta{align-items:flex-start;flex-direction:column}
+  .timeline-card-meta time{white-space:normal;direction:rtl}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}

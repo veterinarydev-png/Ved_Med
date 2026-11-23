@@ -1,3 +1,13 @@
+## 0.4.13 — 2026-11-23
+
+- Added an interactive patient timeline to the patient file with visit, vaccination and follow-up filters, date labels, loading/error/empty states, and refresh after clinical changes.
+- Added anesthesia monitoring observation controls: add a new observation from an anesthesia record, edit existing observations and delete them under the corresponding anesthesia.create, anesthesia.edit and anesthesia.delete permissions.
+- Added Audit page refresh and chain-integrity verification actions with a visible pass/fail status.
+- Added an accessible mobile navigation drawer so every permitted section can be opened on narrow screens; navigation closes the drawer after selection.
+- Added page/modal transitions, button hover/active/focus states, loading indicators and reduced-motion support.
+- Added explicit refresh/loading states in owner, user and finance lists; protected user selection from late permission responses; made owner table open actions keyboard-accessible and independently clickable.
+- Advanced desktop, Tauri, Rust and FastAPI version identifiers to 0.4.13.
+
 ## 0.4.12 — 2026-11-22
 
 - Fixed the financial currency to Egyptian Pound (EGP / ج.م.) across the desktop UI, API and persistence layer; removed the foreign-currency selector and USD display from finance screens and receipts.

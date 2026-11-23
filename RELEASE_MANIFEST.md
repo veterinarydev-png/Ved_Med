@@ -1,4 +1,4 @@
-# Vet med 0.4.12 source and release manifest
+# Vet med 0.4.13 source and release manifest
 
 Included in the source package:
 - Tauri 2 + React/TypeScript Windows desktop client.
@@ -8,7 +8,7 @@ Included in the source package:
 - GitHub Actions backend-test, migration-smoke and Windows NSIS release workflow.
 - LAN/TLS, Windows startup-task, backup and restore PowerShell scripts.
 
-Version identifiers aligned at `0.4.12`: desktop package, Tauri config, Rust package and API metadata.
+Version identifiers aligned at `0.4.13`: desktop package, Tauri config, Rust package and API metadata.
 
 The release ZIP intentionally excludes `apps/server/data/`, local SQLite databases, uploads, bootstrap tokens, certificates, private keys, `.env` files and backup archives. The server creates a fresh data directory and one-time bootstrap token at first startup. Never copy development data or a bootstrap token into a release package.
 
@@ -18,6 +18,9 @@ The settings screen no longer offers foreign currencies. API validation and data
 
 ## Important release status
 
-This is a source package, not a certified clinic release. The 53 backend tests, Python compile, fresh SQLite migration through `0007_egyptian_pound_only`, and EGP/legacy-currency migration guards have passed in the present workspace. npm/Vite/Tauri packaging, PostgreSQL production deployment, Windows startup tasks, LAN/TLS, multiple-PC concurrency and a physical backup/restore drill have not been accepted here.
+This is a source package, not a certified clinic release. The 0.4.12 baseline passed 53 backend tests, Python compile, fresh SQLite migration through `0007_egyptian_pound_only`, EGP/legacy-currency migration guards, Codespaces TypeScript/Vite build, and Windows NSIS packaging. The 0.4.12 installer and checksum manifest are published at [GitHub Release v0.4.12](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.12). The 0.4.13 UI changes described in the changelog still require their own CI build. PostgreSQL production deployment, Windows service configuration, LAN/TLS, multiple-PC concurrency and a physical backup/restore drill remain unaccepted.
 
 The generated NSIS installer is a desktop client only. The clinic API and PostgreSQL must be installed on a separate server PC and verified before real patient data is entered.
+
+
+The 0.4.13 interface interaction map is documented in `docs/UI_INTERACTION_AUDIT.md`. Backup/restore remain operator-run PowerShell workflows; they are not represented as in-app buttons in this release.

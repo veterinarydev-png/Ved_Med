@@ -7,6 +7,7 @@ import FinancePage from './FinancePage';
 import ClinicalEntryPanel from './ClinicalEntryPanel';
 import ClinicalRecordsPanel from './ClinicalRecordsPanel';
 import ClinicSettingsPage from './ClinicSettingsPage';
+import PatientTimeline from './PatientTimeline';
 
 type Section = 'overview' | 'owners' | 'cases' | 'audit' | 'users' | 'finance' | 'settings';
 
@@ -19,11 +20,14 @@ export default function App() {
   const [clinicProfile, setClinicProfile] = useState<ClinicProfile>({name:'Vet med Veterinary Clinic',phone:'',email:null,address:null,license_number:null,currency:'EGP',currency_locked:false,local_first:true});
   const [permissions, setPermissions] = useState<string[]>([]);
   const [section, setSection] = useState<Section>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [permissionsReady, setPermissionsReady] = useState(false);
   const [serverOnline, setServerOnline] = useState(false);
   const [error, setError] = useState('');
   const [owners, setOwners] = useState<Owner[]>([]);
+  const [ownersLoading, setOwnersLoading] = useState(false);
+  const [timelineRefresh, setTimelineRefresh] = useState(0);
   const [query, setQuery] = useState('');
   const [selectedOwner, setSelectedOwner] = useState<Owner | null>(null);
   const [selectedPet, setSelectedPet] = useState<Pet | null>(null);
@@ -32,6 +36,8 @@ export default function App() {
   const [medicalReport, setMedicalReport] = useState<PetMedicalReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [auditRows, setAuditRows] = useState<Array<Record<string, unknown>>>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditVerification, setAuditVerification] = useState<{valid:boolean;first_invalid_event_id:number|null}|null>(null);
   const [showOwnerForm, setShowOwnerForm] = useState(false);
   const [showOwnerEdit, setShowOwnerEdit] = useState(false);
   const [showPetForm, setShowPetForm] = useState(false);
@@ -111,16 +117,39 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !permissionsReady) return;
+    let active = true;
     const canViewOwners = user.is_admin || permissions.includes('owners.view');
     if (section === 'owners' || section === 'cases' || section === 'overview') {
-      if (canViewOwners) api.owners(query).then(setOwners).catch((e: Error) => setError(e.message));
-      else setOwners([]);
+      if (canViewOwners) {
+        setOwnersLoading(true);
+        api.owners(query).then(result => { if (active) setOwners(result); })
+          .catch((e: Error) => { if (active) setError(e.message); })
+          .finally(() => { if (active) setOwnersLoading(false); });
+      }
+      else if (active) setOwners([]);
     }
-    if (section === 'audit' && (user.is_admin || permissions.includes('audit.view'))) api.audit().then(setAuditRows).catch((e: Error) => setError(e.message));
+    if (section === 'audit' && (user.is_admin || permissions.includes('audit.view'))) void loadAudit();
+    return () => { active = false; };
   }, [user, section, query, permissions, permissionsReady]);
 
   const stats = useMemo(() => ({ owners: owners.length }), [owners]);
   const can = (key: string) => !!user?.is_admin || permissions.includes(key);
+
+  function navigate(target: Section) { setSection(target); setMobileNavOpen(false); }
+
+  async function loadAudit() {
+    setAuditLoading(true); setError(''); setAuditVerification(null);
+    try { setAuditRows(await api.audit()); }
+    catch (e) { setError((e as Error).message); }
+    finally { setAuditLoading(false); }
+  }
+
+  async function verifyAudit() {
+    setAuditLoading(true); setError('');
+    try { setAuditVerification(await api.verifyAudit()); }
+    catch (e) { setError((e as Error).message); }
+    finally { setAuditLoading(false); }
+  }
 
   async function submitBootstrap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setBusy(true);
@@ -146,7 +175,10 @@ export default function App() {
   }
 
   async function refreshOwners() {
-    const result = await api.owners(query); setOwners(result);
+    setOwnersLoading(true); setError('');
+    try { setOwners(await api.owners(query)); }
+    catch (e) { setError((e as Error).message); }
+    finally { setOwnersLoading(false); }
   }
 
   async function openOwner(owner: Owner) {
@@ -154,7 +186,7 @@ export default function App() {
     try {
       const result = await api.owner(owner.id);
       setOwnerPets(result.pets || []);
-      setSection('cases');
+      navigate('cases');
     } catch (e) { setError((e as Error).message); }
   }
 
@@ -280,7 +312,7 @@ export default function App() {
     try {
       await api.archiveOwner(selectedOwner.id);
       setSelectedOwner(null); setSelectedPet(null); setOwnerPets([]); setMedicalReport(null);
-      await refreshOwners(); setSection('owners');
+      await refreshOwners(); navigate('owners');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -337,7 +369,7 @@ export default function App() {
     const data = new FormData(event.currentTarget);
     try {
       await api.createVisit(selectedPet.id, { chief_complaint: String(data.get('chief_complaint')), history: String(data.get('history') || '') });
-      if (user?.is_admin || permissions.includes('reports.view')) { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); } else { setVisits(await api.visits(selectedPet.id)); } setShowVisitForm(false);
+      if (user?.is_admin || permissions.includes('reports.view')) { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); } else { setVisits(await api.visits(selectedPet.id)); } setShowVisitForm(false); setTimelineRefresh(v => v + 1);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -368,42 +400,45 @@ export default function App() {
   </section></main>;
 
   return <div className="app-shell">
-    <aside className="sidebar">
+    <aside className={mobileNavOpen ? "sidebar mobile-open" : "sidebar"}>
       <div className="brand"><div className="brand-mark small">VM</div><div><strong>Vet med</strong><span>Clinic workspace</span></div></div>
       <div className="nav-label">مساحة العمل</div>
       <nav>
-        <button className={section === 'overview' ? 'nav active' : 'nav'} onClick={() => setSection('overview')}><span>▦</span> نظرة عامة</button>
-        {can('owners.view') && <button className={section === 'owners' ? 'nav active' : 'nav'} onClick={() => {setSection('owners'); setSelectedOwner(null); setSelectedPet(null);}}><span>♧</span> أصحاب الحيوانات</button>}
-        {can('pets.view') && can('owners.view') && <button className={section === 'cases' ? 'nav active' : 'nav'} onClick={() => setSection('cases')}><span>▤</span> الملفات الطبية</button>}
-        {can('audit.view') && <button className={section === 'audit' ? 'nav active' : 'nav'} onClick={() => setSection('audit')}><span>◷</span> سجل التدقيق</button>}
-        {can('users.view') && <button className={section === 'users' ? 'nav active' : 'nav'} onClick={() => setSection('users')}><span>♙</span> المستخدمون والصلاحيات</button>}
-        {can('finance.view') && <button className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => setSection('finance')}><span>💰</span> المالية</button>}
-        {can('clinic.manage') && <button className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => setSection('settings')}><span>⚙</span> إعدادات العيادة</button>}
+        <button className={section === 'overview' ? 'nav active' : 'nav'} onClick={() => navigate('overview')}><span>▦</span> نظرة عامة</button>
+        {can('owners.view') && <button className={section === 'owners' ? 'nav active' : 'nav'} onClick={() => {navigate('owners'); setSelectedOwner(null); setSelectedPet(null);}}><span>♧</span> أصحاب الحيوانات</button>}
+        {can('pets.view') && can('owners.view') && <button className={section === 'cases' ? 'nav active' : 'nav'} onClick={() => navigate('cases')}><span>▤</span> الملفات الطبية</button>}
+        {can('audit.view') && <button className={section === 'audit' ? 'nav active' : 'nav'} onClick={() => navigate('audit')}><span>◷</span> سجل التدقيق</button>}
+        {can('users.view') && <button className={section === 'users' ? 'nav active' : 'nav'} onClick={() => navigate('users')}><span>♙</span> المستخدمون والصلاحيات</button>}
+        {can('finance.view') && <button className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => navigate('finance')}><span>💰</span> المالية</button>}
+        {can('clinic.manage') && <button className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => navigate('settings')}><span>⚙</span> إعدادات العيادة</button>}
       </nav>
       <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.full_name.slice(0,1)}</div><div className="user-info"><b>{user.full_name}</b><span>{user.is_admin ? 'مدير النظام' : 'مستخدم'}</span></div></div><button className="logout" onClick={logout}>تسجيل الخروج ↗</button></div>
     </aside>
+    {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="إغلاق القائمة" onClick={() => setMobileNavOpen(false)} />}
     <main className="main-area">
-      <header className="topbar"><div><span className="crumb">Vet med / </span><b>{section === 'overview' ? 'نظرة عامة' : section === 'owners' ? 'أصحاب الحيوانات' : section === 'cases' ? 'الملفات الطبية' : section === 'audit' ? 'سجل التدقيق' : section === 'users' ? 'المستخدمون والصلاحيات' : section === 'settings' ? 'إعدادات العيادة' : 'المالية'}</b></div><div className="top-meta"><span className={serverOnline ? "status-dot" : "status-dot offline"}></span> {serverOnline ? "متصل بالخادم المحلي" : "الخادم المحلي غير متصل"} <span className="top-divider"></span><span>{new Date().toLocaleDateString('ar-EG')}</span></div></header>
+      <header className="topbar"><button type="button" className="mobile-menu-toggle" aria-label={mobileNavOpen ? "إغلاق القائمة" : "فتح القائمة"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}><span aria-hidden="true">{mobileNavOpen ? '×' : '☰'}</span></button><div><span className="crumb">Vet med / </span><b>{section === 'overview' ? 'نظرة عامة' : section === 'owners' ? 'أصحاب الحيوانات' : section === 'cases' ? 'الملفات الطبية' : section === 'audit' ? 'سجل التدقيق' : section === 'users' ? 'المستخدمون والصلاحيات' : section === 'settings' ? 'إعدادات العيادة' : 'المالية'}</b></div><div className="top-meta"><span className={serverOnline ? "status-dot" : "status-dot offline"}></span> {serverOnline ? "متصل بالخادم المحلي" : "الخادم المحلي غير متصل"} <span className="top-divider"></span><span>{new Date().toLocaleDateString('ar-EG')}</span></div></header>
       <div className="content">
         {error && <ErrorNotice>{error}</ErrorNotice>}
+        <div className="page-transition" key={section}>
         {section === 'overview' && <>
-          <div className="page-heading"><div><p className="eyebrow">CLINIC OVERVIEW</p><h1>مرحبًا، {user.full_name.split(' ')[0]}</h1><p className="muted">ملخص سريع لحركة العيادة والملفات المسجلة.</p></div>{can('owners.create') && <button className="primary" onClick={() => {setSection('owners'); setShowOwnerForm(true);}}>＋ إضافة مالك جديد</button>}</div>
+          <div className="page-heading"><div><p className="eyebrow">CLINIC OVERVIEW</p><h1>مرحبًا، {user.full_name.split(' ')[0]}</h1><p className="muted">ملخص سريع لحركة العيادة والملفات المسجلة.</p></div>{can('owners.create') && <button className="primary" onClick={() => {navigate('owners'); setShowOwnerForm(true);}}>＋ إضافة مالك جديد</button>}</div>
           <div className="stats-grid"><div className="stat-card"><span>إجمالي المالكين الظاهرين</span><strong>{owners.length}</strong><small>حسب صلاحيات حسابك</small></div><div className="stat-card"><span>حالة النظام</span><strong className={serverOnline ? "online-text" : "offline-text"}>{serverOnline ? "متصل" : "غير متصل"}</strong><small>{serverOnline ? "API المحلي يستجيب" : "تعذر الوصول إلى API"}</small></div><div className="stat-card"><span>نوع التشغيل</span><strong>LAN</strong><small>لا يحتاج إنترنت للتشغيل المحلي</small></div></div>
-          {can('owners.view') ? <section className="panel"><div className="panel-heading"><div><h2>أحدث ملفات المالكين</h2><p className="muted">انتقل إلى ملف المالك لعرض الحيوانات المرتبطة به.</p></div><button className="text-button" onClick={() => setSection('owners')}>عرض الكل ←</button></div><OwnerTable owners={owners.slice(0,6)} onOpen={openOwner}/></section> : <section className="panel"><p className="muted">لا يملك حسابك صلاحية عرض ملفات المالكين. اطلب من المدير منح owners.view عند الحاجة.</p></section>}
+          {can('owners.view') ? <section className="panel"><div className="panel-heading"><div><h2>أحدث ملفات المالكين</h2><p className="muted">انتقل إلى ملف المالك لعرض الحيوانات المرتبطة به.</p></div><div className="heading-actions"><button type="button" className="secondary" onClick={() => void refreshOwners()} disabled={ownersLoading}>{ownersLoading ? 'جارٍ التحديث…' : 'تحديث ↻'}</button><button type="button" className="text-button" onClick={() => navigate('owners')}>عرض الكل ←</button></div></div>{ownersLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المالكين…</div> : <OwnerTable owners={owners.slice(0,6)} onOpen={openOwner}/>}</section> : <section className="panel"><p className="muted">لا يملك حسابك صلاحية عرض ملفات المالكين. اطلب من المدير منح owners.view عند الحاجة.</p></section>}
         </>}
         {section === 'owners' && <>
           <div className="page-heading"><div><p className="eyebrow">CLIENT DIRECTORY</p><h1>أصحاب الحيوانات</h1><p className="muted">ابحث بالاسم أو رقم الهاتف أو رقم الملف.</p></div>{can('owners.create') && <button className="primary" onClick={() => setShowOwnerForm(true)}>＋ إضافة مالك</button>}</div>
-          <div className="toolbar"><div className="search-field"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="ابحث عن مالك أو رقم ملف أو هاتف…" /></div><span className="result-count">{owners.length} نتيجة</span></div>
-          <section className="panel"><OwnerTable owners={owners} onOpen={openOwner}/></section>
+          <div className="toolbar"><div className="search-field"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="ابحث عن مالك أو رقم ملف أو هاتف…" /></div><span className="result-count">{owners.length} نتيجة</span><button type="button" className="secondary" onClick={() => void refreshOwners()} disabled={ownersLoading}>{ownersLoading ? 'جارٍ التحديث…' : 'تحديث ↻'}</button></div>
+          <section className="panel">{ownersLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المالكين…</div> : <OwnerTable owners={owners} onOpen={openOwner}/>}</section>
         </>}
         {section === 'cases' && <>
           <div className="page-heading"><div className="owner-profile-heading">{selectedOwner && <div className="owner-profile-photo">{ownerPhotoUrl ? <img src={ownerPhotoUrl} alt={`صورة ${selectedOwner.full_name}`}/> : <span>{selectedOwner.full_name.slice(0,1)}</span>}</div>}<div><p className="eyebrow">MEDICAL RECORDS</p><h1>{selectedOwner ? selectedOwner.full_name : 'الملفات الطبية'}</h1><p className="muted">{selectedOwner ? `${selectedOwner.owner_code} · ${selectedOwner.phone}` : 'اختر مالكًا من دليل أصحاب الحيوانات لفتح ملفه.'}</p></div></div>{selectedOwner && <div className="heading-actions">{can('owners.edit') && <><button className="secondary" onClick={() => setShowOwnerEdit(true)}>تعديل بيانات المالك</button><PhotoPicker label="صورة المالك" onFile={uploadOwnerPhoto}/></>}{ownerPhotoUrl && can('owners.edit') && can('attachments.delete') && <button className="danger-outline" onClick={deleteOwnerPhoto} disabled={busy}>حذف الصورة</button>}{can('owners.delete') && <button className="danger-outline" onClick={archiveCurrentOwner} disabled={busy}>أرشفة المالك</button>}{whatsappUrl(selectedOwner.phone) && <a className="secondary-link" target="_blank" rel="noreferrer" href={whatsappUrl(selectedOwner.phone) || undefined}>فتح WhatsApp ↗</a>}{can('pets.create') && <button className="primary" onClick={() => setShowPetForm(true)}>＋ إضافة حيوان</button>}</div>}</div>
-          {!selectedOwner && <div className="empty-state"><div className="empty-icon">▤</div><h3>لا يوجد ملف محدد</h3><p>افتح دليل أصحاب الحيوانات واختر المالك لعرض ملفه الطبي.</p><button className="secondary" onClick={() => setSection('owners')}>الذهاب إلى الدليل</button></div>}
+          {!selectedOwner && <div className="empty-state"><div className="empty-icon">▤</div><h3>لا يوجد ملف محدد</h3><p>افتح دليل أصحاب الحيوانات واختر المالك لعرض ملفه الطبي.</p><button className="secondary" onClick={() => navigate('owners')}>الذهاب إلى الدليل</button></div>}
           {selectedOwner && <div className="case-layout"><section className="panel pets-panel"><div className="panel-heading"><div><h2>الحيوانات المسجلة</h2><p className="muted">{ownerPets.length} حيوان مرتبط بهذا المالك</p></div></div>
             {ownerPets.length === 0 ? <EmptyState label="لا توجد حيوانات مسجلة لهذا المالك بعد."/> : ownerPets.map(pet => <button key={pet.id} className={`pet-row ${selectedPet?.id === pet.id ? 'selected' : ''}`} onClick={() => openPet(pet)}><PetPhotoAvatar pet={pet} refresh={petPhotoRefresh}/><div className="pet-meta"><b>{pet.name}</b><span>{pet.species}{pet.breed ? ` · ${pet.breed}` : ''}</span><small>{pet.pet_code}</small></div><span className="chevron">‹</span></button>)}
           </section>
           <section className="panel record-panel">{selectedPet ? <><div className="record-heading"><div className="pet-profile-heading"><PetPhotoAvatar pet={selectedPet} refresh={petPhotoRefresh} large/><div><p className="eyebrow">PATIENT PROFILE · {selectedPet.pet_code}</p><h2>{selectedPet.name}</h2><p className="muted">{selectedPet.species}{selectedPet.breed ? ` · ${selectedPet.breed}` : ''} {selectedPet.sex ? `· ${selectedPet.sex}` : ''}</p></div></div><div className="heading-actions">{can('pets.edit') && <><button className="secondary" onClick={() => setShowPetEdit(true)}>تعديل بيانات الحيوان</button><PhotoPicker label="صورة الحيوان" onFile={uploadPetPhoto}/></>}{selectedPetPhotoAvailable && can('pets.edit') && can('attachments.delete') && <button className="danger-outline" onClick={deletePetPhoto} disabled={busy}>حذف الصورة</button>}{can('pets.delete') && <button className="danger-outline" onClick={archiveCurrentPet} disabled={busy}>أرشفة الملف</button>}{can('reports.print') && <button className="secondary" onClick={async () => {try { await api.logPetPrint(selectedPet.id); window.print();} catch(e) { setError((e as Error).message); }}}>طباعة / PDF</button>}{can('visits.create') && <button className="primary" onClick={() => setShowVisitForm(true)}>＋ زيارة جديدة</button>}</div></div><div className="record-facts"><Fact label="النوع" value={selectedPet.species}/><Fact label="السلالة" value={selectedPet.breed || 'غير محدد'}/><Fact label="الجنس" value={selectedPet.sex || 'غير محدد'}/><Fact label="تاريخ الميلاد" value={selectedPet.date_of_birth || 'غير مسجل'}/><Fact label="اللون" value={selectedPet.color || 'غير محدد'}/><Fact label="رقم الشريحة" value={selectedPet.microchip_id || 'غير مسجل'}/><Fact label="الحالة التناسلية" value={selectedPet.reproductive_status || 'غير محددة'}/><Fact label="العلامات المميزة" value={selectedPet.distinguishing_marks || 'لا توجد بيانات'}/></div><div className="print-report-header"><div className="print-brand">{clinicProfile.name}</div>{(clinicProfile.phone || clinicProfile.email || clinicProfile.address || clinicProfile.license_number) && <div className="print-clinic-contact">{clinicProfile.phone && <span>الهاتف: {clinicProfile.phone}</span>}{clinicProfile.email && <span>البريد: {clinicProfile.email}</span>}{clinicProfile.address && <span>العنوان: {clinicProfile.address}</span>}{clinicProfile.license_number && <span>الترخيص: {clinicProfile.license_number}</span>}</div>}<h1>التقرير الطبي للحيوان</h1><p>رقم الملف: {selectedPet.pet_code} · تاريخ الإصدار: {new Date().toLocaleString('ar-EG')}</p><p>المالك: {selectedOwner?.full_name || 'غير متاح'} · الهاتف: {selectedOwner?.phone || 'غير متاح'}</p><p>الحيوان: {selectedPet.name} · النوع: {selectedPet.species} · السلالة: {selectedPet.breed || 'غير محدد'}</p></div>{reportLoading ? <div className="report-loading">جاري تحميل السجل الطبي…</div> : <>
-            {medicalReport?.medical_history && <DataSection title="التاريخ المرضي السابق" subtitle="المعلومات الطبية المستمرة خارج الزيارات"><div className="medical-grid">{Object.entries(medicalReport.medical_history).map(([key,value]) => <Fact key={key} label={medicalFieldLabel(key)} value={formatMedicalValue(value)}/>)}</div></DataSection>}
+            {can('pets.view') && (can('visits.view') || can('vaccinations.view') || can('followups.view')) && <PatientTimeline petId={selectedPet.id} permissions={permissions} isAdmin={user.is_admin} refreshKey={timelineRefresh}/>}
+          {medicalReport?.medical_history && <DataSection title="التاريخ المرضي السابق" subtitle="المعلومات الطبية المستمرة خارج الزيارات"><div className="medical-grid">{Object.entries(medicalReport.medical_history).map(([key,value]) => <Fact key={key} label={medicalFieldLabel(key)} value={formatMedicalValue(value)}/>)}</div></DataSection>}
             {medicalReport?.visits && <DataSection title="الزيارات الطبية" subtitle={`${medicalReport.visits.length} زيارة مسجلة`}><div className="medical-list">{medicalReport.visits.length === 0 ? <EmptyState label="لا توجد زيارات مسجلة حتى الآن."/> : medicalReport.visits.map(v => <article className="medical-card" key={v.id}><div className="medical-card-top"><div><b>{v.chief_complaint}</b><small>{v.visit_code}</small></div><time>{new Date(v.visited_at).toLocaleString('ar-EG')}</time></div>{v.history && <p><strong>التاريخ المرضي:</strong> {v.history}</p>}{v.subjective && <p><strong>Subjective:</strong> {v.subjective}</p>}{v.objective && <p><strong>Objective:</strong> {v.objective}</p>}{v.assessment && <p><strong>التقييم:</strong> {v.assessment}</p>}{v.plan && <p><strong>الخطة العلاجية:</strong> {v.plan}</p>}
                 {!!v.vitals?.length && <div className="record-subsection"><b>العلامات الحيوية</b><div className="medical-grid compact-grid">{v.vitals.map((x,i) => <div className="fact" key={x.id || i}><span>الوزن / الحرارة / النبض</span><b>{x.weight_kg ?? '—'} kg · {x.temperature_c ?? '—'} °C · {x.heart_rate_bpm ?? '—'} bpm</b><small>التنفس: {x.respiratory_rate_min ?? '—'} · CRT: {x.crt_seconds ?? '—'} sec · الألم: {x.pain_score ?? '—'}</small></div>)}</div></div>}
                 {!!v.diagnoses?.length && <RecordRows title="التشخيصات" rows={v.diagnoses.map(x => `${x.name} — ${x.status}${x.notes ? ` · ${x.notes}` : ''}`)}/>}
@@ -418,14 +453,32 @@ export default function App() {
             {medicalReport?.attachments && <DataSection title="المرفقات الطبية" subtitle={`${medicalReport.attachments.length} ملف`}><div className="record-rows">{medicalReport.attachments.length ? medicalReport.attachments.map(x => <div className="record-action-row" key={x.id}><p>{x.original_name} · {x.content_type} · {(x.size_bytes/1024).toFixed(1)} KB · {new Date(x.uploaded_at).toLocaleDateString('ar-EG')}</p><div className="heading-actions"><button className="text-button" onClick={() => void downloadMedicalAttachment(x.id,x.original_name)}>تحميل الملف ↧</button>{can('attachments.delete') && <button className="text-button danger-text" onClick={() => void deleteMedicalAttachment(x.id)} disabled={busy}>حذف المرفق</button>}</div></div>) : <small>لا توجد مرفقات.</small>}</div></DataSection>}
             {!medicalReport && visits.length > 0 && <DataSection title="الزيارات الطبية"><RecordRows rows={visits.map(v => `${v.chief_complaint} · ${new Date(v.visited_at).toLocaleString('ar-EG')}`)}/></DataSection>}
           </>}
-          {medicalReport && <ClinicalRecordsPanel report={medicalReport} permissions={permissions} isAdmin={user.is_admin} onChanged={async () => { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); }}/>} 
-          <ClinicalEntryPanel pet={selectedPet} visits={visits} report={medicalReport} permissions={permissions} isAdmin={user.is_admin} onChanged={async () => { if (user.is_admin || permissions.includes('reports.view')) { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); } else if (permissions.includes('visits.view')) { setVisits(await api.visits(selectedPet.id)); } }}/>
+          {medicalReport && <ClinicalRecordsPanel report={medicalReport} permissions={permissions} isAdmin={user.is_admin} onChanged={async () => { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); setTimelineRefresh(v => v + 1); }}/>} 
+          <ClinicalEntryPanel pet={selectedPet} visits={visits} report={medicalReport} permissions={permissions} isAdmin={user.is_admin} onChanged={async () => { if (user.is_admin || permissions.includes('reports.view')) { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); } else if (permissions.includes('visits.view')) { setVisits(await api.visits(selectedPet.id)); } setTimelineRefresh(v => v + 1); }}/>
           </> : <EmptyState label="اختر حيوانًا من القائمة لعرض تاريخه الطبي."/>}</section></div>}
         </>}
         {section === 'users' && <><div className="page-heading"><div><p className="eyebrow">TEAM & PERMISSIONS</p><h1>المستخدمون والصلاحيات</h1><p className="muted">تحكم في كل صلاحية بصورة مستقلة لكل مستخدم.</p></div></div><UsersPage isAdmin={user.is_admin} canViewPermissions={user.is_admin || permissions.includes('permissions.view')}/></>}
         {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير، المدفوعات، والمبالغ المستحقة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} clinicProfile={clinicProfile}/></>}
         {section === 'settings' && <><div className="page-heading"><div><p className="eyebrow">CLINIC CONFIGURATION</p><h1>إعدادات العيادة</h1><p className="muted">بيانات الهوية التي تظهر في التقارير والإيصالات.</p></div></div><ClinicSettingsPage onSaved={setClinicProfile}/></>}
-        {section === 'audit' && <><div className="page-heading"><div><p className="eyebrow">SECURITY & TRACEABILITY</p><h1>سجل التدقيق</h1><p className="muted">أحداث الدخول والتغييرات التي تم تسجيلها.</p></div></div><section className="panel"><div className="audit-list">{auditRows.map((row, i) => <div className="audit-row" key={String(row.id || i)}><div className="audit-icon">◷</div><div><b>{String(row.action)} · {String(row.entity_type)} #{String(row.entity_id || '-')}</b><p>{String(row.field_name || 'حدث نظام')}</p>{(row.old_value !== null || row.new_value !== null) && <div className="audit-diff"><span>قديم: {formatAuditValue(row.old_value)}</span><span>جديد: {formatAuditValue(row.new_value)}</span></div>}<small>{String(row.occurred_at)} · {String(row.device_id)} · {String(row.ip_address)}</small></div></div>)}</div></section></>}
+        {section === 'audit' && <>
+          <div className="page-heading">
+            <div><p className="eyebrow">SECURITY & TRACEABILITY</p><h1>سجل التدقيق</h1><p className="muted">أحداث الدخول والتغييرات التي تم تسجيلها، مع فحص سلامة سلسلة التدقيق.</p></div>
+            <div className="heading-actions">
+              <button type="button" className="secondary" onClick={() => void loadAudit()} disabled={auditLoading}>{auditLoading ? 'جارٍ التحديث…' : 'تحديث السجل ↻'}</button>
+              <button type="button" className="primary" onClick={() => void verifyAudit()} disabled={auditLoading}>{auditLoading ? 'جارٍ الفحص…' : 'التحقق من سلامة السجل'}</button>
+            </div>
+          </div>
+          {auditVerification && <div className={auditVerification.valid ? 'inline-success audit-integrity' : 'notice warning audit-integrity'} role="status">
+            {auditVerification.valid ? 'سلسلة التدقيق سليمة — لم يتم اكتشاف تعديل أو حذف غير موثق.' : `تحذير: فشل التحقق من سلسلة التدقيق. أول حدث غير سليم: #${auditVerification.first_invalid_event_id ?? 'غير محدد'}.`}
+          </div>}
+          <section className="panel">
+            <div className="panel-heading"><div><h2>الأحداث المسجلة</h2><p className="muted">{auditRows.length} حدثًا في آخر سجل محمّل</p></div></div>
+            {auditLoading ? <div className="timeline-loading" role="status"><span className="loading-spinner"/> جاري تحميل سجل التدقيق…</div>
+              : auditRows.length ? <div className="audit-list">{auditRows.map((row, i) => <div className="audit-row" key={String(row.id || i)}><div className="audit-icon">◷</div><div><b>{String(row.action)} · {String(row.entity_type)} #{String(row.entity_id || '-')}</b><p>{String(row.field_name || 'حدث نظام')}</p>{(row.old_value !== null || row.new_value !== null) && <div className="audit-diff"><span>قديم: {formatAuditValue(row.old_value)}</span><span>جديد: {formatAuditValue(row.new_value)}</span></div>}<small>{String(row.occurred_at)} · {String(row.device_id)} · {String(row.ip_address)}</small></div></div>)}</div>
+              : <div className="empty-state compact"><div className="empty-icon">◷</div><p>لا توجد أحداث تدقيق متاحة لهذا الحساب.</p></div>}
+          </section>
+        </>}
+        </div>
       </div>
     </main>
     {showOwnerForm && <Modal title="إضافة مالك جديد" onClose={() => setShowOwnerForm(false)}><form className="form-stack" onSubmit={addOwner}><label>اسم المالك<input name="full_name" required minLength={2}/></label><label>رقم الهاتف<input name="phone" required placeholder="01xxxxxxxxx"/></label><label>البريد الإلكتروني<input name="email" type="email"/></label><label>العنوان<textarea name="address" rows={2}/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ المالك'}</button></form></Modal>}
@@ -453,7 +506,7 @@ function PetPhotoAvatar({ pet, refresh, large=false }: {pet:Pet; refresh:number;
 
 function OwnerTable({ owners, onOpen }: {owners: Owner[]; onOpen: (owner: Owner) => void}) {
   if (!owners.length) return <EmptyState label="لا توجد سجلات مطابقة."/>;
-  return <div className="table-wrap"><table><thead><tr><th>المالك</th><th>رقم الملف</th><th>رقم الهاتف</th><th>تاريخ التسجيل</th><th></th></tr></thead><tbody>{owners.map(o => <tr key={o.id} onClick={() => onOpen(o)}><td><div className="owner-cell"><div className="avatar pale">{o.full_name.slice(0,1)}</div><b>{o.full_name}</b></div></td><td><span className="code-pill">{o.owner_code}</span></td><td dir="ltr" className="phone-cell">{o.phone}</td><td>{new Date(o.created_at).toLocaleDateString('ar-EG')}</td><td><button className="row-open" aria-label="فتح الملف">‹</button></td></tr>)}</tbody></table></div>;
+  return <div className="table-wrap"><table><thead><tr><th>المالك</th><th>رقم الملف</th><th>رقم الهاتف</th><th>تاريخ التسجيل</th><th></th></tr></thead><tbody>{owners.map(o => <tr key={o.id} onClick={() => onOpen(o)} tabIndex={0} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onOpen(o); } }}><td><div className="owner-cell"><div className="avatar pale">{o.full_name.slice(0,1)}</div><b>{o.full_name}</b></div></td><td><span className="code-pill">{o.owner_code}</span></td><td dir="ltr" className="phone-cell">{o.phone}</td><td>{new Date(o.created_at).toLocaleDateString('ar-EG')}</td><td><button type="button" className="row-open" aria-label={`فتح ملف ${o.full_name}`} onClick={e => { e.stopPropagation(); onOpen(o); }}>فتح ‹</button></td></tr>)}</tbody></table></div>;
 }
 function formatAuditValue(value: unknown): string { if (value === null || value === undefined) return '—'; if (typeof value !== 'string') return JSON.stringify(value); try { return JSON.stringify(JSON.parse(value)); } catch { return value; } }
 function whatsappUrl(phone: string): string | null { const digits = phone.replace(/\D/g, ''); const normalized = digits.startsWith('00') ? digits.slice(2) : digits.startsWith('0') ? `20${digits.slice(1)}` : digits; return normalized.length >= 8 && normalized.length <= 15 ? `https://wa.me/${normalized}` : null; }

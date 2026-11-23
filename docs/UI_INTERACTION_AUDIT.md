@@ -1,0 +1,59 @@
+# Vet med — UI Interaction Audit (0.4.13)
+
+## Scope and rule
+
+This audit maps visible desktop actions to a real state change, API request, navigation action, system output or intentional external link. Actions are permission-gated in the client and protected again in the API where they mutate or disclose protected records. A button hidden from a user without permission is an expected security behavior, not a missing feature.
+
+## Navigation and shell
+
+| Area | Visible action | Expected behavior |
+|---|---|---|
+| Overview | Sidebar navigation | Opens the selected section; mobile drawer closes after navigation |
+| Mobile | Menu button / backdrop | Opens and closes the slide-in drawer; shows all sections allowed for the signed-in role |
+| Overview | Add owner / view all / refresh owners | Opens owner-create form, owner directory, or reloads the list |
+| Owner directory | Search / refresh / open row | Filters records, reloads the result set, opens the chosen owner; row open is keyboard-accessible |
+| Patient file | Select pet | Loads pet information, medical report and permission-aware timeline |
+
+## Clinical record actions
+
+| Feature | Action surface | Permission |
+|---|---|---|
+| Medical history | Update history form | `medical_history.edit` and `medical_history.view` |
+| Vitals | Add / edit / delete | `vitals.create/edit/delete` |
+| Diagnoses | Add / edit / delete | `diagnoses.create/edit/delete` |
+| Prescriptions | Add / edit / delete | `prescriptions.create/edit/delete` |
+| Diagnostic tests | Add / edit / delete | `diagnostics.create/edit/delete` |
+| Procedures | Add / edit / delete | `procedures.create/edit/delete` |
+| Anesthesia records | Create / edit / delete | `anesthesia.create/edit/delete` |
+| Anesthesia observations | Add subsequent reading / edit / delete | `anesthesia.create/edit/delete` |
+| Vaccinations | Add / edit / delete | `vaccinations.create/edit/delete` |
+| Follow-ups | Schedule / edit / delete | `followups.create/edit/delete` |
+| Hospitalization | Admit / discharge | `hospitalization.create/edit` |
+| Attachments | Upload / download / delete | `attachments.create/view/delete` |
+| Medical report | Print / PDF | `reports.print` |
+
+The patient timeline has filters for all visible events, visits, vaccinations and follow-ups; it refreshes after clinical create/edit/delete operations. Event categories are shown only when the user has the corresponding view permission.
+
+## Other sections
+
+| Section | Actions |
+|---|---|
+| Users & permissions | Refresh users, select user, create user, upload/delete profile photo, set granular permission switches, save permissions, reset password, disable user |
+| Finance | Refresh invoices, create invoice, open invoice detail, add payment, add refund, print receipt |
+| Audit | Refresh events and verify the audit hash chain; show the verification result |
+| Clinic settings | Edit clinic identity and save; financial currency is fixed to EGP |
+| WhatsApp | Opens the owner's WhatsApp destination in an external browser when a valid normalized phone number is available |
+
+## Interaction and accessibility
+
+- Section changes, modal entry/exit, button hover/pressed states and mobile drawer motion use CSS transitions.
+- `prefers-reduced-motion: reduce` suppresses non-essential animation and smooth scrolling.
+- Keyboard focus is visible on buttons, links, form controls and interactive owner rows.
+- Mobile navigation has a dedicated menu control and backdrop close control.
+- Owner, user, finance, timeline and audit surfaces show loading, empty and error feedback where data is fetched.
+
+## Explicitly not presented as completed in-app functionality
+
+The following operations still use the documented Windows operator scripts instead of an in-app screen: server install/configuration, LAN certificate/firewall setup, encrypted USB backup, backup verification and destructive restore. They are not represented as GUI buttons in this release. PostgreSQL/LAN concurrency, Windows service operation and a physical backup/restore drill remain manual acceptance work.
+
+This is a source/interaction map. It does not replace testing the built application with real test accounts and a staging PostgreSQL server.
