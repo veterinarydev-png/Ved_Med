@@ -1273,12 +1273,20 @@ def create_inventory_receipt(
     if len(items_by_id) != len(item_ids) or any(not item.is_active for item in item_rows):
         raise HTTPException(422, "Every receipt line must reference an active inventory item")
 
+    received_at = payload.received_at or utcnow()
+    received_local_date = received_at.astimezone(ZoneInfo("Africa/Cairo")).date()
+    for line in payload.items:
+        item = items_by_id[line.inventory_item_id]
+        if item.category in {"medication", "vaccine"} and line.expiry_date is None:
+            raise HTTPException(422, f"Expiry date is required for {item.category} stock: {item.name}")
+        if line.expiry_date is not None and line.expiry_date < received_local_date:
+            raise HTTPException(422, f"Cannot receive already expired stock: {item.name} / {line.batch_number}")
+
     total_cost = money(sum((line.quantity * line.unit_cost for line in payload.items), Decimal("0.00")))
     if payload.paid and total_cost <= 0:
         raise HTTPException(422, "Rounded purchase total must be greater than 0.00 for a paid receipt")
     if total_cost > Decimal("9999999999.99"):
         raise HTTPException(422, "Stock receipt total exceeds the supported EGP precision")
-    received_at = payload.received_at or utcnow()
     receipt = InventoryReceipt(
         receipt_code=f"RCV-{uuid.uuid4().hex[:12].upper()}",
         supplier=payload.supplier, reference=payload.reference,
