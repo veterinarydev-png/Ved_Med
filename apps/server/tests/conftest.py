@@ -28,6 +28,8 @@ def client():
         connection.exec_driver_sql("CREATE TRIGGER cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER stock_movements_no_update BEFORE UPDATE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER inventory_dispenses_no_update BEFORE UPDATE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER inventory_dispenses_no_delete BEFORE DELETE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
     app.state.test_session_factory = TestingSession
 
     def override_get_db():
