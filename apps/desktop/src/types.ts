@@ -98,11 +98,11 @@ export type InventoryItem = {
   id:number; sku:string; name:string; category:'medication'|'vaccine'|'consumable'|'equipment';
   active_ingredient?:string|null; dosage_form?:string|null; stock_unit:string;
   reorder_level:string; default_sale_price?:string|null; is_active:boolean;
-  on_hand:string; available_quantity:string; expired_quantity:string; low_stock:boolean;
+  on_hand:string; available_quantity:string; expired_quantity:string; unverified_quantity:string; low_stock:boolean;
 };
 
 export type InventoryBatch = {
-  id:number; item_id:number; sku:string; item_name:string; stock_unit:string;
+  id:number; item_id:number; sku:string; item_name:string; category:string; stock_unit:string; expiry_missing:boolean;
   receipt_id:number; receipt_code:string; supplier:string; batch_number:string;
   expiry_date?:string|null; received_quantity:string; remaining_quantity:string;
   unit_cost:string; received_at:string; expired:boolean;
