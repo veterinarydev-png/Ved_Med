@@ -289,12 +289,24 @@ def _require_backup_storage() -> None:
         raise HTTPException(503, "The configured backup destination is unavailable. Check the server drive or network mount")
     if not os.access(BACKUP_DIR, os.W_OK):
         raise HTTPException(503, "The configured backup destination is not writable")
+    if APP_ENV == "production":
+        try:
+            same_volume = os.stat(BACKUP_DIR).st_dev == os.stat(DATA_DIR).st_dev
+        except OSError as exc:
+            raise HTTPException(503, "Could not verify that the backup destination is on a separate volume") from exc
+        if same_volume:
+            raise HTTPException(503, "Production backups must be stored on a separate filesystem from the clinic data directory")
 
 
 @app.get("/api/backups")
 def list_backups(user: User = Depends(require_permission("backups.view"))):
     configured = BACKUP_DIR_CONFIGURED
     available = configured and BACKUP_DIR.is_dir() and os.access(BACKUP_DIR, os.R_OK)
+    if available and APP_ENV == "production":
+        try:
+            available = os.stat(BACKUP_DIR).st_dev != os.stat(DATA_DIR).st_dev
+        except OSError:
+            available = False
     items = []
     if available:
         for path in BACKUP_DIR.glob("VetMed_*.vmbak"):
