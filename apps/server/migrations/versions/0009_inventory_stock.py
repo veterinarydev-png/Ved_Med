@@ -72,7 +72,7 @@ def upgrade():
         sa.Column("received_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.CheckConstraint("received_quantity > 0", name="ck_inventory_batch_received_positive"),
-        sa.CheckConstraint("remaining_quantity >= 0 AND remaining_quantity <= received_quantity", name="ck_inventory_batch_remaining_range"),
+        sa.CheckConstraint("remaining_quantity >= 0", name="ck_inventory_batch_remaining_nonnegative"),
         sa.CheckConstraint("unit_cost >= 0", name="ck_inventory_batch_unit_cost"),
     )
     op.create_index("ix_inventory_batches_item_id", "inventory_batches", ["item_id"])
