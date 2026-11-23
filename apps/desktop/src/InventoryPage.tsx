@@ -18,7 +18,8 @@ function dateLabel(value?:string|null) {
 
 function statusForBatch(batch:InventoryBatch) {
   if (batch.expired) return {label:'منتهي الصلاحية',className:'inactive-pill'};
-  if (!batch.expiry_date) return {label:'بلا صلاحية محددة',className:'status-pill'};
+  if (!batch.expiry_date && batch.expiry_missing) return {label:'صلاحية غير مسجلة — غير متاح',className:'inactive-pill'};
+  if (!batch.expiry_date) return {label:'لا يتطلب صلاحية',className:'status-pill'};
   const days = Math.ceil((new Date(batch.expiry_date+'T23:59:59').getTime()-Date.now())/86400000);
   if (days <= 30) return {label:days <= 0 ? 'ينتهي اليوم' : `ينتهي خلال ${days} يوم`,className:'status-pill'};
   return {label:'ساري',className:'active-pill'};
@@ -171,8 +172,8 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="panel-heading"><div><h2>دليل الأصناف</h2><p className="muted">{visibleItems.length} صنف ظاهر</p></div><div className="inventory-search"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ابحث بالاسم أو SKU أو المادة الفعالة…"/></div></div>
       {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المخزون…</div> :
       visibleItems.length===0 ? <div className="empty-state compact"><p>لا توجد أصناف مطابقة. أضف صنفًا جديدًا أو غيّر البحث.</p></div> :
-      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>إجمالي المخزون</th><th>المتاح للصرف</th><th>منتهي</th><th>حد الطلب</th><th>الحالة</th></tr></thead><tbody>
-        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td>{item.reorder_level}</td><td>{item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td></tr>)}
+      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>إجمالي المخزون</th><th>المتاح للصرف</th><th>منتهي</th><th>صلاحية غير مسجلة</th><th>حد الطلب</th><th>الحالة</th></tr></thead><tbody>
+        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td className={Number(item.unverified_quantity)>0?'danger-text':''}>{item.unverified_quantity}</td><td>{item.reorder_level}</td><td>{item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td></tr>)}
       </tbody></table></div>}
     </section>
 
