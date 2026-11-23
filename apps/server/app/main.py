@@ -1531,7 +1531,7 @@ def adjust_inventory_batch(
     db.add(adjustment)
     db.flush()
     if payload.direction == "in":
-        batch.received_quantity = stock_quantity(received + quantity)
+        # Preserve the supplier's original received quantity; adjustments only change the on-hand projection.
         batch.remaining_quantity = stock_quantity(remaining + quantity)
     else:
         batch.remaining_quantity = stock_quantity(remaining - quantity)
