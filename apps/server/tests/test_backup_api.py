@@ -100,6 +100,29 @@ def test_backup_api_requires_permissions(client, staff_headers, admin_headers):
     assert denied.status_code == 403
 
 
+def test_production_backup_must_use_a_separate_filesystem(client, admin_headers, monkeypatch, tmp_path):
+    backup_dir = tmp_path / "backup-on-same-volume"
+    backup_dir.mkdir()
+    data_dir = tmp_path / "clinic-data"
+    (data_dir / "uploads").mkdir(parents=True)
+    database_file = tmp_path / "clinic.sqlite"
+    _seed_sqlite(database_file, "test")
+
+    monkeypatch.setattr(main, "BACKUP_DIR", backup_dir)
+    monkeypatch.setattr(main, "BACKUP_DIR_CONFIGURED", True)
+    monkeypatch.setattr(main, "DATABASE_URL", f"sqlite:///{database_file.as_posix()}")
+    monkeypatch.setattr(main, "DATA_DIR", data_dir)
+    monkeypatch.setattr(main, "APP_ENV", "production")
+
+    listed = client.get("/api/backups", headers=admin_headers)
+    assert listed.status_code == 200
+    assert listed.json()["directory_available"] is False
+
+    created = client.post("/api/backups", headers=admin_headers, json={"passphrase": "AValidBackupPassphrase"})
+    assert created.status_code == 503
+    assert list(backup_dir.iterdir()) == []
+
+
 def test_backup_api_fails_closed_when_external_destination_is_not_configured(client, admin_headers, monkeypatch, tmp_path):
     missing_dir = tmp_path / "must-not-be-created"
     monkeypatch.setattr(main, "BACKUP_DIR", missing_dir)
