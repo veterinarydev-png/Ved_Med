@@ -87,18 +87,18 @@ export default function ClinicalEntryPanel({ pet, visits, report, permissions, i
   }
 
   return <section className="panel clinical-entry-panel"><div className="panel-heading"><div><h3>إضافة وتحديث البيانات الطبية</h3><p className="muted">تظهر العمليات حسب الصلاحيات الممنوحة لحسابك.</p></div></div><div className="clinical-action-grid">
-    {can('medical_history.edit') && can('medical_history.view') && <button onClick={()=>open('history')}>تحديث التاريخ المرضي</button>}
-    {can('vitals.create') && <button disabled={!visits.length} onClick={()=>open('vitals')}>＋ علامات حيوية</button>}
-    {can('diagnoses.create') && <button disabled={!visits.length} onClick={()=>open('diagnosis')}>＋ تشخيص</button>}
-    {can('prescriptions.create') && <button disabled={!visits.length} onClick={()=>open('prescription')}>＋ وصفة علاجية</button>}
-    {can('diagnostics.create') && <button disabled={!visits.length} onClick={()=>open('diagnostic')}>＋ فحص تشخيصي</button>}
-    {can('procedures.create') && <button disabled={!visits.length} onClick={()=>open('procedure')}>＋ إجراء / عملية</button>}
-    {can('anesthesia.create') && <button disabled={!visits.length} onClick={()=>open('anesthesia')}>＋ تخدير ومراقبة</button>}
-    {can('vaccinations.create') && <button onClick={()=>open('vaccination')}>＋ تطعيم</button>}
-    {can('followups.create') && <button onClick={()=>open('followup')}>＋ متابعة</button>}
-    {can('hospitalization.create') && <button onClick={()=>open('hospitalization')}>＋ إيداع بالمستشفى</button>}
-    {can('attachments.create') && <button onClick={()=>open('attachment')}>＋ مرفق طبي</button>}
+    {can('medical_history.edit') && can('medical_history.view') && <button type="button" onClick={()=>open('history')}>تحديث التاريخ المرضي</button>}
+    {can('vitals.create') && <button type="button" disabled={!visits.length} onClick={()=>open('vitals')}>＋ علامات حيوية</button>}
+    {can('diagnoses.create') && <button type="button" disabled={!visits.length} onClick={()=>open('diagnosis')}>＋ تشخيص</button>}
+    {can('prescriptions.create') && <button type="button" disabled={!visits.length} onClick={()=>open('prescription')}>＋ وصفة علاجية</button>}
+    {can('diagnostics.create') && <button type="button" disabled={!visits.length} onClick={()=>open('diagnostic')}>＋ فحص تشخيصي</button>}
+    {can('procedures.create') && <button type="button" disabled={!visits.length} onClick={()=>open('procedure')}>＋ إجراء / عملية</button>}
+    {can('anesthesia.create') && <button type="button" disabled={!visits.length} onClick={()=>open('anesthesia')}>＋ تخدير ومراقبة</button>}
+    {can('vaccinations.create') && <button type="button" onClick={()=>open('vaccination')}>＋ تطعيم</button>}
+    {can('followups.create') && <button type="button" onClick={()=>open('followup')}>＋ متابعة</button>}
+    {can('hospitalization.create') && <button type="button" onClick={()=>open('hospitalization')}>＋ إيداع بالمستشفى</button>}
+    {can('attachments.create') && <button type="button" onClick={()=>open('attachment')}>＋ مرفق طبي</button>}
   </div>{message && <div className="inline-success">{message}</div>}{error && <div className="notice error">{error}</div>}
-    {active && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setActive(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>{titles[active]}</h2><button onClick={()=>setActive(null)}>×</button></div><form className="form-stack" onSubmit={submit}>{fields}<button className="primary full" disabled={saving || (['vitals','diagnosis','prescription','diagnostic','procedure','anesthesia'].includes(active) && !visits.length)}>{saving?'جارٍ الحفظ…':'حفظ السجل'}</button></form></section></div>}
+    {active && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setActive(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>{titles[active]}</h2><button type="button" onClick={()=>setActive(null)}>×</button></div><form className="form-stack" onSubmit={submit}>{fields}<button className="primary full" disabled={saving || (['vitals','diagnosis','prescription','diagnostic','procedure','anesthesia'].includes(active) && !visits.length)}>{saving?'جارٍ الحفظ…':'حفظ السجل'}</button></form></section></div>}
   </section>;
 }
