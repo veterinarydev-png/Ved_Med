@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { api } from './api';
 import type { BackupEntry, BackupsSnapshot, BackupVerifyResult } from './types';
 
-const emptySnapshot:BackupsSnapshot = {configured:false,destination:null,directory_available:false,items:[]};
+const emptySnapshot:BackupsSnapshot = {configured:false,destination:null,directory_available:false,directory_writable:false,items:[]};
 
 function formatBytes(value:number) {
   if (value < 1024) return `${value} بايت`;
@@ -67,7 +67,7 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
       <div><p className="eyebrow">BACKUP & RECOVERY CONTROL</p><h1>النسخ الاحتياطي والاستعادة</h1><p className="muted">نسخ مشفرة لقاعدة البيانات ومرفقات المرضى، مع سجل تدقيق والتحقق من سلامة الملف.</p></div>
       <div className="heading-actions">
         <button type="button" className="secondary" onClick={()=>void load()} disabled={loading}>{loading?'جارٍ التحديث…':'تحديث ↻'}</button>
-        {canCreate && <button type="button" className="primary" onClick={()=>{setShowCreate(!showCreate);setPassphrase('');setConfirmPassphrase('');setError('');setMessage('');}} disabled={!snapshot.directory_available}>＋ إنشاء نسخة مشفرة</button>}
+        {canCreate && <button type="button" className="primary" onClick={()=>{setShowCreate(!showCreate);setPassphrase('');setConfirmPassphrase('');setError('');setMessage('');}} disabled={!snapshot.directory_writable}>＋ إنشاء نسخة مشفرة</button>}
       </div>
     </div>
 
@@ -88,6 +88,7 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
       <p>المسار المحدد غير موجود أو غير قابل للقراءة. تحقق من توصيل القرص أو الـ USB وصلاحيات حساب خدمة الخادم. النظام لن يحوّل النسخ تلقائيًا إلى قرص النظام.</p>
       <small>{snapshot.destination}</small>
     </div>}
+    {snapshot.directory_available && !snapshot.directory_writable && <div className="notice warning backup-config-notice"><b>وجهة النسخ للقراءة فقط</b><p>يمكن عرض الملفات والتحقق منها، لكن حساب خدمة الخادم لا يملك صلاحية الكتابة لإنشاء نسخة جديدة. راجع صلاحيات المجلد على الخادم.</p></div>}
     {snapshot.directory_available && <div className="panel backup-destination"><b>وجهة النسخ الحالية</b><code dir="ltr">{snapshot.destination}</code><small className="muted">الخادم يكتب إلى هذا المسار فقط. تأكد أن الوجهة على وسيط منفصل وأن لديك نسخة إضافية خارج العيادة.</small></div>}
 
     {showCreate && canCreate && snapshot.directory_available && <section className="panel backup-create-panel">
