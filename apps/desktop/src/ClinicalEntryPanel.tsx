@@ -20,6 +20,14 @@ export default function ClinicalEntryPanel({ pet, visits, report, permissions, i
   const [message, setMessage] = useState('');
   useEffect(() => { if (visits.length && !visits.some(v=>String(v.id)===visitId)) setVisitId(String(visits[0].id)); }, [visits, visitId]);
   const can = (key:string) => isAdmin || permissions.includes(key);
+  useEffect(() => {
+    if (!active) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) setActive(null);
+    };
+    window.addEventListener('keydown',handleKeyDown);
+    return () => window.removeEventListener('keydown',handleKeyDown);
+  },[active,saving]);
 
   function open(kind:EntryKind) { setError(''); setMessage(''); setActive(kind); if (!visitId && visits[0]) setVisitId(String(visits[0].id)); }
   async function submit(event:FormEvent<HTMLFormElement>) {
@@ -99,6 +107,6 @@ export default function ClinicalEntryPanel({ pet, visits, report, permissions, i
     {can('hospitalization.create') && <button type="button" onClick={()=>open('hospitalization')}>＋ إيداع بالمستشفى</button>}
     {can('attachments.create') && <button type="button" onClick={()=>open('attachment')}>＋ مرفق طبي</button>}
   </div>{message && <div className="inline-success">{message}</div>}{error && <div className="notice error">{error}</div>}
-    {active && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setActive(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>{titles[active]}</h2><button type="button" onClick={()=>setActive(null)}>×</button></div><form className="form-stack" onSubmit={submit}>{fields}<button className="primary full" disabled={saving || (['vitals','diagnosis','prescription','diagnostic','procedure','anesthesia'].includes(active) && !visits.length)}>{saving?'جارٍ الحفظ…':'حفظ السجل'}</button></form></section></div>}
+    {active && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setActive(null)}}><section className="modal clinical-modal" role="dialog" aria-modal="true" aria-label={titles[active]}><div className="modal-heading"><h2>{titles[active]}</h2><button type="button" onClick={()=>setActive(null)}>×</button></div><form className="form-stack" onSubmit={submit}>{fields}<button className="primary full" disabled={saving || (['vitals','diagnosis','prescription','diagnostic','procedure','anesthesia'].includes(active) && !visits.length)}>{saving?'جارٍ الحفظ…':'حفظ السجل'}</button></form></section></div>}
   </section>;
 }

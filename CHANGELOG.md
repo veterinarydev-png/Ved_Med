@@ -1,3 +1,14 @@
+## 0.4.14 — 2026-11-23
+
+- Expanded invoice creation from a single line to multiple editable line items, with add/remove controls and a live EGP subtotal, discount and total preview; the server remains authoritative for final calculations.
+- Expanded the new-visit form to capture Subjective, Objective, Assessment and Plan fields at creation time, matching the backend visit schema.
+- After creating a pet, the UI refreshes the owner list and opens the new patient profile automatically.
+- Hardened clinic settings: when the existing clinic profile cannot be loaded, the edit form is withheld and an explicit retry action is shown so default values cannot accidentally overwrite saved identity data.
+- Added Escape-key handling and accessible dialog semantics to shared, clinical, user and finance dialogs.
+- Improved responsive invoice-composer layout and dynamic interaction states.
+- Updated UI interaction audit to distinguish implemented controls from operator-script-only backup/restore and modules not currently implemented in the app.
+- Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.14`.
+
 ## 0.4.13 — 2026-11-23
 
 - Added an interactive patient timeline to the patient file with visit, vaccination and follow-up filters, date labels, loading/error/empty states, and refresh after clinical changes.

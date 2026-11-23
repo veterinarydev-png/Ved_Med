@@ -1,8 +1,8 @@
 # Vet med — Build & Acceptance Status
 
-**Source drop:** `0.4.13` — interactive patient timeline, anesthesia observation actions, audit-chain verification UI, accessible mobile navigation, loading/refresh states and transition/focus behavior added.
+**Source drop:** `0.4.14` — multi-line EGP invoice composer with live totals, complete SOAP visit creation, open-new-patient flow, safe clinic-settings loading, accessible Escape-close dialogs and interaction audit updated.
 **Last updated:** 23 November 2026.
-**Truth status:** The 0.4.12 baseline passed 53 backend/API/schema tests, frontend type-check/Vite build, Windows NSIS packaging and GitHub Actions. Version 0.4.13 adds UI interaction work; its own CI build is pending. Neither version is production-certified until the real Windows/PostgreSQL/LAN/recovery acceptance tests pass.
+**Truth status:** The 0.4.13 baseline passed GitHub Actions including the Windows NSIS build and Release-asset publishing. Version 0.4.14 adds desktop interaction changes; its own CI type-check, Vite and Windows installer verification are pending. Neither version is production-certified until the real Windows/PostgreSQL/LAN/recovery acceptance tests pass.
 
 ## Implementation status
 

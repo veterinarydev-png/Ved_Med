@@ -1,6 +1,6 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.13`  
+**Source version:** `0.4.14`  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 

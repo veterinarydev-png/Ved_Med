@@ -28,6 +28,12 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [newUser, setNewUser] = useState({username:'',full_name:'',password:''});
+  useEffect(() => {
+    if (!creating) return;
+    const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !saving) setCreating(false); };
+    window.addEventListener('keydown',handleKeyDown);
+    return () => window.removeEventListener('keydown',handleKeyDown);
+  },[creating,saving]);
 
   async function load() {
     setLoading(true);
@@ -182,7 +188,7 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
         </>}
       </>}
     </section>
-    {creating && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setCreating(false)}}><section className="modal"><div className="modal-heading"><h2>إنشاء حساب جديد</h2><button type="button" onClick={() => setCreating(false)}>×</button></div><form className="form-stack" onSubmit={create}><label>الاسم الكامل<input required value={newUser.full_name} onChange={e=>setNewUser(v=>({...v,full_name:e.target.value}))}/></label><label>اسم المستخدم<input required minLength={3} value={newUser.username} onChange={e=>setNewUser(v=>({...v,username:e.target.value}))}/></label><label>كلمة المرور<input required minLength={12} type="password" value={newUser.password} onChange={e=>setNewUser(v=>({...v,password:e.target.value}))}/></label><p className="muted">تبدأ الحسابات بصلاحيات عرض طبية فقط، ولا تحصل على المالية أو التعديل إلا بقرار المدير.</p><button className="primary full" disabled={saving}>إنشاء المستخدم</button></form></section></div>}
+    {creating && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setCreating(false)}}><section className="modal" role="dialog" aria-modal="true" aria-label="إنشاء حساب جديد"><div className="modal-heading"><h2>إنشاء حساب جديد</h2><button type="button" onClick={() => setCreating(false)}>×</button></div><form className="form-stack" onSubmit={create}><label>الاسم الكامل<input required value={newUser.full_name} onChange={e=>setNewUser(v=>({...v,full_name:e.target.value}))}/></label><label>اسم المستخدم<input required minLength={3} value={newUser.username} onChange={e=>setNewUser(v=>({...v,username:e.target.value}))}/></label><label>كلمة المرور<input required minLength={12} type="password" value={newUser.password} onChange={e=>setNewUser(v=>({...v,password:e.target.value}))}/></label><p className="muted">تبدأ الحسابات بصلاحيات عرض طبية فقط، ولا تحصل على المالية أو التعديل إلا بقرار المدير.</p><button className="primary full" disabled={saving}>إنشاء المستخدم</button></form></section></div>}
     {message && <div className="inline-success">{message}</div>}{error && <div className="notice error">{error}</div>}
   </div>;
 }

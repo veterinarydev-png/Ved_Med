@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api';
 import type { PetMedicalReport } from './types';
@@ -158,6 +158,14 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [addingObservationFor, setAddingObservationFor] = useState<number | null>(null);
+  useEffect(() => {
+    if (!editing && addingObservationFor === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) { setEditing(null); setAddingObservationFor(null); }
+    };
+    window.addEventListener('keydown',handleKeyDown);
+    return () => window.removeEventListener('keydown',handleKeyDown);
+  },[editing,addingObservationFor,busy]);
 
   const records = useMemo(() => {
     const list: RecordRef[] = [];
@@ -291,7 +299,7 @@ export default function ClinicalRecordsPanel({ report, permissions, isAdmin, onC
       })}
       {!records.length && <p className="muted">لا توجد سجلات قابلة للإدارة.</p>}
     </div>
-    {addingObservationFor !== null && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget && !busy)setAddingObservationFor(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>إضافة قراءة مراقبة للتخدير</h2><button type="button" onClick={()=>setAddingObservationFor(null)} disabled={busy} aria-label="إغلاق">×</button></div><form className="form-stack" onSubmit={saveObservation}><div className="clinical-edit-grid">{fieldsFor('anesthesia_observation').map(field => <label className={field.wide?'wide':''} key={field.key}>{field.label}{field.type==='textarea' ? <textarea rows={3} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/> : <input type={field.type || 'text'} step={field.type==='number'?'any':undefined} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/>}</label>)}</div><button className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ قراءة المراقبة'}</button></form></section></div>}
-    {editing && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setEditing(null)}}><section className="modal clinical-modal"><div className="modal-heading"><h2>تعديل {meta[editing.kind].singular}</h2><button type="button" onClick={()=>setEditing(null)}>×</button></div><form className="form-stack" onSubmit={save}><div className="clinical-edit-grid">{fieldsFor(editing.kind).map(field => <label className={field.wide?'wide':''} key={field.key}>{field.label}{field.type==='textarea' ? <textarea rows={3} required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/> : field.type==='select' ? <select required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}>{field.options?.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select> : <input type={field.type || 'text'} step={field.type==='number'?'any':undefined} required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/>}</label>)}</div><button className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ التعديل'}</button></form></section></div>}
+    {addingObservationFor !== null && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget && !busy)setAddingObservationFor(null)}}><section className="modal clinical-modal" role="dialog" aria-modal="true" aria-label="إضافة قراءة مراقبة للتخدير"><div className="modal-heading"><h2>إضافة قراءة مراقبة للتخدير</h2><button type="button" onClick={()=>setAddingObservationFor(null)} disabled={busy} aria-label="إغلاق">×</button></div><form className="form-stack" onSubmit={saveObservation}><div className="clinical-edit-grid">{fieldsFor('anesthesia_observation').map(field => <label className={field.wide?'wide':''} key={field.key}>{field.label}{field.type==='textarea' ? <textarea rows={3} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/> : <input type={field.type || 'text'} step={field.type==='number'?'any':undefined} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/>}</label>)}</div><button className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ قراءة المراقبة'}</button></form></section></div>}
+    {editing && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setEditing(null)}}><section className="modal clinical-modal" role="dialog" aria-modal="true" aria-label={`تعديل ${meta[editing.kind].singular}`}><div className="modal-heading"><h2>تعديل {meta[editing.kind].singular}</h2><button type="button" onClick={()=>setEditing(null)}>×</button></div><form className="form-stack" onSubmit={save}><div className="clinical-edit-grid">{fieldsFor(editing.kind).map(field => <label className={field.wide?'wide':''} key={field.key}>{field.label}{field.type==='textarea' ? <textarea rows={3} required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/> : field.type==='select' ? <select required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}>{field.options?.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select> : <input type={field.type || 'text'} step={field.type==='number'?'any':undefined} required={field.required} value={values[field.key] ?? ''} onChange={e=>setValues(v=>({...v,[field.key]:e.target.value}))}/>}</label>)}</div><button className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ التعديل'}</button></form></section></div>}
   </section>;
 }

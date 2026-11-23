@@ -250,7 +250,7 @@ export default function App() {
     event.preventDefault(); if (!selectedOwner) return; setBusy(true); setError('');
     const data = new FormData(event.currentTarget);
     try {
-      await api.createPet(selectedOwner.id, {
+      const createdPet = await api.createPet(selectedOwner.id, {
         name: String(data.get('name')).trim(), species: String(data.get('species')).trim(),
         breed: String(data.get('breed') || '').trim() || undefined,
         sex: String(data.get('sex') || '') || undefined,
@@ -260,7 +260,10 @@ export default function App() {
         microchip_id: String(data.get('microchip_id') || '').trim() || undefined,
         reproductive_status: String(data.get('reproductive_status') || '').trim() || undefined,
       });
-      const result = await api.owner(selectedOwner.id); setOwnerPets(result.pets); setShowPetForm(false);
+      const result = await api.owner(selectedOwner.id);
+      setOwnerPets(result.pets);
+      setShowPetForm(false);
+      await openPet(createdPet);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -368,7 +371,14 @@ export default function App() {
     event.preventDefault(); if (!selectedPet) return; setBusy(true); setError('');
     const data = new FormData(event.currentTarget);
     try {
-      await api.createVisit(selectedPet.id, { chief_complaint: String(data.get('chief_complaint')), history: String(data.get('history') || '') });
+      await api.createVisit(selectedPet.id, {
+        chief_complaint: String(data.get('chief_complaint')).trim(),
+        history: String(data.get('history') || '').trim() || undefined,
+        subjective: String(data.get('subjective') || '').trim() || undefined,
+        objective: String(data.get('objective') || '').trim() || undefined,
+        assessment: String(data.get('assessment') || '').trim() || undefined,
+        plan: String(data.get('plan') || '').trim() || undefined,
+      });
       if (user?.is_admin || permissions.includes('reports.view')) { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); } else { setVisits(await api.visits(selectedPet.id)); } setShowVisitForm(false); setTimelineRefresh(v => v + 1);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
@@ -485,7 +495,7 @@ export default function App() {
     {showOwnerEdit && selectedOwner && <Modal title={`تعديل بيانات المالك — ${selectedOwner.owner_code}`} onClose={() => setShowOwnerEdit(false)}><form className="form-stack" onSubmit={editOwner}><label>اسم المالك<input name="full_name" required minLength={2} defaultValue={selectedOwner.full_name}/></label><label>رقم الهاتف<input name="phone" required minLength={5} defaultValue={selectedOwner.phone}/></label><label>البريد الإلكتروني<input name="email" type="email" defaultValue={selectedOwner.email || ''}/></label><label>العنوان<textarea name="address" rows={2} defaultValue={selectedOwner.address || ''}/></label><label>ملاحظات<textarea name="notes" rows={2} defaultValue={selectedOwner.notes || ''}/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}</button></form></Modal>}
     {showPetForm && <Modal title="إضافة حيوان" onClose={() => setShowPetForm(false)}><form className="form-stack" onSubmit={addPet}><label>اسم الحيوان<input name="name" required/></label><label>النوع / Species<input name="species" required minLength={2} placeholder="Dog / Cat / Bird / Horse…"/></label><label>السلالة<input name="breed"/></label><label>الجنس<select name="sex"><option value="">غير محدد</option><option value="Male">ذكر</option><option value="Female">أنثى</option><option value="Unknown">غير معروف</option></select></label><label>تاريخ الميلاد<input name="date_of_birth" type="date"/></label><label>اللون<input name="color"/></label><label>العلامات المميزة<textarea name="distinguishing_marks" rows={2}/></label><label>رقم الشريحة الإلكترونية<input name="microchip_id"/></label><label>الحالة التناسلية<input name="reproductive_status" placeholder="سليم / مخصي / معقم / غير معروف"/></label><button className="primary full" disabled={busy}>حفظ الحيوان</button></form></Modal>}
     {showPetEdit && selectedPet && <Modal title={`تعديل ملف الحيوان — ${selectedPet.pet_code}`} onClose={() => setShowPetEdit(false)}><form className="form-stack" onSubmit={editPet}><label>اسم الحيوان<input name="name" required defaultValue={selectedPet.name}/></label><label>النوع / Species<input name="species" required minLength={2} defaultValue={selectedPet.species}/></label><label>السلالة<input name="breed" defaultValue={selectedPet.breed || ''}/></label><label>الجنس<select name="sex" defaultValue={selectedPet.sex || ''}><option value="">غير محدد</option><option value="Male">ذكر</option><option value="Female">أنثى</option><option value="Unknown">غير معروف</option></select></label><label>تاريخ الميلاد<input name="date_of_birth" type="date" defaultValue={selectedPet.date_of_birth || ''}/></label><label>اللون<input name="color" defaultValue={selectedPet.color || ''}/></label><label>العلامات المميزة<textarea name="distinguishing_marks" rows={2} defaultValue={selectedPet.distinguishing_marks || ''}/></label><label>رقم الشريحة الإلكترونية<input name="microchip_id" defaultValue={selectedPet.microchip_id || ''}/></label><label>الحالة التناسلية<input name="reproductive_status" defaultValue={selectedPet.reproductive_status || ''} placeholder="سليم / مخصي / معقم / غير معروف"/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}</button></form></Modal>}
-    {showVisitForm && <Modal title={`زيارة جديدة — ${selectedPet?.name || ''}`} onClose={() => setShowVisitForm(false)}><form className="form-stack" onSubmit={addVisit}><label>الشكوى الرئيسية<input name="chief_complaint" required/></label><label>التاريخ المرضي<textarea name="history" rows={3}/></label><button className="primary full" disabled={busy}>حفظ الزيارة</button></form></Modal>}
+    {showVisitForm && <Modal title={`زيارة جديدة — ${selectedPet?.name || ''}`} onClose={() => setShowVisitForm(false)}><form className="form-stack" onSubmit={addVisit}><label>الشكوى الرئيسية<input name="chief_complaint" required autoFocus/></label><label>التاريخ المرضي<textarea name="history" rows={3}/></label><label>Subjective — التاريخ من وجهة نظر المالك<textarea name="subjective" rows={2}/></label><label>Objective — الملاحظات والفحص الموضوعي<textarea name="objective" rows={2}/></label><label>Assessment — التقييم السريري<textarea name="assessment" rows={2}/></label><label>Plan — الخطة<textarea name="plan" rows={2}/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ حفظ الزيارة…' : 'حفظ الزيارة'}</button></form></Modal>}
   </div>;
 }
 
@@ -516,4 +526,11 @@ function DataSection({ title, subtitle, children }: {title:string; subtitle?:str
 function RecordRows({ title, rows }: {title?:string; rows:string[]}) { return <div className="record-rows">{title && <b>{title}</b>}{rows.length ? rows.map((row,i) => <p key={i}>• {row}</p>) : <small>لا توجد سجلات.</small>}</div>; }
 function EmptyState({ label }: {label: string}) { return <div className="empty-state compact"><div className="empty-icon">⌕</div><p>{label}</p></div>; }
 function Fact({ label, value }: {label: string; value: string}) { return <div className="fact"><span>{label}</span><b>{value}</b></div>; }
-function Modal({ title, onClose, children }: {title: string; onClose: () => void; children: ReactNode}) { return <div className="modal-backdrop" onMouseDown={e => {if (e.target === e.currentTarget) onClose();}}><section className="modal"><div className="modal-heading"><h2>{title}</h2><button type="button" onClick={onClose} aria-label="إغلاق">×</button></div>{children}</section></div>; }
+function Modal({ title, onClose, children }: {title: string; onClose: () => void; children: ReactNode}) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown',handleKeyDown);
+    return () => window.removeEventListener('keydown',handleKeyDown);
+  },[onClose]);
+  return <div className="modal-backdrop" onMouseDown={e => {if (e.target === e.currentTarget) onClose();}}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><h2>{title}</h2><button type="button" onClick={onClose} aria-label="إغلاق">×</button></div>{children}</section></div>;
+}

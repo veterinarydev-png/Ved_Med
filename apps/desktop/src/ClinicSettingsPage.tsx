@@ -9,16 +9,26 @@ const emptyProfile: EditableProfile = {name:'Vet med Veterinary Clinic', phone:'
 export default function ClinicSettingsPage({onSaved}: {onSaved:(profile:ClinicProfile)=>void}) {
   const [profile,setProfile] = useState<EditableProfile>(emptyProfile);
   const [loading,setLoading] = useState(true);
+  const [loaded,setLoaded] = useState(false);
+  const [reloadKey,setReloadKey] = useState(0);
   const [saving,setSaving] = useState(false);
+  const [loadError,setLoadError] = useState('');
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
   useEffect(() => {
     let active = true;
-    api.clinic().then(value => { if(active) { setProfile({name:value.name,phone:value.phone || '',email:value.email || '',address:value.address || '',license_number:value.license_number || '',currency:value.currency || 'EGP'}); } })
-      .catch(e => { if(active) setError((e as Error).message); })
+    setLoading(true);
+    setLoadError('');
+    api.clinic().then(value => {
+      if(active) {
+        setProfile({name:value.name,phone:value.phone || '',email:value.email || '',address:value.address || '',license_number:value.license_number || '',currency:value.currency || 'EGP'});
+        setLoaded(true);
+      }
+    })
+      .catch(e => { if(active) setLoadError((e as Error).message || 'تعذر تحميل بيانات العيادة.'); })
       .finally(() => { if(active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [reloadKey]);
   function update<K extends keyof EditableProfile>(key:K,value:EditableProfile[K]) { setProfile(current => ({...current,[key]:value})); }
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError(''); setMessage('');
@@ -26,7 +36,8 @@ export default function ClinicSettingsPage({onSaved}: {onSaved:(profile:ClinicPr
     catch(e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
-  if(loading) return <section className="panel"><p className="muted">جاري تحميل بيانات العيادة…</p></section>;
+  if(loading) return <section className="panel"><div className="timeline-loading" role="status"><span className="loading-spinner"/> جاري تحميل بيانات العيادة…</div></section>;
+  if(!loaded) return <section className="panel clinic-settings-panel"><div className="panel-heading"><div><h2>هوية العيادة</h2><p className="muted">لم يتم تحميل الإعدادات الحالية، لذلك تم إيقاف نموذج التعديل لحماية البيانات من الاستبدال بالقيم الافتراضية.</p></div></div><div className="notice error" role="alert">{loadError || 'بيانات العيادة غير متاحة.'}</div><button type="button" className="secondary" onClick={() => setReloadKey(v=>v+1)}>إعادة محاولة التحميل ↻</button></section>;
   return <section className="panel clinic-settings-panel">
     <div className="panel-heading"><div><h2>هوية العيادة</h2><p className="muted">تُستخدم هذه البيانات في رأس التقارير الطبية والإيصالات. التغيير مسجل باسم المستخدم ووقته.</p></div></div>
     {error && <div className="notice error" role="alert">{error}</div>}

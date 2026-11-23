@@ -1,4 +1,4 @@
-# Vet med — UI Interaction Audit (0.4.13)
+# Vet med — UI Interaction Audit (0.4.14)
 
 ## Scope and rule
 
@@ -12,7 +12,7 @@ This audit maps visible desktop actions to a real state change, API request, nav
 | Mobile | Menu button / backdrop | Opens and closes the slide-in drawer; shows all sections allowed for the signed-in role |
 | Overview | Add owner / view all / refresh owners | Opens owner-create form, owner directory, or reloads the list |
 | Owner directory | Search / refresh / open row | Filters records, reloads the result set, opens the chosen owner; row open is keyboard-accessible |
-| Patient file | Select pet | Loads pet information, medical report and permission-aware timeline |
+| Patient file | Select pet / create pet | Loads pet information, medical report and permission-aware timeline; after a new pet is saved, its profile opens automatically |
 
 ## Clinical record actions
 
@@ -39,7 +39,7 @@ The patient timeline has filters for all visible events, visits, vaccinations an
 | Section | Actions |
 |---|---|
 | Users & permissions | Refresh users, select user, create user, upload/delete profile photo, set granular permission switches, save permissions, reset password, disable user |
-| Finance | Refresh invoices, create invoice, open invoice detail, add payment, add refund, print receipt |
+| Finance | Refresh invoices, create multi-item invoice with live EGP calculation, open invoice detail, add payment, add refund, print receipt |
 | Audit | Refresh events and verify the audit hash chain; show the verification result |
 | Clinic settings | Edit clinic identity and save; financial currency is fixed to EGP |
 | WhatsApp | Opens the owner's WhatsApp destination in an external browser when a valid normalized phone number is available |
@@ -54,6 +54,15 @@ The patient timeline has filters for all visible events, visits, vaccinations an
 
 ## Explicitly not presented as completed in-app functionality
 
-The following operations still use the documented Windows operator scripts instead of an in-app screen: server install/configuration, LAN certificate/firewall setup, encrypted USB backup, backup verification and destructive restore. They are not represented as GUI buttons in this release. PostgreSQL/LAN concurrency, Windows service operation and a physical backup/restore drill remain manual acceptance work.
+The following operations still use the documented Windows operator scripts instead of an in-app screen: server install/configuration, LAN certificate/firewall setup, encrypted USB backup, backup verification and destructive restore. They are not represented as GUI buttons in this release. The current finance module covers invoices, discounts, payments and refunds; expense/cashbook and inventory/stock management modules are not implemented in this source baseline. Login currently uses the configured username/password flow and one-time local administrator bootstrap; phone OTP, Google sign-in and cloud sync are not implemented. PostgreSQL/LAN concurrency, Windows service operation and a physical backup/restore drill remain manual acceptance work.
 
 This is a source/interaction map. It does not replace testing the built application with real test accounts and a staging PostgreSQL server.
+
+
+## 0.4.14 interaction refinements
+
+- Invoice creation has add/remove line-item controls and continuously recalculates subtotal, capped discount and estimated final total in EGP. The server remains the authoritative calculator.
+- New visits include complaint, history, Subjective, Objective, Assessment and Plan fields.
+- After adding a pet, the new pet profile is selected and loaded automatically.
+- Clinic settings now fail closed: if the current profile cannot be fetched, the edit form is not shown; the administrator must retry loading before changing values.
+- Shared, clinical, user and finance dialogs close with Escape when no save is in progress and expose dialog semantics to assistive technology.
