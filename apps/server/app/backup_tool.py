@@ -398,6 +398,23 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
                 raise RuntimeError("Backup database type does not match the configured database")
             db_path = Path(unquote(parsed.database or ""))
             if not db_path.is_absolute(): db_path = Path.cwd() / db_path
+            if db_path.exists():
+                # A stopped API should leave no active SQLite writers. Checkpoint
+                # WAL before copying/replacing the main file so a stale -wal file
+                # cannot replay changes over the restored snapshot on next startup.
+                live_db = sqlite3.connect(db_path, timeout=15)
+                try:
+                    checkpoint = live_db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                finally:
+                    live_db.close()
+                if checkpoint and checkpoint[0] != 0:
+                    raise RuntimeError("SQLite WAL checkpoint is busy. Keep the API stopped and retry after all database connections have closed.")
+            for suffix in ("-wal", "-shm", "-journal"):
+                sidecar = Path(str(db_path) + suffix)
+                if sidecar.exists():
+                    if sidecar.stat().st_size > 0:
+                        raise RuntimeError(f"SQLite sidecar file still contains data: {sidecar.name}. Do not restore until the database is cleanly closed.")
+                    sidecar.unlink()
             db_backup = stage / "pre_restore.sqlite"
             if db_path.exists(): shutil.copy2(db_path, db_backup)
         try:
