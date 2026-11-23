@@ -1282,9 +1282,9 @@ def create_inventory_receipt(
     receipt = InventoryReceipt(
         receipt_code=f"RCV-{uuid.uuid4().hex[:12].upper()}",
         supplier=payload.supplier, reference=payload.reference,
-        status="paid" if payload.paid else "unpaid",
-        total_cost=total_cost, payment_method=payload.payment_method if payload.paid else None,
-        received_at=received_at, paid_at=utcnow() if payload.paid else None,
+        status="unpaid",
+        total_cost=total_cost, payment_method=None,
+        received_at=received_at, paid_at=None,
         created_by=user.id,
     )
     db.add(receipt)
@@ -1314,12 +1314,31 @@ def create_inventory_receipt(
         })
 
     cashbook_entry = None
+    cash_expense = None
     if payload.paid:
+        paid_at = utcnow()
+        cash_expense = Expense(
+            expense_code=next_code(db, Expense, "expense_code", "EXP"),
+            category="medicines",
+            description=f"Stock purchase from {receipt.supplier}",
+            amount=total_cost, currency=CURRENCY,
+            payment_method=payload.payment_method or "cash",
+            reference=payload.reference, vendor=receipt.supplier,
+            occurred_at=paid_at, notes=f"Inventory receipt {receipt.receipt_code}",
+            created_by=user.id,
+        )
+        db.add(cash_expense)
+        db.flush()
+        finalize_code(cash_expense, "expense_code", "EXP")
+        receipt.status = "paid"
+        receipt.payment_method = payload.payment_method or "cash"
+        receipt.paid_at = paid_at
+        receipt.expense_id = cash_expense.id
         cashbook_entry = _create_cashbook_entry(
-            db, direction="expense", source_type="inventory_purchase", source_id=receipt.id,
-            category="inventory_purchase", description=f"Stock purchase from {receipt.supplier}",
-            amount=total_cost, method=payload.payment_method or "cash",
-            reference=payload.reference, occurred_at=receipt.paid_at or utcnow(), created_by=user.id,
+            db, direction="expense", source_type="expense", source_id=cash_expense.id,
+            category=cash_expense.category, description=cash_expense.description,
+            amount=total_cost, method=cash_expense.payment_method,
+            reference=cash_expense.reference, occurred_at=cash_expense.occurred_at, created_by=user.id,
         )
     log_event(
         db, request, user, "INVENTORY_RECEIPT_CREATE", "inventory_receipt", receipt.id,
@@ -1328,6 +1347,7 @@ def create_inventory_receipt(
             "status": receipt.status, "total_cost": str(total_cost),
             "batch_ids": [row["batch_id"] for row in created_batches],
             "cashbook_entry_code": cashbook_entry.entry_code if cashbook_entry else None,
+            "expense_code": cash_expense.expense_code if cash_expense else None,
         },
     )
     try:
@@ -1340,6 +1360,7 @@ def create_inventory_receipt(
         "status": receipt.status, "total_cost": str(total_cost), "currency": CURRENCY,
         "batches": created_batches,
         "cashbook_entry_code": cashbook_entry.entry_code if cashbook_entry else None,
+        "expense_code": cash_expense.expense_code if cash_expense else None,
     }
 
 
@@ -1358,20 +1379,35 @@ def pay_inventory_receipt(
         raise HTTPException(409, "Inventory receipt has already been paid")
     if Decimal(receipt.total_cost) <= 0:
         raise HTTPException(409, "A zero-value stock receipt cannot create a cashbook payment")
+    paid_at = utcnow()
+    cash_expense = Expense(
+        expense_code=next_code(db, Expense, "expense_code", "EXP"),
+        category="medicines",
+        description=f"Stock purchase from {receipt.supplier}",
+        amount=Decimal(receipt.total_cost), currency=CURRENCY,
+        payment_method=payload.payment_method,
+        reference=payload.reference or receipt.reference, vendor=receipt.supplier,
+        occurred_at=paid_at, notes=f"Inventory receipt {receipt.receipt_code}",
+        created_by=user.id,
+    )
+    db.add(cash_expense)
+    db.flush()
+    finalize_code(cash_expense, "expense_code", "EXP")
     receipt.status = "paid"
     receipt.payment_method = payload.payment_method
-    receipt.paid_at = utcnow()
+    receipt.paid_at = paid_at
+    receipt.expense_id = cash_expense.id
     entry = _create_cashbook_entry(
-        db, direction="expense", source_type="inventory_purchase", source_id=receipt.id,
-        category="inventory_purchase", description=f"Stock purchase from {receipt.supplier}",
-        amount=Decimal(receipt.total_cost), method=payload.payment_method,
-        reference=payload.reference or receipt.reference,
-        occurred_at=receipt.paid_at, created_by=user.id,
+        db, direction="expense", source_type="expense", source_id=cash_expense.id,
+        category=cash_expense.category, description=cash_expense.description,
+        amount=Decimal(receipt.total_cost), method=cash_expense.payment_method,
+        reference=cash_expense.reference, occurred_at=cash_expense.occurred_at, created_by=user.id,
     )
     log_event(
         db, request, user, "INVENTORY_RECEIPT_PAID", "inventory_receipt", receipt.id,
         old_value={"status": "unpaid"}, new_value={
             "status": "paid", "payment_method": payload.payment_method,
+            "expense_code": cash_expense.expense_code,
             "cashbook_entry_code": entry.entry_code, "amount": str(receipt.total_cost),
         },
     )
@@ -1380,7 +1416,7 @@ def pay_inventory_receipt(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Inventory receipt payment was already recorded") from exc
-    return {"ok": True, "receipt_id": receipt.id, "status": receipt.status, "cashbook_entry_code": entry.entry_code}
+    return {"ok": True, "receipt_id": receipt.id, "status": receipt.status, "expense_code": cash_expense.expense_code, "cashbook_entry_code": entry.entry_code}
 
 
 @app.get("/api/inventory/batches")
