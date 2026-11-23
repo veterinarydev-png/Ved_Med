@@ -749,13 +749,19 @@ def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, u
 
     log_event(
         db, request, user, "CREATE", "prescription", row.id,
-        new_value={
-            **prescription_data,
-            "inventory_item_id": inventory_item.id if inventory_item else None,
-            "dispensed_quantity": str(requested_quantity) if inventory_item else None,
-            "stock_allocations": allocations,
-        },
+        new_value=prescription_data,
     )
+    if dispense_record and inventory_item:
+        log_event(
+            db, request, user, "STOCK_DISPENSE", "inventory_dispense", dispense_record.id,
+            new_value={
+                "prescription_id": row.id,
+                "inventory_item_id": inventory_item.id,
+                "dispensed_quantity": str(requested_quantity),
+                "stock_unit": inventory_item.stock_unit,
+                "stock_allocations": allocations,
+            },
+        )
     db.commit()
     return {
         "id": row.id, **prescription_data,
@@ -2499,6 +2505,7 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "inventory_batch": "inventory.view",
         "inventory_adjustment": "inventory.view",
         "stock_movement": "inventory.view",
+        "inventory_dispense": "inventory.view",
         "cashbook": "finance.view",
         "clinic": "clinic.view",
         "user": "users.view",
