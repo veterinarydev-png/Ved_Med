@@ -18,7 +18,8 @@ try {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $LockFile)) { throw 'Lockfile generation failed; check npm registry/network.' }
     $Pkg = Get-Content $PackageJson -Raw | ConvertFrom-Json
     $Lock = Get-Content $LockFile -Raw | ConvertFrom-Json
-    if ($Lock.lockfileVersion -ne 3 -or $Lock.version -ne $Pkg.version -or $Lock.packages[''].version -ne $Pkg.version) { throw 'Lockfile/package version mismatch.' }
+    $RootPackageProperty = $Lock.packages.PSObject.Properties | Where-Object { $_.Name -ceq '' } | Select-Object -First 1
+    if ($Lock.lockfileVersion -ne 3 -or $Lock.version -ne $Pkg.version -or !$RootPackageProperty -or $RootPackageProperty.Value.version -ne $Pkg.version) { throw 'Lockfile/package version mismatch.' }
     if ($Registry) { npm ci --no-audit --no-fund --registry $Registry } else { npm ci --no-audit --no-fund }
     if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
     npm run typecheck
