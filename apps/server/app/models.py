@@ -220,6 +220,59 @@ class Payment(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
 
+class Expense(Base):
+    __tablename__ = "expenses"
+    __table_args__ = (
+        UniqueConstraint("expense_code", name="uq_expenses_expense_code"),
+        CheckConstraint("amount > 0", name="ck_expense_amount_positive"),
+        CheckConstraint("currency = 'EGP'", name="ck_expense_currency_egp"),
+        CheckConstraint("payment_method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_expense_payment_method"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    expense_code: Mapped[str] = mapped_column(String(24))
+    category: Mapped[str] = mapped_column(String(60), index=True)
+    description: Mapped[str] = mapped_column(String(240))
+    amount: Mapped[float] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="EGP", nullable=False)
+    payment_method: Mapped[str] = mapped_column(String(40))
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    vendor: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CashbookEntry(Base):
+    """Append-only EGP ledger; every operational money movement has one source row."""
+    __tablename__ = "cashbook_entries"
+    __table_args__ = (
+        UniqueConstraint("entry_code", name="uq_cashbook_entries_entry_code"),
+        UniqueConstraint("source_type", "source_id", name="uq_cashbook_source"),
+        CheckConstraint("direction IN ('income', 'expense')", name="ck_cashbook_direction"),
+        CheckConstraint("source_type IN ('payment', 'refund', 'expense', 'opening_balance')", name="ck_cashbook_source_type"),
+        CheckConstraint("amount > 0", name="ck_cashbook_amount_positive"),
+        CheckConstraint("currency = 'EGP'", name="ck_cashbook_currency_egp"),
+        CheckConstraint("method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_cashbook_method"),
+        Index("ix_cashbook_occurred_at", "occurred_at"),
+        Index("ix_cashbook_direction_method", "direction", "method"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_code: Mapped[str] = mapped_column(String(24))
+    direction: Mapped[str] = mapped_column(String(12))
+    source_type: Mapped[str] = mapped_column(String(32))
+    source_id: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(60), index=True)
+    description: Mapped[str] = mapped_column(String(240))
+    amount: Mapped[float] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="EGP", nullable=False)
+    method: Mapped[str] = mapped_column(String(40))
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class FollowUp(Base):
     __tablename__ = "followups"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

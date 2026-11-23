@@ -1,3 +1,12 @@
+## 0.4.15 — 2026-11-23
+
+- Added EGP-only clinic expenses with validated categories, payment methods, vendor/reference metadata and independent permissions.
+- Added an append-only cashbook ledger for invoice payments, refunds, expenses and the one-time opening balance; source writes and ledger postings share one database transaction.
+- Backfilled historical invoice payments/refunds into the ledger in Alembic migration `0008_expenses_cashbook`, with a corresponding idempotent backfill for existing local SQLite databases.
+- Added cashbook operating totals, current cash balance, payment-method summaries and an Arabic expenses/cashbook desktop workspace.
+- Added append-only database protection, audit-visibility permission checks, expense/opening-balance validation, and regression tests.
+- Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.15`.
+
 ## 0.4.14 — 2026-11-23
 
 - Expanded invoice creation from a single line to multiple editable line items, with add/remove controls and a live EGP subtotal, discount and total preview; the server remains authoritative for final calculations.

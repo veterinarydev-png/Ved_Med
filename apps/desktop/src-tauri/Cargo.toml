@@ -1,6 +1,6 @@
 [package]
 name = "vet-med"
-version = "0.4.14"
+version = "0.4.15"
 description = "Vet med veterinary clinic management"
 authors = ["Vet med"]
 edition = "2021"

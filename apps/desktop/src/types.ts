@@ -63,6 +63,47 @@ export type Invoice = {
   created_at: string;
 };
 
+export type CashbookEntry = {
+  id: number;
+  entry_code: string;
+  direction: 'income' | 'expense';
+  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance';
+  source_id: number;
+  category: string;
+  description: string;
+  amount: string;
+  currency: 'EGP';
+  method: 'cash' | 'card' | 'bank_transfer' | 'wallet';
+  reference?: string | null;
+  occurred_at: string;
+  created_by_name?: string | null;
+};
+
+export type CashbookSnapshot = {
+  currency: 'EGP';
+  summary: {
+    opening_balance: string;
+    total_income: string;
+    total_expenses: string;
+    net_movement: string;
+    cash_balance: string;
+    entries_count: number;
+    opening_balance_set: boolean;
+  };
+  method_totals: Array<{method:string;income:string;expenses:string;net:string}>;
+  entries: CashbookEntry[];
+};
+
+export type ExpenseCreate = {
+  category: string;
+  description: string;
+  amount: string;
+  method: string;
+  reference?: string;
+  vendor?: string;
+  notes?: string;
+};
+
 export type StaffUser = User;
 
 

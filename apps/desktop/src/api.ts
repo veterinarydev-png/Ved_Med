@@ -1,4 +1,4 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
@@ -76,6 +76,9 @@ export const api = {
   resetUserPassword: (id:number, new_password:string) => request<{ok:boolean;sessions_revoked:boolean}>(`/api/users/${id}/reset-password`, {method:'POST',body:JSON.stringify({new_password})}),
   logPetPrint: (id:number) => request<{ok:boolean}>(`/api/pets/${id}/print`, {method:'POST'}),
   invoices: () => request<Invoice[]>('/api/finance/invoices'),
+  cashbook: () => request<CashbookSnapshot>('/api/finance/cashbook'),
+  createExpense: (body: {category:string;description:string;amount:string;method:string;reference?:string;vendor?:string;notes?:string}) => request<{id:number;expense_code:string;amount:string;currency:'EGP'}>('/api/finance/expenses', {method:'POST',body:JSON.stringify(body)}),
+  setOpeningBalance: (amount:string,direction:'income'|'expense') => request<{entry_id:number;entry_code:string;amount:string;currency:'EGP'}>('/api/finance/cashbook/opening-balance', {method:'POST',body:JSON.stringify({amount,direction})}),
   invoiceDetail: (id:number) => request<InvoiceDetail>(`/api/finance/invoices/${id}`),
   logInvoicePrint: (id:number) => request<{ok:boolean}>(`/api/finance/invoices/${id}/print`, {method:'POST'}),
   createInvoice: (body: {visit_id:number; items:Array<{description:string;quantity:string;unit_price:string}>; discount:string}) => request<Record<string,string>>('/api/finance/invoices', { method: 'POST', body: JSON.stringify(body) }),

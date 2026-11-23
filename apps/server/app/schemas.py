@@ -542,6 +542,71 @@ class RefundIn(BaseModel):
         return value
 
 
+EXPENSE_CATEGORIES = {
+    "rent", "utilities", "salaries", "medicines", "equipment",
+    "maintenance", "marketing", "transport", "taxes", "other",
+}
+PAYMENT_METHODS = {"cash", "card", "bank_transfer", "wallet"}
+
+
+class ExpenseCreate(BaseModel):
+    category: str = Field(min_length=1, max_length=60)
+    description: str = Field(min_length=2, max_length=240)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    method: str = Field(default="cash", min_length=1, max_length=30)
+    reference: str | None = Field(default=None, max_length=120)
+    vendor: str | None = Field(default=None, max_length=160)
+    occurred_at: datetime | None = None
+    notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("category")
+    @classmethod
+    def valid_expense_category(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in EXPENSE_CATEGORIES:
+            raise ValueError("Unsupported expense category")
+        return value
+
+    @field_validator("description", "vendor", "reference", "notes", mode="before")
+    @classmethod
+    def strip_optional_expense_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("description")
+    @classmethod
+    def expense_description_not_blank(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Expense description cannot be blank")
+        return value
+
+    @field_validator("method")
+    @classmethod
+    def valid_expense_method(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in PAYMENT_METHODS:
+            raise ValueError("Unsupported payment method")
+        return value
+
+    @field_validator("occurred_at")
+    @classmethod
+    def expense_timestamp_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("occurred_at must include a timezone")
+        return value
+
+
+class OpeningBalanceCreate(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    direction: str = "income"
+
+    @field_validator("direction")
+    @classmethod
+    def valid_opening_direction(cls, value: str) -> str:
+        if value not in {"income", "expense"}:
+            raise ValueError("Opening balance direction must be income or expense")
+        return value
+
+
 class FollowUpIn(BaseModel):
     due_at: datetime
     description: str = Field(min_length=1, max_length=10000)

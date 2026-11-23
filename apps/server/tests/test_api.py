@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 from app.audit import verify_audit_chain
 from app.database import get_db
 from app.main import app
@@ -1089,3 +1091,166 @@ def test_audit_view_does_not_bypass_clinical_or_finance_view_permissions(client,
     assert any(row["entity_type"] == "diagnosis" for row in granted.json())
     assert "SECRET_VISIT_COMPLAINT" not in granted.text
     assert "SECRET_ALLERGY" not in granted.text
+
+
+def test_expenses_payments_and_refunds_are_posted_to_cashbook_atomically(client, admin_headers):
+    owner = client.post(
+        "/api/owners", headers=admin_headers,
+        json={"full_name": "Cashbook Owner", "phone": "+201077700001"},
+    ).json()
+    pet = client.post(
+        f"/api/owners/{owner['id']}/pets", headers=admin_headers,
+        json={"name": "Cashbook Pet", "species": "Cat"},
+    ).json()
+    visit = client.post(
+        f"/api/pets/{pet['id']}/visits", headers=admin_headers,
+        json={"chief_complaint": "Cashbook integration test"},
+    ).json()
+    invoice_response = client.post(
+        "/api/finance/invoices", headers=admin_headers,
+        json={"visit_id": visit["id"], "items": [{"description": "Consultation", "quantity": "1", "unit_price": "250"}]},
+    )
+    assert invoice_response.status_code == 200, invoice_response.text
+    invoice_id = invoice_response.json()["id"]
+
+    payment = client.post(
+        f"/api/finance/invoices/{invoice_id}/payments", headers=admin_headers,
+        json={"amount": "100.00", "method": "cash", "reference": "PAY-100"},
+    )
+    assert payment.status_code == 200, payment.text
+    refund = client.post(
+        f"/api/finance/invoices/{invoice_id}/refunds", headers=admin_headers,
+        json={"amount": "20.00", "method": "cash", "reference": "REF-20"},
+    )
+    assert refund.status_code == 200, refund.text
+
+    rent = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "rent", "description": "Clinic rent", "amount": "35.00", "method": "cash", "vendor": "Landlord"},
+    )
+    assert rent.status_code == 200, rent.text
+    supplies = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "medicines", "description": "Consumables", "amount": "10.00", "method": "card"},
+    )
+    assert supplies.status_code == 200, supplies.text
+
+    ledger = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert ledger.status_code == 200, ledger.text
+    payload = ledger.json()
+    assert payload["summary"]["total_income"] == "100.00"
+    assert payload["summary"]["total_expenses"] == "65.00"
+    assert payload["summary"]["net_movement"] == "35.00"
+    assert payload["summary"]["cash_balance"] == "45.00"
+    assert payload["summary"]["entries_count"] == 4
+    assert {row["source_type"] for row in payload["entries"]} == {"payment", "refund", "expense"}
+    assert len({(row["source_type"], row["source_id"]) for row in payload["entries"]}) == 4
+
+    expenses = client.get("/api/finance/expenses", headers=admin_headers)
+    assert expenses.status_code == 200, expenses.text
+    assert len(expenses.json()) == 2
+    assert sum(Decimal(row["amount"]) for row in expenses.json()) == Decimal("45.00")
+
+    invoice = client.get(f"/api/finance/invoices/{invoice_id}", headers=admin_headers).json()
+    assert invoice["paid"] == "80.00"
+    assert invoice["outstanding"] == "170.00"
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
+def test_cashbook_opening_balance_is_one_time_and_included_in_cash_balance(client, admin_headers):
+    first = client.post(
+        "/api/finance/cashbook/opening-balance", headers=admin_headers,
+        json={"amount": "1250.00", "direction": "income"},
+    )
+    assert first.status_code == 200, first.text
+    duplicate = client.post(
+        "/api/finance/cashbook/opening-balance", headers=admin_headers,
+        json={"amount": "500.00", "direction": "income"},
+    )
+    assert duplicate.status_code == 409
+
+    ledger = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert ledger.status_code == 200, ledger.text
+    summary = ledger.json()["summary"]
+    assert summary["opening_balance_set"] is True
+    assert summary["opening_balance"] == "1250.00"
+    assert summary["total_income"] == "0.00"
+    assert summary["total_expenses"] == "0.00"
+    assert summary["net_movement"] == "0.00"
+    assert summary["cash_balance"] == "1250.00"
+    assert summary["entries_count"] == 1
+
+
+def test_expense_permissions_and_validation_are_enforced(client, admin_headers, staff_headers):
+    denied_create = client.post(
+        "/api/finance/expenses", headers=staff_headers,
+        json={"category": "rent", "description": "Rent", "amount": "10.00", "method": "cash"},
+    )
+    denied_ledger = client.get("/api/finance/cashbook", headers=staff_headers)
+    assert denied_create.status_code == 403
+    assert denied_ledger.status_code == 403
+
+    invalid_amount = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "rent", "description": "Rent", "amount": "0", "method": "cash"},
+    )
+    invalid_category = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "miscellaneous", "description": "Other", "amount": "10.00", "method": "cash"},
+    )
+    assert invalid_amount.status_code == 422
+    assert invalid_category.status_code == 422
+
+
+def test_cashbook_entries_are_append_only(client, admin_headers):
+    created = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "utilities", "description": "Electricity", "amount": "80.00", "method": "cash"},
+    )
+    assert created.status_code == 200, created.text
+    from sqlalchemy import text
+    import pytest
+    with pytest.raises(Exception, match="cashbook_entries are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(text("UPDATE cashbook_entries SET description = 'tampered' WHERE source_type = 'expense'"))
+            db.commit()
+
+
+
+def test_expense_and_cashbook_audit_events_require_source_permissions(client, admin_headers, staff_headers):
+    created = client.post(
+        "/api/finance/expenses", headers=admin_headers,
+        json={"category": "maintenance", "description": "AC repair", "amount": "120.00", "method": "cash"},
+    )
+    assert created.status_code == 200, created.text
+    assert client.get("/api/finance/cashbook", headers=admin_headers).status_code == 200
+
+    staff = client.get("/api/users", headers=admin_headers).json()
+    staff_id = next(row["id"] for row in staff if row["username"] == "staff")
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "audit.view", "allowed": True}],
+    ).status_code == 200
+
+    audit_only = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert audit_only.status_code == 200
+    assert not any(row["entity_type"] in {"expense", "cashbook"} for row in audit_only.json())
+
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "expenses.view", "allowed": True}],
+    ).status_code == 200
+    expense_view = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert any(row["entity_type"] == "expense" for row in expense_view.json())
+    assert not any(row["entity_type"] == "cashbook" for row in expense_view.json())
+    assert client.get("/api/finance/expenses", headers=staff_headers).status_code == 200
+    assert client.get("/api/finance/cashbook", headers=staff_headers).status_code == 403
+
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "finance.view", "allowed": True}],
+    ).status_code == 200
+    finance_view = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert any(row["entity_type"] == "cashbook" for row in finance_view.json())
+    assert client.get("/api/finance/cashbook", headers=staff_headers).status_code == 200
+
