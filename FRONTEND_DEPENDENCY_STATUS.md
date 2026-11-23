@@ -1,35 +1,24 @@
 # Vet med — Frontend build status (0.4.14)
 
-## Latest verified baseline: 0.4.12
+GitHub Actions run 45122270536 passed on 23 November 2026:
+- Node.js 22 / npm 10 dependencies installed.
+- TypeScript `npm run typecheck` passed.
+- Vite 6.3.5 production build passed.
+- Tauri generated `Vet med_0.4.14_x64-setup.exe`.
+- Installer and SHA-256 manifest were published to Release `v0.4.14`.
 
-The Codespaces run on 23 November 2026 completed the frontend production checks for the 0.4.12 baseline:
+This confirms compilation and packaging on GitHub's Windows runner. It does not confirm clean-machine installation, first launch, API connection, upgrade, uninstall, printing or clinic LAN operation.
 
-- Node.js was `v24.22.2` and npm was `11.19.1`.
-- The package declares Node `>=20.19 <23` and npm `>=10 <11`; therefore npm emitted an engine compatibility warning in Codespaces.
-- `npm install --no-audit --no-fund --no-package-lock` succeeded and installed 70 packages.
-- `npm run typecheck` passed.
-- `npm run build` passed: Vite transformed 35 modules and produced the production `dist/` output.
+## Reproducibility gap
 
-The Windows Release workflow uses Node 22, which is inside the declared support range. The Node 24 Codespaces engine warning is not evidence of a frontend source failure, but the runtime mismatch should be corrected in the Codespaces configuration.
+No committed `apps/desktop/package-lock.json` exists. The build helper falls back to `npm install`, so later builds can resolve different transitive dependency versions.
 
-## Version 0.4.14 UI changes
+On an Internet-connected Windows build machine run:
 
-The 0.4.14 changes add the patient timeline, anesthesia observation actions, mobile navigation, audit verification controls, loading/refresh states and transitions. These changes are **not yet considered build-verified** until the new GitHub Actions run for the 0.4.14 commit passes TypeScript, Vite and Windows NSIS packaging.
-
-## Reproduction commands
-
-From the repository root in Codespaces:
-
-```bash
-cd apps/desktop
-npm install --no-audit --no-fund --no-package-lock
-npm run typecheck
-npm run build
+```powershell
+.\scripts\refresh-desktop-lockfile.ps1
 ```
 
-For the Windows release, the workflow installs Node 22 and runs the shared PowerShell build script. Do not use the Codespaces Node 24 warning to override the supported Node range in package.json.
+Then commit `apps/desktop/package-lock.json`. Future release builds should use `npm ci` and fail when the lockfile is missing.
 
-
-## 0.4.14 changes
-
-The invoice composer now supports multiple line items and a live EGP preview; the visit form creates full SOAP fields; clinic settings fails closed when the stored profile cannot be read; dialogs support Escape-close. Re-run type-check and production build for this version.
+Supported toolchain: Node.js 22.x, npm 10.9.2, Rust stable `x86_64-pc-windows-msvc`, Windows 10/11 x64, MSVC C++ Build Tools and WebView2.
