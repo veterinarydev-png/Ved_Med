@@ -116,7 +116,7 @@ export type InventoryReceipt = {
 
 export type StockMovement = {
   id:number; movement_code:string; item_id:number; item_name:string; sku:string;
-  batch_id:number; batch_number:string; source_type:'receipt'|'prescription'|'adjustment';
+  batch_id:number; batch_number:string; source_type:'receipt'|'prescription'|'vaccination'|'adjustment';
   source_id:number; direction:'in'|'out'; quantity:string; unit_cost:string;
   reason:string; occurred_at:string; created_by_name:string;
 };
