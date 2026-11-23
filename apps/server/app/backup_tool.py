@@ -104,7 +104,7 @@ def pack_backup(passphrase: str, folder: Path, output: Path) -> None:
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise ValueError(f"Backup source contains a symbolic link: {path}")
-        if path.is_file() and path.name != "manifest.json":
+        if path.is_file() and path != (folder / "manifest.json"):
             manifest_files.append({"path": path.relative_to(folder).as_posix(), "size": path.stat().st_size, "sha256": sha256(path)})
     manifest = {
         "format": "VetMedBackup",
@@ -273,7 +273,7 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
     actual_files = {
         path.relative_to(payload_dir).as_posix()
         for path in payload_dir.rglob("*")
-        if path.is_file() and path.name != "manifest.json"
+        if path.is_file() and path != manifest_path
     }
     if actual_files != seen:
         raise ValueError("Backup contains files that are missing from its integrity manifest")
