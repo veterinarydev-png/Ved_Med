@@ -33,6 +33,7 @@ def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
     data_dir = tmp_path / "data"
     (data_dir / "uploads").mkdir(parents=True)
     (data_dir / "uploads" / "patient.txt").write_text("patient attachment", encoding="utf-8")
+    (data_dir / "uploads" / "manifest.json").write_text('{"attachment":"not the archive manifest"}', encoding="utf-8")
     destination = tmp_path / "backups"
     destination.mkdir()
 
@@ -43,6 +44,8 @@ def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
         assert manifest["version"] == 1
         assert any(item["path"] == "database.sqlite" for item in manifest["files"])
         assert any(item["path"] == "uploads/patient.txt" for item in manifest["files"])
+        assert any(item["path"] == "uploads/manifest.json" for item in manifest["files"])
+        assert (Path(temporary) / "payload" / "uploads" / "manifest.json").read_text(encoding="utf-8") == '{"attachment":"not the archive manifest"}'
 
     with tempfile.TemporaryDirectory(prefix="vetmed-test-wrong-") as temporary:
         with pytest.raises(InvalidTag):
