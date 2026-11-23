@@ -146,11 +146,30 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_stock_movement_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stock_movements are append-only'; RETURN OLD; END; $$"
+            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'stock_movements are append-only'; RETURN OLD; END; $"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER stock_movements_append_only BEFORE UPDATE OR DELETE ON stock_movements "
             "FOR EACH ROW EXECUTE FUNCTION vetmed_reject_stock_movement_mutation()"
+        )
+
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql(
+            "CREATE TRIGGER inventory_dispenses_no_update BEFORE UPDATE ON inventory_dispenses "
+            "BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER inventory_dispenses_no_delete BEFORE DELETE ON inventory_dispenses "
+            "BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END"
+        )
+    elif bind.dialect.name == "postgresql":
+        bind.exec_driver_sql(
+            "CREATE FUNCTION vetmed_reject_inventory_dispense_mutation() RETURNS trigger "
+            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'inventory_dispenses are append-only'; RETURN OLD; END; $"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER inventory_dispenses_append_only BEFORE UPDATE OR DELETE ON inventory_dispenses "
+            "FOR EACH ROW EXECUTE FUNCTION vetmed_reject_inventory_dispense_mutation()"
         )
 
 
@@ -159,9 +178,13 @@ def downgrade():
     if bind.dialect.name == "sqlite":
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS stock_movements_no_update")
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS stock_movements_no_delete")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS inventory_dispenses_no_update")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS inventory_dispenses_no_delete")
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS stock_movements_append_only ON stock_movements")
         bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_stock_movement_mutation()")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS inventory_dispenses_append_only ON inventory_dispenses")
+        bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_inventory_dispense_mutation()")
 
     op.drop_index("ix_inventory_dispenses_inventory_item_id", table_name="inventory_dispenses")
     op.drop_index("ix_inventory_dispenses_prescription_id", table_name="inventory_dispenses")
