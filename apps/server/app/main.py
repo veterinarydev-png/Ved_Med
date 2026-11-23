@@ -66,6 +66,32 @@ async def lifespan(application: FastAPI):
             if clinic_profile and clinic_profile.currency != "EGP":
                 clinic_profile.currency = "EGP"
                 db.commit()
+
+            # Local-first SQLite databases use create_all rather than production
+            # Alembic startup. Backfill any legacy invoice payments/refunds once.
+            for payment in db.scalars(select(Payment).order_by(Payment.id)):
+                is_refund = payment.kind == "refund"
+                source_type = "refund" if is_refund else "payment"
+                exists = db.scalar(
+                    select(CashbookEntry.id).where(
+                        CashbookEntry.source_type == source_type,
+                        CashbookEntry.source_id == payment.id,
+                    ).limit(1)
+                )
+                if exists:
+                    continue
+                prefix = "REF" if is_refund else "PAY"
+                db.add(CashbookEntry(
+                    entry_code=f"CB-{prefix}-{payment.id:010d}",
+                    direction="expense" if is_refund else "income",
+                    source_type=source_type, source_id=payment.id,
+                    category="invoice_refund" if is_refund else "invoice_payment",
+                    description=f"Invoice #{payment.invoice_id} refund" if is_refund else f"Invoice #{payment.invoice_id} payment",
+                    amount=payment.amount, currency=CURRENCY, method=payment.method,
+                    reference=payment.reference, occurred_at=payment.paid_at,
+                    created_by=payment.created_by, created_at=payment.paid_at,
+                ))
+            db.commit()
         with engine.begin() as connection:
             if engine.dialect.name == "sqlite":
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
