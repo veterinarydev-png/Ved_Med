@@ -1,63 +1,56 @@
 # Vet med — Build & Acceptance Status
 
-Source: 0.4.16 candidate | Snapshot: 23 November 2026
-Feature branch: `phase-1/inventory-stock`
-Pull request: [#3 — feat: add inventory batches and FEFO dispensing](https://github.com/veterinarydev-png/Ved_Med/pull/3) (open, draft; not merged)
+Source: 0.4.17 candidate | Snapshot: 23 November 2026
+Base: `main` includes merged inventory release increment 0.4.16
+Feature branch: `phase-2/backup-restore`
+Pull request: being prepared; not yet opened
 
-## Verified baseline inherited from 0.4.15
-- 58 backend/API tests passed (one upstream Starlette/httpx deprecation warning).
-- Python compile passed.
-- Fresh SQLite Alembic migration reached `0008_expenses_cashbook`.
-- The Windows x64 NSIS installer build passed on a GitHub-hosted runner.
-- Automated NSIS install, application-process launch and uninstall smoke test passed.
-- The 0.4.15 source PR was merged. The latest published GitHub Release is still 0.4.14.
+## Verified main baseline — 0.4.16 inventory
 
-These results validate the 0.4.15 baseline, not the 0.4.16 inventory changes.
-
-## Implemented in the 0.4.16 candidate
-
-### Inventory catalogue and receiving
-- EGP-clinic inventory catalogue: medication, vaccine, consumable and equipment categories; SKU, stock unit, active ingredient/dosage form, reorder level and reference sale price.
-- Supplier stock receipts can contain multiple item/batch lines and capture supplier, supplier reference, batch number, expiry, received quantity and unit cost.
-- Multiple receipts can add quantity to the same supplier lot without overwriting earlier receipt history.
-- Medication and vaccine batches require an expiry date. Already-expired stock cannot be newly received through the API.
-- A receipt can be paid immediately or created unpaid and settled once later. Paid purchases create an ordinary `medicines` expense and an append-only cashbook outflow in the same transaction.
-
-### Stock ledger and dispensing
-- Batch-level on-hand projection plus append-only stock movement records for receipt, prescription, vaccination and adjustment sources.
-- FEFO issue order: earliest non-expired batch first; medication with missing expiry is excluded from automatic issue.
-- Medication prescriptions can optionally dispense stock; stock issue requires inventory permissions in addition to prescription permissions.
-- Vaccine administration can optionally dispense from a vaccine SKU. One vaccine administration is restricted to one physical batch so the patient record stores the exact lot number and expiry.
-- Adjustments are quantity movements with direction and mandatory reason. They do not rewrite the original supplier-received quantity.
-- Dispense allocations and stock movement records are protected against ordinary update/delete operations; linked prescriptions/vaccinations cannot be deleted or detached through normal API routes.
-- Inventory visibility separates expired stock and medication/vaccine quantities with unverified expiry. The desktop workspace exposes SKU search, balances, low-stock alerts, batches, expiry, receipts, stock movements and adjustments.
-
-## 0.4.16 CI verification — passed
-- GitHub Actions run `45219971809` on commit `7ee76180a347c419f2bb7e28d3dc526833d28419` completed successfully on 23 November 2026.
+- PR #3 merged to `main` as commit `90ffeeb5af18892dc0ad01ae1472311872e3d6fd`.
+- GitHub Actions run `45225158547` passed on the final 0.4.16 candidate commit.
 - Backend/API suite: **68 passed**, one warning.
-- Python compile and release-version consistency checks passed.
-- Fresh SQLite Alembic migration completed through `0009_inventory_stock`.
-- Frontend production build and Windows x64 NSIS installer build passed.
+- Python compilation and release-version consistency passed.
+- Fresh SQLite Alembic migration reached `0009_inventory_stock`.
+- Frontend TypeScript/Vite production build and Windows x64 NSIS installer build passed.
 - Automated clean-runner NSIS install, application launch and uninstall smoke test passed.
-- The workflow's GitHub Release asset publishing step was skipped because this run was triggered by `pull_request`; no 0.4.16 installer release was published.
-- PR #3 remains open and in draft while the final UI fixes are validated by a fresh CI run.
+- GitHub Release asset publication was skipped on the PR workflow; the latest published installer is still v0.4.14.
+
+## Implemented in 0.4.17 candidate — backup management and recovery hardening
+
+### In-app backup operations
+- Server backup destination is explicit through `VETMED_BACKUP_DIR`; the API refuses to create/verify files when this setting is blank, the target is missing, or it is not writable. It does not fall back to the application disk if an external drive is disconnected.
+- Permission-gated API supports backup listing, encrypted backup creation and integrity verification. Passphrases are sent only for the request and are not stored by the application.
+- Arabic desktop backup workspace displays storage status and backup files, creates encrypted backups and verifies a selected file without restoring it.
+- Backup create/verify actions are recorded in the append-only audit chain and are visible under the `backups.view` permission.
+- VMBK02 backup format includes the database and uploads, chunked AES-256-GCM encryption, Scrypt-derived key, a SHA-256 manifest and safe extraction checks.
+
+### Restore safety
+- Restore remains a deliberate offline maintenance operation; no in-session destructive restore endpoint or button is exposed.
+- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database.
+- PostgreSQL restore and automatic rollback use `--exit-on-error`; if automatic rollback fails the tool reports that explicitly and instructs the operator to keep the API stopped.
+- Added API tests for permission boundaries, create/list/verify, wrong passphrase, path traversal and missing destination fail-closed behavior.
+- Added an isolated SQLite recovery drill that verifies both database values and uploaded-file restoration.
+
+## 0.4.17 verification still pending
+- Backend/API tests for the new endpoints and backup tests have not yet run in GitHub Actions.
+- SQLite backup/restore drill must pass on the CI runner.
+- TypeScript/Vite and Windows NSIS build + install/launch/uninstall smoke test must pass for 0.4.17.
+- The code path for PostgreSQL dump listing and restore rollback still requires a staging PostgreSQL 17 restore drill. It has not been validated against a real PostgreSQL server in this increment.
+- The in-app backup UI requires an operator to set `VETMED_BACKUP_DIR` to an existing server-accessible dedicated folder on an external disk or mounted backup volume, and grant the API service account write access.
 
 ## Not implemented or not accepted yet
-- Editing/deactivating inventory item records and SKU/unit changes after receiving stock.
-- Supplier returns, credit notes, purchase order workflow and partial receipt settlement.
-- Unit/package conversion (for example bottle-to-ml or box-to-tablet); stock quantities must use one consistent unit per SKU.
-- Multi-batch allocation for one vaccine administration.
-- Automatic conversion of a stock issue into an invoice line; the default sale price is reference-only and is not auto-applied to invoices.
-- Full stocktake/count reconciliation, approval workflow for high-value adjustments, and scheduled expiry/reorder notifications.
-- PostgreSQL 17 execution of migration 0009, PostgreSQL trigger/constraint tests, row-lock concurrency and simultaneous multi-client FEFO acceptance; current CI migration smoke tests use SQLite.
+- Destructive restore from the in-app UI; restore deliberately uses the offline PowerShell maintenance procedure.
+- Automated backup schedules, retention/rotation policy, backup copying to a second location, cloud replication and restore-point browser.
+- PostgreSQL 17 production migration/trigger/concurrency acceptance and simultaneous multi-client FEFO testing.
 - Real LAN DNS/TLS/CA/firewall and offline/restart testing.
 - Full role-based clinical/finance/inventory workflow E2E, physical clinic-PC acceptance and clinician approval.
-- PostgreSQL plus attachment backup/restore drill on a separate staging server.
-- Code signing, SmartScreen assessment and committed `apps/desktop/package-lock.json`.
-- Google sign-in, phone OTP, cloud sync, in-app backup/restore and in-app server/LAN setup wizard remain unimplemented.
+- Google sign-in, phone OTP and application cloud sync.
+- Inventory item editing/deactivation, supplier returns/credit notes, package conversions and formal stocktake workflow.
+- Code signing, SmartScreen assessment, committed `apps/desktop/package-lock.json`, branded print/PDF templates and printer acceptance.
 
 ## Decision
-0.4.16 is a development candidate, not a production-certified clinic system. The CI checks for the current candidate passed, but the PR is not merged and the application is not production-certified. Do not use live clinic stock or financial records until PostgreSQL, LAN, permissions, backup/recovery and controlled clinic-pilot gates pass.
+0.4.16 inventory is merged and CI-verified. The 0.4.17 backup-management candidate is not yet CI-verified or merged. The application is not production-certified. Use test data until PostgreSQL, LAN, backup/recovery, permissions and controlled clinic-pilot acceptance gates pass.
 
 ## Pipeline
-0.4.15 baseline -> 0.4.16 inventory/FEFO -> item maintenance/returns/stocktake -> Auth/RBAC hardening -> Backup/Restore -> PostgreSQL 17 -> LAN/TLS -> Cloud Sync -> E2E/Security/Performance -> Clinic pilot -> Release candidate.
+0.4.16 inventory -> 0.4.17 backup management/recovery hardening -> offline PostgreSQL 17 restore drill -> inventory maintenance/returns/stocktake -> Auth/RBAC hardening -> LAN/TLS -> Cloud Sync -> E2E/Security/Performance -> Clinic pilot -> Release candidate.
