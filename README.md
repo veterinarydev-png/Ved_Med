@@ -1,21 +1,21 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.15`  
+**Source version:** `0.4.16` candidate  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
 Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams. See [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations. See [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for the visible actions, permission gates and remaining script-led operations.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
 
-> **Release status:** Source is being advanced to 0.4.15. Its 58-test backend suite, Python compile and fresh SQLite migration through `0008_expenses_cashbook` have passed; Windows frontend/NSIS build and installer smoke testing are the remaining CI gates for this change. The previous 0.4.14 installer remains published at [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development build, not a production-certified clinic system. Clean Windows installation, PostgreSQL 17, real LAN/multi-device operation, complete workflow testing and a PostgreSQL backup/restore drill are still required. Use dummy data until the acceptance gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` pass.
+> **Release status:** Version 0.4.16 is a source candidate on `phase-1/inventory-stock`; its backend, migration, TypeScript, Windows NSIS build and installer smoke-test gates must pass before merge. The preceding 0.4.15 source passed 58 backend tests, Python compile, fresh SQLite migration through `0008_expenses_cashbook` and GitHub-hosted Windows install/launch/uninstall smoke testing. The latest published installer remains [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development system, not a production-certified clinic deployment. Use dummy data until PostgreSQL 17, LAN, backup/recovery and clinic-pilot gates pass. Clean Windows installation, PostgreSQL 17, real LAN/multi-device operation, complete workflow testing and a PostgreSQL backup/restore drill are still required. Use dummy data until the acceptance gates in `BUILD_STATUS.md` and `docs/SECURITY_NOTES.md` pass.
 
 ## What is implemented
 
 ### Backend and data
 
 - FastAPI + SQLAlchemy + Alembic; PostgreSQL is mandatory in production mode. SQLite is development/test only.
-- Twenty-seven application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, hospitalization, follow-ups, attachments, clinic identity, invoices (including a currency snapshot), invoice items, payments, expenses, cashbook entries and audit events.
+- Thirty-three application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, hospitalization, follow-ups, attachments, clinic identity, invoices (including a currency snapshot), invoice items, payments, expenses, cashbook entries, inventory items, receipts, batches, adjustments, stock movements, dispense records and audit events.
 - Initial administrator bootstrap restricted to loopback and protected by a one-time token.
 - Argon2id password hashing, hashed opaque bearer sessions, session expiry/logout/revocation, login throttling and admin password reset.
 - Per-user `module.action` permissions checked on the API. Finance is a separate protected module. Medical report fields are omitted unless the matching view permission is present.
@@ -23,7 +23,8 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Clinical entry routes for vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records with monitoring observations, hospitalization, follow-ups and attachments.
 - Clinical record update/delete routes (including anesthesia records) with field-level old/new audit entries. Attachments can be uploaded, downloaded and deleted with independent permissions and backup coordination. Search can resolve owners by pet name, patient code or microchip only when the user has pet-view permission. Anesthesia monitoring can be recorded atomically with its parent record. Procedure-to-visit links are validated. Visit deletion is refused while linked clinical items remain. Timeline events and attachment upload/download enforce each module and parent-patient permission separately.
 - Editable singleton clinic identity (name, phone, email, address and license) protected by `clinic.manage`, with per-field old/new audit entries. Financial currency is fixed to Egyptian Pound (EGP / ج.م.) at the API, desktop and database layers. Legacy foreign-currency invoice snapshots are never relabeled; migration `0007_egyptian_pound_only` stops for a documented reconciliation.
-- Invoices, invoice items, discounts, partial payments and refunds with server-side balance checks and PostgreSQL invoice row locking. EGP-only expenses and an append-only cashbook ledger capture payments, refunds, expenses and a one-time opening balance; historical payments/refunds are backfilled by migration 0008.
+- Invoices, invoice items, discounts, partial payments and refunds with server-side balance checks and PostgreSQL invoice row locking. EGP-only expenses and an append-only cashbook ledger capture payments, refunds, expenses and a one-time opening balance; historical payments/refunds are backfilled by migration 0008. Inventory purchasing uses batch receipts with supplier, lot, expiry, quantity and unit cost; paid receipts create an ordinary medicines expense and cashbook outflow, while unpaid receipts can be settled once later.
+- Inventory tracks medications, vaccines, consumables and equipment by SKU and unit, with batch-level quantity, supplier, cost, lot and expiry. Stock receipts, FEFO issues and adjustments create append-only quantity movements. Medication prescriptions and vaccine administrations can optionally dispense from stock; paid purchases post to the existing expense/cashbook ledger.
 - Append-only audit events with hash chaining and application/DB protection against ordinary edits/deletes.
 - Private clinic CA / HTTPS certificate generator, LocalSubnet firewall helper, database-backed readiness probe (`/health/ready`) and Windows Task Scheduler scripts for automatic API startup/restart.
 - Encrypted USB backup using chunked AES-256-GCM streaming (VMBK02), Scrypt key derivation, SHA-256 manifests, path-safe extraction, verification, PostgreSQL dump/restore support and rollback preparation for failed restores. Older VMBK01 backups remain readable within a size cap. Local file writes coordinate with PostgreSQL backup locking.
@@ -31,22 +32,22 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 ### Desktop UI
 
 - Tauri 2 + React + TypeScript source for Windows.
-- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook, audit view and administrator-managed clinic identity settings.
+- Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook; inventory UI for item search, batches, expiry, receipts, movements, adjustments and one-time receipt settlement; audit view and administrator-managed clinic identity settings.
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
-- Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
+- Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. With inventory permissions, medication prescriptions may dispense using FEFO, and vaccine administrations may dispense one complete dose from a single FEFO batch; the actual lot and expiry are copied into the vaccination record. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
 - The 0.4.13 desktop interface adds a permission-aware patient timeline, follow-up refresh after clinical writes, add/edit/delete actions for anesthesia monitoring observations, audit refresh and hash-chain verification, and an accessible animated mobile navigation drawer with reduced-motion support.
 - WhatsApp opens a conversation only; the application does not send messages automatically.
 - Print invokes the browser/WebView print dialog and is audit-logged. Dedicated clinic-branded A4 PDF templates are still pending.
 
 ## Not finished / not accepted for production
 
-- The 0.4.14 Windows NSIS installer has been built and published, but has not passed a clean Windows install/launch/upgrade/uninstall acceptance test.
-- GitHub Actions passed the 0.4.14 TypeScript check, Vite build, 53 backend tests, SQLite migration smoke test and Windows NSIS build. The migration check is SQLite-only; PostgreSQL 17 is unverified.
+- The published 0.4.14 Windows NSIS installer passed GitHub-hosted install/launch/uninstall smoke testing; this does not replace a physical clinic-PC first-launch, API-connectivity, upgrade and restart acceptance test. The 0.4.16 candidate still needs its own CI build and installer smoke test.
+- The 0.4.15 baseline passed GitHub Actions TypeScript/Vite, 58 backend tests, SQLite migration through 0008 and Windows installer smoke testing. The 0.4.16 inventory candidate has not yet passed its CI gates. PostgreSQL 17 migration and concurrency remain unverified.
 - No committed `apps/desktop/package-lock.json` exists. Generate it using `scripts/refresh-desktop-lockfile.ps1`, validate with `npm ci`, and commit it.
 - PostgreSQL deployment, TLS, firewall, Windows ACLs, simultaneous multi-device writes and server recovery need real environment testing.
 - A physical encrypted PostgreSQL + attachments backup/restore drill is still required.
-- Inventory/stock, Google sign-in, phone OTP, cloud sync and in-app backup/restore are not implemented.
+- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, automatic invoice lines from stock sale prices, Google sign-in, phone OTP, cloud sync and in-app backup/restore are not implemented.
 - In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows and species-specific clinical decision support remain incomplete.
 - English/LTR localization, branded PDF/receipt templates, printer acceptance and release signing are pending.
 
