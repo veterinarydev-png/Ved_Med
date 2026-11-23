@@ -676,6 +676,7 @@ def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, u
         inventory_item = db.scalar(
             select(InventoryItem).where(
                 InventoryItem.id == payload.inventory_item_id,
+                InventoryItem.category == "medication",
                 InventoryItem.is_active.is_(True),
             ).with_for_update()
         )
