@@ -3,7 +3,7 @@
 Source: 0.4.17 candidate | Snapshot: 23 November 2026
 Base: `main` includes merged inventory release increment 0.4.16
 Feature branch: `phase-2/backup-restore`
-Pull request: [#4](https://github.com/veterinarydev-png/Ved_Med/pull/4) open as draft; Windows installer CI still in progress
+Pull request: [#4](https://github.com/veterinarydev-png/Ved_Med/pull/4) open as draft; latest rollback-recovery update awaits fresh CI
 
 ## Verified main baseline — 0.4.16 inventory
 
@@ -27,14 +27,14 @@ Pull request: [#4](https://github.com/veterinarydev-png/Ved_Med/pull/4) open as 
 
 ### Restore safety
 - Restore remains a deliberate offline maintenance operation; no in-session destructive restore endpoint or button is exposed.
-- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database. SQLite WAL is checkpointed before replacement, SQLite database replacement uses a sibling temporary file and atomic replace; existing upload files are copied into rollback staging rather than renamed across volumes, and rollback failures are reported explicitly.
+- Restore preflights the staged SQLite database with `PRAGMA integrity_check` or a PostgreSQL custom dump with `pg_restore --list` before replacing live uploads/database. SQLite WAL is checkpointed before replacement, SQLite database replacement uses a sibling temporary file and atomic replace; existing upload files are copied into rollback staging rather than renamed across volumes. If automatic rollback fails, the tool attempts to save an encrypted, independently restorable pre-restore recovery snapshot outside the temporary staging directory and reports its path.
 - PostgreSQL restore and automatic rollback use `--exit-on-error`; if automatic rollback fails the tool reports that explicitly and instructs the operator to keep the API stopped.
 - Added API tests for permission boundaries, create/list/verify, wrong passphrase, path traversal, missing destination fail-closed behavior and verification from a read-only destination.
-- Added an isolated SQLite recovery drill that verifies both database values and uploaded-file restoration.
+- Added isolated SQLite recovery drills for database and upload restoration, active-WAL refusal, atomic copy failures and encrypted pre-restore recovery archive persistence.
 
 ## 0.4.17 verification still pending
-- Backend/API tests, Python compilation, version consistency and fresh SQLite migration are passing in GitHub Actions run `45232926987`; the Windows installer job is still in progress.
-- The SQLite backup/restore drill, including active-WAL refusal and upload restoration, passed in the backend CI job.
+- The previous complete backend run `45233468119` passed **80 tests**, Python compilation, version consistency and fresh SQLite migration. A later safety change added persistent encrypted recovery snapshots and one additional failure-path test; this latest change set must complete a fresh CI run before merge.
+- SQLite backup/restore drills passed on the preceding head, including active-WAL refusal and upload restoration. The new encrypted rollback-recovery failure test awaits the next CI run.
 - TypeScript/Vite and Windows NSIS build + install/launch/uninstall smoke test must pass for 0.4.17.
 - The code path for PostgreSQL dump listing and restore rollback still requires a staging PostgreSQL 17 restore drill. It has not been validated against a real PostgreSQL server in this increment.
 - The in-app backup UI requires an operator to set `VETMED_BACKUP_DIR` to a dedicated external filesystem or mounted backup volume accessible to the server. The Windows API-task installer checks that a local backup drive is ready, rejects the Windows system drive, attempts to grant LocalSystem modify access, and resolves relative backup paths consistently.
@@ -50,7 +50,7 @@ Pull request: [#4](https://github.com/veterinarydev-png/Ved_Med/pull/4) open as 
 - Code signing, SmartScreen assessment, committed `apps/desktop/package-lock.json`, branded print/PDF templates and printer acceptance.
 
 ## Decision
-0.4.16 inventory is merged and CI-verified. The 0.4.17 backend/API and SQLite restore checks have passed; its Windows build and installer smoke test remain pending, and PR #4 is not merged. The application is not production-certified. Use test data until PostgreSQL, LAN, backup/recovery, permissions and controlled clinic-pilot acceptance gates pass.
+0.4.16 inventory is merged and CI-verified. The previous 0.4.17 backend/API job passed 80 tests, but the additional encrypted rollback-recovery change now requires fresh backend and Windows CI. PR #4 remains draft and is not merged. The application is not production-certified. Use test data until PostgreSQL, LAN, backup/recovery, permissions and controlled clinic-pilot acceptance gates pass.
 
 ## Pipeline
 0.4.16 inventory -> 0.4.17 backup management/recovery hardening -> offline PostgreSQL 17 restore drill -> inventory maintenance/returns/stocktake -> Auth/RBAC hardening -> LAN/TLS -> Cloud Sync -> E2E/Security/Performance -> Clinic pilot -> Release candidate.
