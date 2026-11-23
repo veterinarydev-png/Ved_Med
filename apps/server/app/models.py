@@ -302,7 +302,11 @@ class InventoryReceipt(Base):
         UniqueConstraint("receipt_code", name="uq_inventory_receipts_code"),
         UniqueConstraint("expense_id", name="uq_inventory_receipts_expense_id"),
         CheckConstraint("status IN ('unpaid', 'paid')", name="ck_inventory_receipt_status"),
-        CheckConstraint("status = 'unpaid' OR expense_id IS NOT NULL", name="ck_inventory_receipt_paid_expense"),
+        CheckConstraint(
+            "(status = 'unpaid' AND expense_id IS NULL AND payment_method IS NULL AND paid_at IS NULL) OR "
+            "(status = 'paid' AND expense_id IS NOT NULL AND payment_method IS NOT NULL AND paid_at IS NOT NULL)",
+            name="ck_inventory_receipt_payment_state",
+        ),
         CheckConstraint("total_cost >= 0", name="ck_inventory_receipt_total_cost"),
         CheckConstraint("payment_method IS NULL OR payment_method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_inventory_receipt_payment_method"),
     )
