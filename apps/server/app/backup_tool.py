@@ -458,10 +458,54 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
                 failed_parts = []
                 if upload_rollback_error: failed_parts.append("attachment-store rollback failed")
                 if database_rollback_error: failed_parts.append("database rollback failed")
-                raise RuntimeError(
-                    "Restore failed and " + " and ".join(failed_parts) +
-                    ". Keep the API stopped and recover manually from the preserved rollback data."
-                ) from (database_rollback_error or upload_rollback_error)
+
+                # TemporaryDirectory cleanup would otherwise remove the only
+                # pre-restore copy when automatic rollback itself fails. Before
+                # leaving this scope, preserve an encrypted, independently
+                # restorable recovery snapshot next to the source backup; fall
+                # back to the protected application data directory if needed.
+                recovery_snapshot: Path | None = None
+                recovery_snapshot_error: Exception | None = None
+                if db_backup and db_backup.is_file():
+                    try:
+                        recovery_payload = stage / "rollback-recovery"
+                        recovery_payload.mkdir(parents=True, exist_ok=True)
+                        database_recovery_name = "database.dump" if info["database_engine"] == "postgresql" else "database.sqlite"
+                        shutil.copy2(db_backup, recovery_payload / database_recovery_name)
+                        recovery_uploads = recovery_payload / "uploads"
+                        if rollback_uploads.is_dir():
+                            shutil.copytree(rollback_uploads, recovery_uploads)
+                        else:
+                            recovery_uploads.mkdir()
+                        (recovery_payload / "backup-info.json").write_text(
+                            json.dumps({
+                                "database_file": database_recovery_name,
+                                "database_engine": info["database_engine"],
+                                "purpose": "pre-restore-rollback",
+                            }, indent=2),
+                            encoding="utf-8",
+                        )
+                        recovery_name = f"VetMed_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.vmbak"
+                        for recovery_directory in (path.parent, data_dir / "restore-recovery"):
+                            try:
+                                recovery_directory.mkdir(parents=True, exist_ok=True)
+                                candidate = recovery_directory / recovery_name
+                                pack_backup(passphrase, recovery_payload, candidate)
+                                recovery_snapshot = candidate
+                                break
+                            except Exception as exc:
+                                recovery_snapshot_error = exc
+                    except Exception as exc:
+                        recovery_snapshot_error = exc
+
+                message = "Restore failed and " + " and ".join(failed_parts) + ". Keep the API stopped."
+                if recovery_snapshot:
+                    message += f" An encrypted pre-restore recovery snapshot was saved to: {recovery_snapshot}"
+                else:
+                    message += " WARNING: an encrypted recovery snapshot could not be saved; do not delete the original backup or temporary recovery material until a database administrator completes manual recovery."
+                    if recovery_snapshot_error:
+                        message += f" Recovery snapshot error: {type(recovery_snapshot_error).__name__}"
+                raise RuntimeError(message) from (database_rollback_error or upload_rollback_error)
             raise restore_error
     print(f"Restore completed. Verified manifest created at {manifest.get('created_at')}.")
 
