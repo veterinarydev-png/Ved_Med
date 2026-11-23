@@ -868,6 +868,7 @@ def create_expense(
 
 @app.get("/api/finance/cashbook")
 def cashbook(
+    request: Request,
     from_date: date | None = None,
     to_date: date | None = None,
     method: str | None = None,
@@ -894,19 +895,31 @@ def cashbook(
     if direction:
         filters.append(CashbookEntry.direction == direction)
 
+    operational_filters = [*filters, CashbookEntry.source_type != "opening_balance"]
     totals = db.execute(select(
         func.coalesce(func.sum(case((CashbookEntry.direction == "income", CashbookEntry.amount), else_=0)), 0),
         func.coalesce(func.sum(case((CashbookEntry.direction == "expense", CashbookEntry.amount), else_=0)), 0),
-    ).where(*filters)).one()
+    ).where(*operational_filters)).one()
     method_rows = db.execute(
         select(CashbookEntry.method, CashbookEntry.direction, func.sum(CashbookEntry.amount))
-        .where(*filters).group_by(CashbookEntry.method, CashbookEntry.direction)
+        .where(*operational_filters).group_by(CashbookEntry.method, CashbookEntry.direction)
     ).all()
     method_totals = {key: {"income": Decimal("0.00"), "expense": Decimal("0.00")} for key in ("cash", "card", "bank_transfer", "wallet")}
     for row_method, row_direction, row_amount in method_rows:
         method_totals[row_method][row_direction] = money(Decimal(row_amount or 0))
-    cash_income = method_totals["cash"]["income"]
-    cash_expenses = method_totals["cash"]["expense"]
+    opening_rows = db.execute(
+        select(CashbookEntry.direction, CashbookEntry.amount)
+        .where(CashbookEntry.source_type == "opening_balance")
+    ).all()
+    opening_balance = sum(
+        (money(Decimal(amount) * (1 if direction == "income" else -1)) for direction, amount in opening_rows),
+        Decimal("0.00"),
+    )
+    cash_lifetime = db.execute(select(
+        func.coalesce(func.sum(case((CashbookEntry.direction == "income", CashbookEntry.amount), else_=0)), 0),
+        func.coalesce(func.sum(case((CashbookEntry.direction == "expense", CashbookEntry.amount), else_=0)), 0),
+    ).where(CashbookEntry.method == "cash", CashbookEntry.source_type != "opening_balance")).one()
+    cash_balance = opening_balance + money(Decimal(cash_lifetime[0] or 0)) - money(Decimal(cash_lifetime[1] or 0))
     rows = db.execute(
         select(CashbookEntry, User.full_name)
         .outerjoin(User, User.id == CashbookEntry.created_by)
@@ -925,7 +938,8 @@ def cashbook(
             "total_income": str(income_total),
             "total_expenses": str(expense_total),
             "net_movement": str(income_total - expense_total),
-            "cash_balance": str(cash_income - cash_expenses),
+            "opening_balance": str(opening_balance),
+            "cash_balance": str(cash_balance),
             "entries_count": count,
             "opening_balance_set": opening_balance_set,
         },
