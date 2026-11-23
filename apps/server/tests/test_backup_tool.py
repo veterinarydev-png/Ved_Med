@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import sqlite3
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -36,16 +37,14 @@ def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
     destination.mkdir()
 
     backup = create_backup(destination, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
-    with pytest.TempPathFactory  as _unused:
-        pass
-    with __import__("tempfile").TemporaryDirectory(prefix="vetmed-test-verify-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vetmed-test-verify-") as temporary:
         manifest = decrypt_backup(backup, PASSPHRASE, Path(temporary))
         assert manifest["format"] == "VetMedBackup"
         assert manifest["version"] == 1
         assert any(item["path"] == "database.sqlite" for item in manifest["files"])
         assert any(item["path"] == "uploads/patient.txt" for item in manifest["files"])
 
-    with __import__("tempfile").TemporaryDirectory(prefix="vetmed-test-wrong-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vetmed-test-wrong-") as temporary:
         with pytest.raises(InvalidTag):
             decrypt_backup(backup, "Wrong-Backup-Passphrase-2026", Path(temporary))
 
