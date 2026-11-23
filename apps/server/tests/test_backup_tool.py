@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from cryptography.exceptions import InvalidTag
 
-from app.backup_tool import _extract_verified_tar, create_backup, decrypt_backup, restore_backup
+from app.backup_tool import _atomic_restore_copy, _extract_verified_tar, create_backup, decrypt_backup, restore_backup
 
 
 PASSPHRASE = "VetMed-Backup-Restore-Test-2026"
@@ -69,6 +69,15 @@ def test_sqlite_restore_recovers_database_and_uploads(tmp_path):
     assert _read_value(database) == "before-restore"
     assert (uploads / "patient.txt").read_text(encoding="utf-8") == "original attachment"
     assert not (uploads / "new-file.txt").exists()
+
+
+def test_atomic_restore_copy_preserves_destination_when_source_is_missing(tmp_path):
+    destination = tmp_path / "clinic.sqlite"
+    destination.write_bytes(b"existing database bytes")
+    with pytest.raises(FileNotFoundError):
+        _atomic_restore_copy(tmp_path / "missing.sqlite", destination)
+    assert destination.read_bytes() == b"existing database bytes"
+    assert list(tmp_path.glob(".clinic.sqlite.*.restore.tmp")) == []
 
 
 def test_restore_requires_explicit_destructive_confirmation(tmp_path):
