@@ -223,12 +223,13 @@ class Payment(Base):
 class Expense(Base):
     __tablename__ = "expenses"
     __table_args__ = (
+        UniqueConstraint("expense_code", name="uq_expenses_expense_code"),
         CheckConstraint("amount > 0", name="ck_expense_amount_positive"),
         CheckConstraint("currency = 'EGP'", name="ck_expense_currency_egp"),
         CheckConstraint("payment_method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_expense_payment_method"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    expense_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    expense_code: Mapped[str] = mapped_column(String(24))
     category: Mapped[str] = mapped_column(String(60), index=True)
     description: Mapped[str] = mapped_column(String(240))
     amount: Mapped[float] = mapped_column(Numeric(12, 2))
@@ -246,6 +247,7 @@ class CashbookEntry(Base):
     """Append-only EGP ledger; every operational money movement has one source row."""
     __tablename__ = "cashbook_entries"
     __table_args__ = (
+        UniqueConstraint("entry_code", name="uq_cashbook_entries_entry_code"),
         UniqueConstraint("source_type", "source_id", name="uq_cashbook_source"),
         CheckConstraint("direction IN ('income', 'expense')", name="ck_cashbook_direction"),
         CheckConstraint("source_type IN ('payment', 'refund', 'expense', 'opening_balance')", name="ck_cashbook_source_type"),
@@ -256,7 +258,7 @@ class CashbookEntry(Base):
         Index("ix_cashbook_direction_method", "direction", "method"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    entry_code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    entry_code: Mapped[str] = mapped_column(String(24))
     direction: Mapped[str] = mapped_column(String(12))
     source_type: Mapped[str] = mapped_column(String(32))
     source_id: Mapped[int] = mapped_column(Integer)
@@ -266,7 +268,7 @@ class CashbookEntry(Base):
     currency: Mapped[str] = mapped_column(String(3), default="EGP", nullable=False)
     method: Mapped[str] = mapped_column(String(40))
     reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
