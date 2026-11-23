@@ -52,7 +52,7 @@ def upgrade():
         sa.Column("method", sa.String(length=40), nullable=False),
         sa.Column("reference", sa.String(length=120), nullable=True),
         sa.Column("occurred_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
+        sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.CheckConstraint("direction IN ('income', 'expense')", name="ck_cashbook_direction"),
         sa.CheckConstraint("source_type IN ('payment', 'refund', 'expense', 'opening_balance')", name="ck_cashbook_source_type"),
