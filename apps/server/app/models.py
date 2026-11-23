@@ -152,8 +152,7 @@ class Prescription(Base):
     frequency: Mapped[str] = mapped_column(String(120))
     duration: Mapped[str] = mapped_column(String(120))
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
-    inventory_item_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=True, index=True)
-    dispensed_quantity: Mapped[float | None] = mapped_column(Numeric(12, 3), nullable=True)
+
 
 
 class Vaccination(Base):
@@ -301,7 +300,9 @@ class InventoryReceipt(Base):
     __tablename__ = "inventory_receipts"
     __table_args__ = (
         UniqueConstraint("receipt_code", name="uq_inventory_receipts_code"),
+        UniqueConstraint("expense_id", name="uq_inventory_receipts_expense_id"),
         CheckConstraint("status IN ('unpaid', 'paid')", name="ck_inventory_receipt_status"),
+        CheckConstraint("status = 'unpaid' OR expense_id IS NOT NULL", name="ck_inventory_receipt_paid_expense"),
         CheckConstraint("total_cost >= 0", name="ck_inventory_receipt_total_cost"),
         CheckConstraint("payment_method IS NULL OR payment_method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_inventory_receipt_payment_method"),
     )
@@ -312,6 +313,7 @@ class InventoryReceipt(Base):
     status: Mapped[str] = mapped_column(String(12), default="unpaid", nullable=False)
     total_cost: Mapped[float] = mapped_column(Numeric(12, 2), default=0, nullable=False)
     payment_method: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    expense_id: Mapped[int | None] = mapped_column(ForeignKey("expenses.id", ondelete="RESTRICT"), nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
@@ -377,6 +379,20 @@ class StockMovement(Base):
     reason: Mapped[str] = mapped_column(String(500))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+class InventoryDispense(Base):
+    __tablename__ = "inventory_dispenses"
+    __table_args__ = (
+        UniqueConstraint("prescription_id", name="uq_inventory_dispense_prescription"),
+        CheckConstraint("dispensed_quantity > 0", name="ck_inventory_dispense_quantity_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    prescription_id: Mapped[int] = mapped_column(ForeignKey("prescriptions.id", ondelete="RESTRICT"), index=True)
+    inventory_item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), index=True)
+    dispensed_quantity: Mapped[float] = mapped_column(Numeric(12, 3))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class FollowUp(Base):
