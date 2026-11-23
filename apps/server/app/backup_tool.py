@@ -350,7 +350,7 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
         else:
             if parsed.get_backend_name() != "sqlite":
                 raise RuntimeError("Backup database type does not match the configured database")
-            with sqlite3.connect(f"file:{staged_database.as_posix()}?mode=ro", uri=True) as candidate:
+            with sqlite3.connect(staged_database) as candidate:
                 integrity = candidate.execute("PRAGMA integrity_check").fetchone()
                 if not integrity or integrity[0] != "ok":
                     raise RuntimeError("SQLite backup database failed PRAGMA integrity_check")
