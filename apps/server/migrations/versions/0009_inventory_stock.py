@@ -46,12 +46,15 @@ def upgrade():
         sa.Column("status", sa.String(length=12), server_default="unpaid", nullable=False),
         sa.Column("total_cost", sa.Numeric(12, 2), server_default="0", nullable=False),
         sa.Column("payment_method", sa.String(length=40), nullable=True),
+        sa.Column("expense_id", sa.Integer(), sa.ForeignKey("expenses.id", ondelete="RESTRICT"), nullable=True),
         sa.Column("received_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("paid_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("receipt_code", name="uq_inventory_receipts_code"),
+        sa.UniqueConstraint("expense_id", name="uq_inventory_receipts_expense_id"),
         sa.CheckConstraint("status IN ('unpaid', 'paid')", name="ck_inventory_receipt_status"),
+        sa.CheckConstraint("status = 'unpaid' OR expense_id IS NOT NULL", name="ck_inventory_receipt_paid_expense"),
         sa.CheckConstraint("total_cost >= 0", name="ck_inventory_receipt_total_cost"),
         sa.CheckConstraint("payment_method IS NULL OR payment_method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_inventory_receipt_payment_method"),
     )
@@ -116,39 +119,19 @@ def upgrade():
     op.create_index("ix_stock_movements_batch_id", "stock_movements", ["batch_id"])
     op.create_index("ix_stock_movements_item_time", "stock_movements", ["item_id", "occurred_at"])
 
-    with op.batch_alter_table("prescriptions") as batch_op:
-        batch_op.add_column(sa.Column("inventory_item_id", sa.Integer(), nullable=True))
-        batch_op.add_column(sa.Column("dispensed_quantity", sa.Numeric(12, 3), nullable=True))
-        batch_op.create_foreign_key(
-            "fk_prescriptions_inventory_item_id_inventory_items",
-            "inventory_items", ["inventory_item_id"], ["id"], ondelete="RESTRICT",
-        )
-        batch_op.create_index("ix_prescriptions_inventory_item_id", ["inventory_item_id"])
-
-    # A paid stock receipt creates one cashbook expense. Unpaid receipts do not move cash.
-    if op.get_bind().dialect.name == "sqlite":
-        with op.batch_alter_table("cashbook_entries") as batch_op:
-            batch_op.drop_constraint("ck_cashbook_source_type", type_="check")
-            batch_op.create_check_constraint(
-                "ck_cashbook_source_type",
-                "source_type IN ('payment', 'refund', 'expense', 'opening_balance', 'inventory_purchase')",
-            )
-        bind = op.get_bind()
-        # SQLite table reconstruction above removes table triggers; restore the guard.
-        bind.exec_driver_sql(
-            "CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries "
-            "BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END"
-        )
-        bind.exec_driver_sql(
-            "CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries "
-            "BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END"
-        )
-    else:
-        op.drop_constraint("ck_cashbook_source_type", "cashbook_entries", type_="check")
-        op.create_check_constraint(
-            "ck_cashbook_source_type", "cashbook_entries",
-            "source_type IN ('payment', 'refund', 'expense', 'opening_balance', 'inventory_purchase')",
-        )
+    op.create_table(
+        "inventory_dispenses",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("prescription_id", sa.Integer(), sa.ForeignKey("prescriptions.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("inventory_item_id", sa.Integer(), sa.ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("dispensed_quantity", sa.Numeric(12, 3), nullable=False),
+        sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.UniqueConstraint("prescription_id", name="uq_inventory_dispense_prescription"),
+        sa.CheckConstraint("dispensed_quantity > 0", name="ck_inventory_dispense_quantity_positive"),
+    )
+    op.create_index("ix_inventory_dispenses_prescription_id", "inventory_dispenses", ["prescription_id"])
+    op.create_index("ix_inventory_dispenses_inventory_item_id", "inventory_dispenses", ["inventory_item_id"])
 
     bind = op.get_bind()
     if bind.dialect.name == "sqlite":
@@ -176,35 +159,13 @@ def downgrade():
     if bind.dialect.name == "sqlite":
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS stock_movements_no_update")
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS stock_movements_no_delete")
-        with op.batch_alter_table("cashbook_entries") as batch_op:
-            batch_op.drop_constraint("ck_cashbook_source_type", type_="check")
-            batch_op.create_check_constraint(
-                "ck_cashbook_source_type",
-                "source_type IN ('payment', 'refund', 'expense', 'opening_balance')",
-            )
-        bind.exec_driver_sql(
-            "CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries "
-            "BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END"
-        )
-        bind.exec_driver_sql(
-            "CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries "
-            "BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END"
-        )
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS stock_movements_append_only ON stock_movements")
         bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_stock_movement_mutation()")
-        op.drop_constraint("ck_cashbook_source_type", "cashbook_entries", type_="check")
-        op.create_check_constraint(
-            "ck_cashbook_source_type", "cashbook_entries",
-            "source_type IN ('payment', 'refund', 'expense', 'opening_balance')",
-        )
 
-    with op.batch_alter_table("prescriptions") as batch_op:
-        batch_op.drop_index("ix_prescriptions_inventory_item_id")
-        batch_op.drop_constraint("fk_prescriptions_inventory_item_id_inventory_items", type_="foreignkey")
-        batch_op.drop_column("dispensed_quantity")
-        batch_op.drop_column("inventory_item_id")
-
+    op.drop_index("ix_inventory_dispenses_inventory_item_id", table_name="inventory_dispenses")
+    op.drop_index("ix_inventory_dispenses_prescription_id", table_name="inventory_dispenses")
+    op.drop_table("inventory_dispenses")
     op.drop_index("ix_stock_movements_item_time", table_name="stock_movements")
     op.drop_index("ix_stock_movements_batch_id", table_name="stock_movements")
     op.drop_index("ix_stock_movements_item_id", table_name="stock_movements")
