@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import io
+import sqlite3
+import tarfile
+from pathlib import Path
+
+import pytest
+from cryptography.exceptions import InvalidTag
+
+from app.backup_tool import _extract_verified_tar, create_backup, decrypt_backup, restore_backup
+
+
+PASSPHRASE = "VetMed-Backup-Restore-Test-2026"
+
+
+def _set_value(database: Path, value: str) -> None:
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS recovery_probe (value TEXT NOT NULL)")
+        connection.execute("DELETE FROM recovery_probe")
+        connection.execute("INSERT INTO recovery_probe(value) VALUES (?)", (value,))
+
+
+def _read_value(database: Path) -> str:
+    with sqlite3.connect(database) as connection:
+        return connection.execute("SELECT value FROM recovery_probe").fetchone()[0]
+
+
+def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
+    database = tmp_path / "clinic.sqlite"
+    _set_value(database, "snapshot")
+    data_dir = tmp_path / "data"
+    (data_dir / "uploads").mkdir(parents=True)
+    (data_dir / "uploads" / "patient.txt").write_text("patient attachment", encoding="utf-8")
+    destination = tmp_path / "backups"
+    destination.mkdir()
+
+    backup = create_backup(destination, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
+    with pytest.TempPathFactory  as _unused:
+        pass
+    with __import__("tempfile").TemporaryDirectory(prefix="vetmed-test-verify-") as temporary:
+        manifest = decrypt_backup(backup, PASSPHRASE, Path(temporary))
+        assert manifest["format"] == "VetMedBackup"
+        assert manifest["version"] == 1
+        assert any(item["path"] == "database.sqlite" for item in manifest["files"])
+        assert any(item["path"] == "uploads/patient.txt" for item in manifest["files"])
+
+    with __import__("tempfile").TemporaryDirectory(prefix="vetmed-test-wrong-") as temporary:
+        with pytest.raises(InvalidTag):
+            decrypt_backup(backup, "Wrong-Backup-Passphrase-2026", Path(temporary))
+
+
+def test_sqlite_restore_recovers_database_and_uploads(tmp_path):
+    database = tmp_path / "clinic.sqlite"
+    _set_value(database, "before-restore")
+    data_dir = tmp_path / "data"
+    uploads = data_dir / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "patient.txt").write_text("original attachment", encoding="utf-8")
+    destination = tmp_path / "backups"
+    destination.mkdir()
+
+    backup = create_backup(destination, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
+    _set_value(database, "after-change")
+    (uploads / "patient.txt").write_text("corrupted attachment", encoding="utf-8")
+    (uploads / "new-file.txt").write_text("not in backup", encoding="utf-8")
+
+    restore_backup(backup, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE, confirm=True)
+
+    assert _read_value(database) == "before-restore"
+    assert (uploads / "patient.txt").read_text(encoding="utf-8") == "original attachment"
+    assert not (uploads / "new-file.txt").exists()
+
+
+def test_restore_requires_explicit_destructive_confirmation(tmp_path):
+    with pytest.raises(RuntimeError, match="destructive"):
+        restore_backup(tmp_path / "missing.vmbak", "sqlite:///missing.sqlite", tmp_path / "data", PASSPHRASE, confirm=False)
+
+
+def test_backup_extractor_rejects_path_traversal(tmp_path):
+    archive_path = tmp_path / "unsafe.tar.gz"
+    with tarfile.open(archive_path, "w:gz") as archive:
+        info = tarfile.TarInfo("../escape.txt")
+        payload = b"must not escape"
+        info.size = len(payload)
+        archive.addfile(info, io.BytesIO(payload))
+
+    with pytest.raises(ValueError, match="Unsafe path"):
+        _extract_verified_tar(archive_path, tmp_path / "extracted")
+    assert not (tmp_path / "escape.txt").exists()
