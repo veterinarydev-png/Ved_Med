@@ -140,7 +140,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     medication:'دواء',vaccine:'لقاح',consumable:'مستهلك طبي',equipment:'معدات',
   }[value]||value);
   const movementLabel=(value:string)=>({
-    receipt:'استلام مخزون',prescription:'صرف بوصفة',adjustment:'تسوية مخزون',
+    receipt:'استلام مخزون',prescription:'صرف بوصفة',vaccination:'صرف لقاح',adjustment:'تسوية مخزون',
   }[value]||value);
 
   return <>
