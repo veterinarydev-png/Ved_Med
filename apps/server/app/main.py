@@ -302,11 +302,14 @@ def _require_backup_storage() -> None:
 def list_backups(user: User = Depends(require_permission("backups.view"))):
     configured = BACKUP_DIR_CONFIGURED
     available = configured and BACKUP_DIR.is_dir() and os.access(BACKUP_DIR, os.R_OK)
+    writable = available and os.access(BACKUP_DIR, os.W_OK)
     if available and APP_ENV == "production":
         try:
             available = os.stat(BACKUP_DIR).st_dev != os.stat(DATA_DIR).st_dev
         except OSError:
             available = False
+        if not available:
+            writable = False
     items = []
     if available:
         for path in BACKUP_DIR.glob("VetMed_*.vmbak"):
@@ -323,6 +326,7 @@ def list_backups(user: User = Depends(require_permission("backups.view"))):
         "configured": configured,
         "destination": str(BACKUP_DIR) if configured else None,
         "directory_available": available,
+        "directory_writable": writable,
         "items": items,
     }
 
