@@ -69,6 +69,8 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   });
   const expired = batches.filter(batch=>batch.expired && Number(batch.remaining_quantity)>0);
   const itemsWithAvailableStock = items.filter(item=>Number(item.available_quantity)>0).length;
+  const selectedReceiptItem = items.find(item=>String(item.id)===receiptDraft.item_id);
+  const expiryRequired = selectedReceiptItem?.category === 'medication' || selectedReceiptItem?.category === 'vaccine';
 
   async function createItem(event:FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
@@ -215,13 +217,13 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <form className="form-stack" onSubmit={receiveBatch}>
         <label>المورد<input required minLength={2} maxLength={180} value={receiptDraft.supplier} onChange={e=>setReceiptDraft(v=>({...v,supplier:e.target.value}))}/></label>
         <label>الصنف<select required value={receiptDraft.item_id} onChange={e=>setReceiptDraft(v=>({...v,item_id:e.target.value}))}><option value="">اختر صنفًا</option>{items.filter(x=>x.is_active).map(item=><option key={item.id} value={item.id}>{item.sku} — {item.name} ({item.stock_unit})</option>)}</select></label>
-        <div className="form-row"><label>رقم التشغيلة / الدفعة<input required maxLength={100} value={receiptDraft.batch_number} onChange={e=>setReceiptDraft(v=>({...v,batch_number:e.target.value}))}/></label><label>تاريخ الانتهاء<input type="date" value={receiptDraft.expiry_date} onChange={e=>setReceiptDraft(v=>({...v,expiry_date:e.target.value}))}/></label></div>
+        <div className="form-row"><label>رقم التشغيلة / الدفعة<input required maxLength={100} value={receiptDraft.batch_number} onChange={e=>setReceiptDraft(v=>({...v,batch_number:e.target.value}))}/></label><label>تاريخ الانتهاء<input type="date" required={Boolean(expiryRequired)} value={receiptDraft.expiry_date} onChange={e=>setReceiptDraft(v=>({...v,expiry_date:e.target.value}))}/><small className="muted">{expiryRequired?'إلزامي للأدوية واللقاحات.':'اختياري لهذا التصنيف.'}</small></label></div>
         <div className="form-row"><label>الكمية المستلمة<input required type="number" min="0.001" step="0.001" value={receiptDraft.quantity} onChange={e=>setReceiptDraft(v=>({...v,quantity:e.target.value}))}/></label><label>تكلفة الوحدة (ج.م.)<input required type="number" min="0" step="0.01" value={receiptDraft.unit_cost} onChange={e=>setReceiptDraft(v=>({...v,unit_cost:e.target.value}))}/></label></div>
         <label>رقم فاتورة المورد / المرجع<input maxLength={120} value={receiptDraft.reference} onChange={e=>setReceiptDraft(v=>({...v,reference:e.target.value}))}/></label>
         <label className="inventory-checkbox"><input type="checkbox" checked={receiptDraft.paid} disabled={!canPay} onChange={e=>setReceiptDraft(v=>({...v,paid:e.target.checked}))}/> تم سداد قيمة الاستلام الآن</label>
         {receiptDraft.paid && <label>طريقة الدفع<select value={receiptDraft.payment_method} onChange={e=>setReceiptDraft(v=>({...v,payment_method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>}
         {!canPay && <small className="muted">لا تملك صلاحية finance.create؛ سيتم تسجيل الاستلام كفاتورة غير مسددة.</small>}
-        <small className="muted">يسمح النموذج الحالي باستلام دفعة واحدة في كل عملية. كل رقم تشغيلة للصنف نفسه يجب أن يكون فريدًا.</small>
+        <small className="muted">يسمح النموذج الحالي باستلام دفعة واحدة في كل عملية. يمكن استلام الكمية على دفعات متكررة لنفس رقم التشغيلة. يلزم تاريخ الانتهاء للأدوية واللقاحات.</small>
         <button type="submit" className="primary full" disabled={busy||!receiptDraft.item_id}>{busy?'جارٍ التسجيل…':'تأكيد الاستلام وإضافة الكمية'}</button>
       </form>
     </section></div>}
