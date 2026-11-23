@@ -317,6 +317,27 @@ def create_backup(destination: Path, database_url: str, data_dir: Path, passphra
     return output
 
 
+def _atomic_restore_copy(source: Path, destination: Path) -> None:
+    """Copy a verified restore file to a sibling temporary file, then atomically replace."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix=f".{destination.name}.", suffix=".restore.tmp",
+            dir=destination.parent, delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            with source.open("rb") as source_stream:
+                shutil.copyfileobj(source_stream, temporary, length=CHUNK_BYTES)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, destination)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: str, confirm: bool) -> None:
     if not confirm:
         raise RuntimeError("Restore is destructive. Supply --confirm-destructive after stopping the API and verifying the target.")
@@ -358,6 +379,13 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
         if not staged_uploads.is_dir():
             raise RuntimeError("Verified upload directory is missing from the backup")
         live_uploads = data_dir / "uploads"
+        rollback_uploads = stage / "uploads.rollback"
+        had_live_uploads = live_uploads.exists()
+        # Copy rather than rename: the temp directory may be on a different
+        # volume from VETMED_DATA_DIR, and a failed cross-volume rename must
+        # never make the exception handler delete the only live attachment copy.
+        if had_live_uploads:
+            shutil.copytree(live_uploads, rollback_uploads)
         db_backup: Path | None = None
         if info["database_engine"] == "postgresql":
             if parsed.get_backend_name() != "postgresql" or not shutil.which("pg_restore") or not shutil.which("pg_dump"):
@@ -372,12 +400,10 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
             if not db_path.is_absolute(): db_path = Path.cwd() / db_path
             db_backup = stage / "pre_restore.sqlite"
             if db_path.exists(): shutil.copy2(db_path, db_backup)
-        old_uploads_moved = False
         try:
             data_dir.mkdir(parents=True, exist_ok=True)
             if live_uploads.exists():
-                live_uploads.rename(stage / "live_uploads_old")
-                old_uploads_moved = True
+                shutil.rmtree(live_uploads)
             shutil.copytree(staged_uploads, live_uploads)
             if info["database_engine"] == "postgresql":
                 args, env = pg_env(database_url)
@@ -385,27 +411,41 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
             else:
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
-                db_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(payload / info["database_file"], db_path)
+                _atomic_restore_copy(staged_database, db_path)
         except Exception as restore_error:
-            shutil.rmtree(live_uploads, ignore_errors=True)
-            if old_uploads_moved and (stage / "live_uploads_old").exists():
-                (stage / "live_uploads_old").rename(live_uploads)
+            upload_rollback_error: Exception | None = None
+            try:
+                if live_uploads.exists():
+                    shutil.rmtree(live_uploads)
+                if had_live_uploads and rollback_uploads.exists():
+                    shutil.copytree(rollback_uploads, live_uploads)
+            except Exception as exc:
+                upload_rollback_error = exc
+
+            database_rollback_error: Exception | None = None
             if info["database_engine"] == "postgresql" and db_backup and db_backup.exists():
                 args, env = pg_env(database_url)
                 try:
                     subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
-                except Exception as rollback_error:
-                    raise RuntimeError(
-                        "Restore failed and automatic PostgreSQL rollback also failed. Keep the API stopped and recover manually from the pre-restore dump."
-                    ) from rollback_error
+                except Exception as exc:
+                    database_rollback_error = exc
             elif info["database_engine"] != "postgresql" and db_backup and db_backup.exists():
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
-                shutil.copy2(db_backup, db_path)
+                try:
+                    _atomic_restore_copy(db_backup, db_path)
+                except Exception as exc:
+                    database_rollback_error = exc
+
+            if upload_rollback_error or database_rollback_error:
+                failed_parts = []
+                if upload_rollback_error: failed_parts.append("attachment-store rollback failed")
+                if database_rollback_error: failed_parts.append("database rollback failed")
+                raise RuntimeError(
+                    "Restore failed and " + " and ".join(failed_parts) +
+                    ". Keep the API stopped and recover manually from the preserved rollback data."
+                ) from (database_rollback_error or upload_rollback_error)
             raise restore_error
-        else:
-            shutil.rmtree(stage / "live_uploads_old", ignore_errors=True)
     print(f"Restore completed. Verified manifest created at {manifest.get('created_at')}.")
 
 
