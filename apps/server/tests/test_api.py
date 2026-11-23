@@ -1536,6 +1536,106 @@ def test_inventory_dispense_audit_requires_inventory_view_permission(client, adm
     assert any(row["entity_type"] == "inventory_dispense" for row in inventory_view.json())
 
 
+def test_vaccine_administration_dispenses_one_fefo_batch_and_preserves_lot(client, admin_headers):
+    item_response = client.post(
+        "/api/inventory/items", headers=admin_headers,
+        json={
+            "sku": "VAC-001", "name": "Rabies Vaccine", "category": "vaccine",
+            "stock_unit": "dose", "reorder_level": "1.000",
+        },
+    )
+    assert item_response.status_code == 200, item_response.text
+    item = item_response.json()
+    receipt = client.post(
+        "/api/inventory/receipts", headers=admin_headers,
+        json={
+            "supplier": "Vaccine Distributor", "paid": False,
+            "items": [
+                {"inventory_item_id": item["id"], "batch_number": "RAB-LATE", "expiry_date": "2027-11-30", "quantity": "10", "unit_cost": "20.00"},
+                {"inventory_item_id": item["id"], "batch_number": "RAB-EARLY", "expiry_date": "2027-03-30", "quantity": "2", "unit_cost": "22.00"},
+            ],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    owner = client.post(
+        "/api/owners", headers=admin_headers,
+        json={"full_name": "Vaccine Owner", "phone": "+201099900008"},
+    ).json()
+    pet = client.post(
+        f"/api/owners/{owner['id']}/pets", headers=admin_headers,
+        json={"name": "Vaccine Pet", "species": "Dog"},
+    ).json()
+
+    vaccination = client.post(
+        f"/api/pets/{pet['id']}/vaccinations",
+        headers=admin_headers,
+        json={
+            "vaccine_name": "Rabies", "administered_at": "2026-11-23T10:00:00+02:00",
+            "route": "subcutaneous", "inventory_item_id": item["id"], "dispense_quantity": "1.000",
+        },
+    )
+    assert vaccination.status_code == 200, vaccination.text
+    record = vaccination.json()
+    assert record["vaccine_name"] == "Rabies Vaccine"
+    assert record["lot_number"] == "RAB-EARLY"
+    assert record["batch_expiry"] == "2027-03-30"
+    assert record["dispensed_quantity"] == "1.000"
+    assert record["stock_allocations"][0]["batch_number"] == "RAB-EARLY"
+
+    remaining = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    balances = {row["batch_number"]: row["remaining_quantity"] for row in remaining}
+    assert balances == {"RAB-LATE": "10.000", "RAB-EARLY": "1.000"}
+    movements = client.get(f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers).json()
+    assert any(row["source_type"] == "vaccination" and row["source_id"] == record["id"] for row in movements)
+    deleted = client.delete(f"/api/vaccinations/{record['id']}", headers=admin_headers)
+    assert deleted.status_code == 409
+
+
+def test_vaccine_dose_is_not_split_across_multiple_batches(client, admin_headers):
+    item_response = client.post(
+        "/api/inventory/items", headers=admin_headers,
+        json={"sku": "VAC-002", "name": "Single Lot Vaccine", "category": "vaccine", "stock_unit": "dose"},
+    )
+    assert item_response.status_code == 200, item_response.text
+    item = item_response.json()
+    receipt = client.post(
+        "/api/inventory/receipts", headers=admin_headers,
+        json={
+            "supplier": "Small Lot Distributor", "paid": False,
+            "items": [
+                {"inventory_item_id": item["id"], "batch_number": "LOT-A", "expiry_date": "2027-03-30", "quantity": "0.500", "unit_cost": "10.00"},
+                {"inventory_item_id": item["id"], "batch_number": "LOT-B", "expiry_date": "2027-04-30", "quantity": "0.500", "unit_cost": "10.00"},
+            ],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    owner = client.post(
+        "/api/owners", headers=admin_headers,
+        json={"full_name": "No Split Owner", "phone": "+201099900009"},
+    ).json()
+    pet = client.post(
+        f"/api/owners/{owner['id']}/pets", headers=admin_headers,
+        json={"name": "No Split Pet", "species": "Cat"},
+    ).json()
+    vaccination = client.post(
+        f"/api/pets/{pet['id']}/vaccinations", headers=admin_headers,
+        json={
+            "vaccine_name": "Single Lot Vaccine", "administered_at": "2026-11-23T10:00:00+02:00",
+            "inventory_item_id": item["id"], "dispense_quantity": "1.000",
+        },
+    )
+    assert vaccination.status_code == 409
+    assert "No single non-expired vaccine batch" in vaccination.json()["detail"]
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    assert all(row["remaining_quantity"] == "0.500" for row in batches)
+
+
 def test_medication_and_vaccine_receipts_require_expiry_dates(client, admin_headers):
     item = _create_inventory_item(client, admin_headers, sku="MED-008", name="Expiry Required Drug")
     missing_expiry = client.post(
