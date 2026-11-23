@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -125,6 +126,56 @@ def test_production_backup_must_use_a_separate_filesystem(client, admin_headers,
     created = client.post("/api/backups", headers=admin_headers, json={"passphrase": "AValidBackupPassphrase"})
     assert created.status_code == 503
     assert list(backup_dir.iterdir()) == []
+
+
+def test_existing_backup_can_be_verified_from_read_only_destination(client, admin_headers, monkeypatch, tmp_path):
+    backup_dir = tmp_path / "read-only-backups"
+    backup_dir.mkdir()
+    data_dir = tmp_path / "clinic-data"
+    (data_dir / "uploads").mkdir(parents=True)
+    database_file = tmp_path / "clinic.sqlite"
+    _seed_sqlite(database_file, "read-only-check")
+    passphrase = "ReadOnlyBackupPassphrase"
+
+    backup = main.create_encrypted_backup(
+        backup_dir,
+        f"sqlite:///{database_file.as_posix()}",
+        data_dir,
+        passphrase,
+    )
+    monkeypatch.setattr(main, "BACKUP_DIR", backup_dir)
+    monkeypatch.setattr(main, "BACKUP_DIR_CONFIGURED", True)
+    monkeypatch.setattr(main, "DATABASE_URL", f"sqlite:///{database_file.as_posix()}")
+    monkeypatch.setattr(main, "DATA_DIR", data_dir)
+
+    real_access = os.access
+
+    def read_only_access(path, mode):
+        if Path(path) == backup_dir:
+            if mode & os.W_OK:
+                return False
+            if mode & os.R_OK:
+                return True
+        return real_access(path, mode)
+
+    monkeypatch.setattr(main.os, "access", read_only_access)
+
+    listed = client.get("/api/backups", headers=admin_headers)
+    assert listed.status_code == 200
+    assert listed.json()["directory_available"] is True
+    assert listed.json()["directory_writable"] is False
+    assert listed.json()["items"][0]["filename"] == backup.name
+
+    verified = client.post(
+        f"/api/backups/{backup.name}/verify",
+        headers=admin_headers,
+        json={"passphrase": passphrase},
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["valid"] is True
+
+    create = client.post("/api/backups", headers=admin_headers, json={"passphrase": passphrase})
+    assert create.status_code == 503
 
 
 def test_backup_api_fails_closed_when_external_destination_is_not_configured(client, admin_headers, monkeypatch, tmp_path):
