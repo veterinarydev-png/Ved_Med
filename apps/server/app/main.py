@@ -102,6 +102,8 @@ async def lifespan(application: FastAPI):
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
+                connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS stock_movements_no_update BEFORE UPDATE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
+                connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS stock_movements_no_delete BEFORE DELETE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
     if not BOOTSTRAP_TOKEN_FILE.exists():
         token = secrets.token_urlsafe(36)
         BOOTSTRAP_TOKEN_FILE.write_text(token, encoding="utf-8")
@@ -1135,6 +1137,7 @@ def set_opening_balance(
 
 @app.get("/api/inventory/items")
 def list_inventory_items(
+    request: Request,
     q: str = "",
     include_inactive: bool = False,
     user: User = Depends(require_permission("inventory.view")),
@@ -1170,7 +1173,7 @@ def list_inventory_items(
         item_id: (stock_quantity(Decimal(on_hand or 0)), stock_quantity(Decimal(available or 0)), stock_quantity(Decimal(expired or 0)))
         for item_id, on_hand, available, expired in totals
     }
-    log_event(db, request=Request(scope={"type":"http","headers":[],"client":None,"server":None,"method":"GET","path":"/api/inventory/items","query_string":b"","scheme":"http","http_version":"1.1","asgi":{"version":"3.0"}}), actor=user, action="VIEW_INVENTORY", entity_type="inventory_item")
+    log_event(db, request, user, "VIEW_INVENTORY", "inventory_item")
     db.commit()
     result = []
     for item in items:
@@ -1223,6 +1226,7 @@ def create_inventory_item(
 
 @app.get("/api/inventory/receipts")
 def list_inventory_receipts(
+    request: Request,
     limit: int = 100,
     user: User = Depends(require_permission("inventory.view")),
     db: Session = Depends(get_db),
@@ -1235,6 +1239,8 @@ def list_inventory_receipts(
         .order_by(InventoryReceipt.received_at.desc(), InventoryReceipt.id.desc())
         .limit(limit)
     ).all()
+    log_event(db, request, user, "VIEW_INVENTORY_RECEIPTS", "inventory_receipt")
+    db.commit()
     return [{
         "id": receipt.id, "receipt_code": receipt.receipt_code,
         "supplier": receipt.supplier, "reference": receipt.reference,
@@ -1251,6 +1257,9 @@ def create_inventory_receipt(
     user: User = Depends(require_permission("inventory.create")),
     db: Session = Depends(get_db),
 ):
+    if payload.paid and not user.is_admin and not _has_permission(db, user.id, "finance.create"):
+        request.state.denied_permission = "finance.create"
+        raise HTTPException(403, "Finance create permission is required to post a paid stock receipt")
     item_ids = sorted({line.inventory_item_id for line in payload.items})
     item_rows = db.scalars(
         select(InventoryItem).where(InventoryItem.id.in_(item_ids)).order_by(InventoryItem.id).with_for_update()
@@ -1340,7 +1349,7 @@ def pay_inventory_receipt(
     receipt_id: int,
     payload: InventoryReceiptPay,
     request: Request,
-    user: User = Depends(require_permission("finance.manage")),
+    user: User = Depends(require_permission("finance.create")),
     db: Session = Depends(get_db),
 ):
     receipt = db.scalar(select(InventoryReceipt).where(InventoryReceipt.id == receipt_id).with_for_update())
@@ -1377,6 +1386,7 @@ def pay_inventory_receipt(
 
 @app.get("/api/inventory/batches")
 def list_inventory_batches(
+    request: Request,
     item_id: int | None = None,
     expiring_within_days: int | None = None,
     include_depleted: bool = False,
@@ -1412,6 +1422,8 @@ def list_inventory_batches(
             InventoryBatch.id.asc(),
         ).limit(limit)
     ).all()
+    log_event(db, request, user, "VIEW_INVENTORY_BATCHES", "inventory_batch")
+    db.commit()
     return [{
         "id": batch.id, "item_id": item.id, "sku": item.sku, "item_name": item.name,
         "stock_unit": item.stock_unit, "receipt_id": receipt.id, "receipt_code": receipt.receipt_code,
@@ -1425,6 +1437,7 @@ def list_inventory_batches(
 
 @app.get("/api/inventory/movements")
 def list_stock_movements(
+    request: Request,
     item_id: int | None = None,
     limit: int = 200,
     user: User = Depends(require_permission("inventory.view")),
@@ -1442,6 +1455,8 @@ def list_stock_movements(
         .order_by(StockMovement.occurred_at.desc(), StockMovement.id.desc())
         .limit(limit)
     ).all()
+    log_event(db, request, user, "VIEW_STOCK_MOVEMENTS", "stock_movement")
+    db.commit()
     return [{
         "id": movement.id, "movement_code": movement.movement_code,
         "item_id": item.id, "item_name": item.name, "sku": item.sku,
@@ -2419,6 +2434,11 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "profile_photo": "attachments.view",
         "invoice": "finance.view",
         "expense": "expenses.view",
+        "inventory_item": "inventory.view",
+        "inventory_receipt": "inventory.view",
+        "inventory_batch": "inventory.view",
+        "inventory_adjustment": "inventory.view",
+        "stock_movement": "inventory.view",
         "cashbook": "finance.view",
         "clinic": "clinic.view",
         "user": "users.view",
