@@ -8,6 +8,7 @@ type EntryMode = 'payment' | 'refund' | null;
 export default function FinancePage({ canCreate, canPay, canRefund, canPrint, canCreateExpense, canSetOpeningBalance, clinicProfile }: {canCreate:boolean; canPay:boolean; canRefund:boolean; canPrint:boolean; canCreateExpense:boolean; canSetOpeningBalance:boolean; clinicProfile:ClinicProfile}) {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [cashbook, setCashbook] = useState<CashbookSnapshot | null>(null);
+  const [cashbookLoading, setCashbookLoading] = useState(true);
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [expenseDraft, setExpenseDraft] = useState({category:'rent',description:'',amount:'',method:'cash',vendor:'',reference:'',notes:''});
   const [openingOpen, setOpeningOpen] = useState(false);
@@ -37,7 +38,7 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
   },[creating,details,selected,entryMode,busy]);
 
   async function load() { setLoading(true); setError(''); try { setInvoices(await api.invoices()); } catch(e) { setError((e as Error).message); } finally { setLoading(false); } }
-  async function loadCashbook() { try { setCashbook(await api.cashbook()); } catch(e) { setError((e as Error).message); } }
+  async function loadCashbook() { setCashbookLoading(true); try { setCashbook(await api.cashbook()); } catch(e) { setError((e as Error).message); } finally { setCashbookLoading(false); } }
   async function refreshFinancialData() { await Promise.all([load(), loadCashbook()]); }
   useEffect(() => { void refreshFinancialData(); }, []);
   const total = useMemo(() => invoices.reduce((n,x)=>n+Number(x.total),0),[invoices]);
@@ -147,10 +148,10 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
         <div className="heading-actions">
           {canSetOpeningBalance && !cashbook?.summary.opening_balance_set && <button type="button" className="secondary" onClick={()=>setOpeningOpen(true)} disabled={busy}>＋ رصيد افتتاحي</button>}
           {canCreateExpense && <button type="button" className="primary" onClick={()=>setExpenseOpen(true)} disabled={busy}>＋ تسجيل مصروف</button>}
-          <button type="button" className="secondary" onClick={()=>void loadCashbook()} disabled={!cashbook}>تحديث الدفتر ↻</button>
+          <button type="button" className="secondary" onClick={()=>void loadCashbook()} disabled={cashbookLoading}>تحديث الدفتر ↻</button>
         </div>
       </div>
-      {!cashbook ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل دفتر الخزينة…</div> : <>
+      {!cashbook && cashbookLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل دفتر الخزينة…</div> : !cashbook ? <div className="notice error" role="alert">تعذر تحميل دفتر الخزينة. تحقق من اتصال الخادم ثم أعد المحاولة. <button type="button" className="text-button" onClick={()=>void loadCashbook()} disabled={cashbookLoading}>إعادة المحاولة</button></div> : <>
         <div className="stats-grid cashbook-summary">
           <div className="stat-card"><span>الرصيد الافتتاحي</span><strong>{moneyLabel(cashbook.summary.opening_balance)}</strong><small>يُسجل مرة واحدة ولا يُحسب كإيراد</small></div>
           <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>دفعات الفواتير فقط</small></div>
