@@ -68,7 +68,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     return days>=0 && days<=30;
   });
   const expired = batches.filter(batch=>batch.expired && Number(batch.remaining_quantity)>0);
-  const totalAvailable = items.reduce((sum,item)=>sum+Number(item.available_quantity),0);
+  const itemsWithAvailableStock = items.filter(item=>Number(item.available_quantity)>0).length;
 
   async function createItem(event:FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
@@ -158,7 +158,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="stat-card"><span>الأصناف تحت حد الطلب</span><strong className={lowStock.length?'danger-text':''}>{lowStock.length}</strong><small>حسب حد إعادة الطلب لكل صنف</small></div>
       <div className="stat-card"><span>دفعات قريبة الانتهاء</span><strong>{expiring.length}</strong><small>خلال 30 يومًا</small></div>
       <div className="stat-card"><span>دفعات منتهية وبها رصيد</span><strong className={expired.length?'danger-text':''}>{expired.length}</strong><small>مستبعدة من الصرف التلقائي</small></div>
-      <div className="stat-card"><span>إجمالي الكمية المتاحة</span><strong>{totalAvailable.toLocaleString('en-US',{maximumFractionDigits:3})}</strong><small>بوحدات الأصناف المختلفة؛ لا تجمعها كمقياس موحد</small></div>
+      <div className="stat-card"><span>أصناف متاحة للصرف</span><strong>{itemsWithAvailableStock}</strong><small>عدد الأصناف التي لديها كمية غير منتهية الصلاحية</small></div>
     </div>
 
     {lowStock.length>0 && <section className="panel"><div className="panel-heading"><div><h2>تنبيه إعادة الطلب</h2><p className="muted">الأصناف التي وصلت إلى حد إعادة الطلب أو انخفضت عنه.</p></div></div>
@@ -205,7 +205,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
         <div className="form-row"><label>التصنيف<select value={itemDraft.category} onChange={e=>setItemDraft(v=>({...v,category:e.target.value}))}><option value="medication">دواء</option><option value="vaccine">لقاح</option><option value="consumable">مستهلك طبي</option><option value="equipment">معدات</option></select></label><label>وحدة المخزون<input required maxLength={40} value={itemDraft.stock_unit} onChange={e=>setItemDraft(v=>({...v,stock_unit:e.target.value}))} placeholder="قرص / كبسولة / زجاجة"/></label></div>
         <label>المادة الفعالة (اختياري)<input value={itemDraft.active_ingredient} onChange={e=>setItemDraft(v=>({...v,active_ingredient:e.target.value}))}/></label>
         <div className="form-row"><label>الشكل الدوائي<input value={itemDraft.dosage_form} onChange={e=>setItemDraft(v=>({...v,dosage_form:e.target.value}))} placeholder="قرص / شراب / حقن"/></label><label>حد إعادة الطلب<input type="number" min="0" step="0.001" value={itemDraft.reorder_level} onChange={e=>setItemDraft(v=>({...v,reorder_level:e.target.value}))}/></label></div>
-        <label>سعر البيع الافتراضي (ج.م. - اختياري)<input type="number" min="0" step="0.01" value={itemDraft.default_sale_price} onChange={e=>setItemDraft(v=>({...v,default_sale_price:e.target.value}))}/></label>
+        <label>سعر البيع الافتراضي (ج.م. - اختياري)<input type="number" min="0" step="0.01" value={itemDraft.default_sale_price} onChange={e=>setItemDraft(v=>({...v,default_sale_price:e.target.value}))}/><small className="muted">للعرض المرجعي فقط حاليًا؛ لن يضاف تلقائيًا إلى الفاتورة.</small></label>
         <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ الصنف'}</button>
       </form>
     </section></div>}
