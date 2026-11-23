@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 import re
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -725,7 +726,7 @@ class InventoryReceiptCreate(BaseModel):
         keys = [(line.inventory_item_id, line.batch_number.casefold()) for line in self.items]
         if len(keys) != len(set(keys)):
             raise ValueError("A stock receipt cannot contain the same item/batch more than once")
-        received_date = self.received_at.date() if self.received_at else utc_today()
+        received_date = self.received_at.astimezone(ZoneInfo("Africa/Cairo")).date() if self.received_at else utc_today()
         if any(line.expiry_date and line.expiry_date < received_date for line in self.items):
             raise ValueError("Cannot receive an already expired batch")
         if self.paid and sum((line.quantity * line.unit_cost for line in self.items), Decimal("0")) <= 0:
@@ -734,7 +735,7 @@ class InventoryReceiptCreate(BaseModel):
 
 
 def utc_today():
-    return datetime.now().date()
+    return datetime.now(ZoneInfo("Africa/Cairo")).date()
 
 
 class InventoryReceiptPay(BaseModel):
