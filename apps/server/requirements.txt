@@ -9,3 +9,4 @@ argon2-cffi>=23.1,<26
 python-multipart>=0.0.9,<1
 cryptography>=43,<47
 Pillow>=11,<13
+tzdata>=2025.2
