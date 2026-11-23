@@ -486,6 +486,8 @@ class VaccinationIn(BaseModel):
     booster_at: datetime | None = None
     administered_by: str | None = Field(default=None, max_length=160)
     notes: str | None = Field(default=None, max_length=20000)
+    inventory_item_id: int | None = Field(default=None, ge=1)
+    dispense_quantity: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3)
 
     @field_validator("vaccine_name")
     @classmethod
@@ -509,6 +511,10 @@ class VaccinationIn(BaseModel):
             raise ValueError("Vaccine batch must not be expired on the administration date")
         if self.booster_at is not None and self.booster_at <= self.administered_at:
             raise ValueError("Booster date must be later than the administration date")
+        if self.inventory_item_id is None and self.dispense_quantity is not None:
+            raise ValueError("dispense_quantity requires inventory_item_id")
+        if self.inventory_item_id is not None and self.dispense_quantity is None:
+            raise ValueError("dispense_quantity is required when inventory_item_id is selected")
         return self
 
 
