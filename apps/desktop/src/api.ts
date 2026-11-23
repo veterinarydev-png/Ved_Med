@@ -84,9 +84,9 @@ export const api = {
   createInventoryItem: (body: {sku:string;name:string;category:string;active_ingredient?:string;dosage_form?:string;stock_unit:string;reorder_level:string;default_sale_price?:string}) =>
     request<InventoryItem>('/api/inventory/items',{method:'POST',body:JSON.stringify(body)}),
   createInventoryReceipt: (body: {supplier:string;reference?:string;paid:boolean;payment_method?:string;items:Array<{inventory_item_id:number;batch_number:string;expiry_date?:string;quantity:string;unit_cost:string}>}) =>
-    request<{id:number;receipt_code:string;status:string;total_cost:string;batches:Array<{batch_id:number;item_id:number;batch_number:string;quantity:string}>}>('/api/inventory/receipts',{method:'POST',body:JSON.stringify(body)}),
+    request<{id:number;receipt_code:string;status:string;total_cost:string;expense_code?:string|null;cashbook_entry_code?:string|null;batches:Array<{batch_id:number;item_id:number;batch_number:string;quantity:string}>}>('/api/inventory/receipts',{method:'POST',body:JSON.stringify(body)}),
   payInventoryReceipt: (id:number,payment_method:string,reference?:string) =>
-    request<{ok:boolean;receipt_id:number;status:string;cashbook_entry_code:string}>(`/api/inventory/receipts/${id}/pay`,{method:'POST',body:JSON.stringify({payment_method,reference})}),
+    request<{ok:boolean;receipt_id:number;status:string;expense_code:string;cashbook_entry_code:string}>(`/api/inventory/receipts/${id}/pay`,{method:'POST',body:JSON.stringify({payment_method,reference})}),
   adjustInventoryBatch: (id:number,body:{direction:'in'|'out';quantity:string;reason:string}) =>
     request<{id:number;batch_id:number;direction:string;quantity:string;remaining_quantity:string;movement_code:string}>(`/api/inventory/batches/${id}/adjustments`,{method:'POST',body:JSON.stringify(body)}),
 
