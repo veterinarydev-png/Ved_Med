@@ -25,7 +25,7 @@ PERMISSION_KEYS = [
     for module in (
         "owners", "pets", "medical_history", "visits", "vitals", "diagnoses",
         "prescriptions", "vaccinations", "diagnostics", "procedures",
-        "hospitalization", "followups", "attachments", "anesthesia", "finance", "expenses", "users",
+        "hospitalization", "followups", "attachments", "anesthesia", "finance", "expenses", "inventory", "users",
         "permissions", "audit", "backups", "reports", "clinic",
     )
     for action in ("view", "create", "edit", "delete", "export", "print", "manage")
