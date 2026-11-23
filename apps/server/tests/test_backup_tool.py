@@ -80,6 +80,35 @@ def test_atomic_restore_copy_preserves_destination_when_source_is_missing(tmp_pa
     assert list(tmp_path.glob(".clinic.sqlite.*.restore.tmp")) == []
 
 
+def test_sqlite_restore_refuses_busy_wal_without_touching_live_data(tmp_path):
+    database = tmp_path / "clinic.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE recovery_probe (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO recovery_probe(value) VALUES ('before')")
+    data_dir = tmp_path / "data"
+    uploads = data_dir / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "patient.txt").write_text("live attachment", encoding="utf-8")
+    destination = tmp_path / "backups"
+    destination.mkdir()
+    backup = create_backup(destination, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
+
+    reader = sqlite3.connect(database)
+    try:
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT value FROM recovery_probe").fetchone()[0] == "before"
+        with sqlite3.connect(database) as writer:
+            writer.execute("UPDATE recovery_probe SET value='after'")
+        with pytest.raises(RuntimeError, match="WAL checkpoint is busy"):
+            restore_backup(backup, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE, confirm=True)
+        assert (uploads / "patient.txt").read_text(encoding="utf-8") == "live attachment"
+    finally:
+        reader.close()
+
+    assert _read_value(database) == "after"
+
+
 def test_restore_requires_explicit_destructive_confirmation(tmp_path):
     with pytest.raises(RuntimeError, match="destructive"):
         restore_backup(tmp_path / "missing.vmbak", "sqlite:///missing.sqlite", tmp_path / "data", PASSPHRASE, confirm=False)
