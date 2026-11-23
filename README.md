@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
 
- >
+> **Release status:** Version 0.4.16 inventory (PR #3) is merged to `main` and passed 68 backend tests, fresh SQLite migration through `0009_inventory_stock`, TypeScript/Vite, Windows NSIS build, and automated install/launch/uninstall smoke testing. Version 0.4.17 is a backup-management candidate on `phase-2/backup-restore`; its new API, SQLite restore drill and Windows installer checks are still pending. The latest published installer remains [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). This is a development system, not a production-certified clinic deployment. Use dummy data until a PostgreSQL 17 restore drill, real LAN/multi-device operation, backup/recovery and controlled clinic-pilot acceptance gates pass.
 
 ## What is implemented
 
