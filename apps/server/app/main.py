@@ -796,6 +796,7 @@ def refund_payment(invoice_id: int, payload: RefundIn, request: Request, user: U
 
 @app.get("/api/finance/expenses")
 def list_expenses(
+    request: Request,
     from_date: date | None = None,
     to_date: date | None = None,
     limit: int = 200,
@@ -815,7 +816,7 @@ def list_expenses(
         select(Expense, User.full_name).outerjoin(User, User.id == Expense.created_by)
         .where(*filters).order_by(Expense.occurred_at.desc(), Expense.id.desc()).limit(limit)
     ).all()
-    log_event(db, Request(scope={"type": "http", "headers": [], "client": None, "server": None, "method": "GET", "path": "/api/finance/expenses", "query_string": b"", "scheme": "http", "http_version": "1.1", "asgi": {"version": "3.0"}}), user, "VIEW_EXPENSES", "expense")
+    log_event(db, request, user, "VIEW_EXPENSES", "expense")
     db.commit()
     return [{
         "id": item.id, "expense_code": item.expense_code, "category": item.category,
