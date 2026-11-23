@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import secrets
 import hashlib
+import json
 import os
+import tempfile
 from io import BytesIO
 import re
 import uuid
@@ -21,9 +23,10 @@ from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
 
 from .audit import append_audit, verify_audit_chain
+from .backup_tool import create_backup as create_encrypted_backup, decrypt_backup, sha256 as backup_sha256
 from .config import (
-    APP_ENV, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY, DEFAULT_USER_VIEW_PERMISSIONS,
-    PERMISSION_KEYS,
+    APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
+    DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
 )
 from .database import Base, engine, get_db
 from .models import (
@@ -35,7 +38,7 @@ from .models import (
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryReceiptCreate, InventoryReceiptPay,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryReceiptCreate, InventoryReceiptPay,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -45,7 +48,6 @@ from .security import (
     record_login_attempt, require_permission, token_digest, verify_password,
 )
 from .models import utcnow
-from .config import DATA_DIR
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
@@ -118,7 +120,7 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(
-    title="Vet med API", version="0.4.16", description="LAN-first veterinary clinic management API", lifespan=lifespan,
+    title="Vet med API", version="0.4.17", description="LAN-first veterinary clinic management API", lifespan=lifespan,
     docs_url=None if APP_ENV == "production" else "/docs",
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
@@ -272,6 +274,101 @@ def readiness():
     except Exception:
         raise HTTPException(503, "Vet med is not ready: database or local storage unavailable")
     return {"status": "ready", "service": "vetmed-api", "version": app.version, "database": "reachable", "storage": "writable"}
+
+
+_BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\\.vmbak\\Z")
+
+
+def _require_backup_storage() -> None:
+    # Never fall back to the application data disk when an external target is
+    # missing. A disconnected USB target must fail closed rather than silently
+    # creating a second copy on the same system disk.
+    if not BACKUP_DIR_CONFIGURED:
+        raise HTTPException(503, "Configure VETMED_BACKUP_DIR on the server before creating or verifying backups")
+    if not BACKUP_DIR.is_dir():
+        raise HTTPException(503, "The configured backup destination is unavailable. Check the server drive or network mount")
+    if not os.access(BACKUP_DIR, os.W_OK):
+        raise HTTPException(503, "The configured backup destination is not writable")
+
+
+@app.get("/api/backups")
+def list_backups(user: User = Depends(require_permission("backups.view"))):
+    configured = BACKUP_DIR_CONFIGURED
+    available = configured and BACKUP_DIR.is_dir() and os.access(BACKUP_DIR, os.R_OK)
+    items = []
+    if available:
+        for path in BACKUP_DIR.glob("VetMed_*.vmbak"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            stat = path.stat()
+            items.append({
+                "filename": path.name,
+                "size_bytes": stat.st_size,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc),
+            })
+        items.sort(key=lambda item: item["modified_at"], reverse=True)
+    return {
+        "configured": configured,
+        "destination": str(BACKUP_DIR) if configured else None,
+        "directory_available": available,
+        "items": items,
+    }
+
+
+@app.post("/api/backups")
+def create_backup_route(
+    payload: BackupPassphraseIn,
+    request: Request,
+    user: User = Depends(require_permission("backups.create")),
+    db: Session = Depends(get_db),
+):
+    _require_backup_storage()
+    try:
+        output = create_encrypted_backup(BACKUP_DIR, DATABASE_URL, DATA_DIR, payload.passphrase)
+    except Exception as exc:
+        log_event(db, request, user, "BACKUP_CREATE_FAILED", "backup", new_value={"error_type": type(exc).__name__})
+        db.commit()
+        raise HTTPException(503, "Backup creation failed. Check the server configuration and keep the clinic database unchanged") from exc
+    details = {"size_bytes": output.stat().st_size, "sha256": backup_sha256(output)}
+    log_event(db, request, user, "BACKUP_CREATE", "backup", output.name, new_value=details)
+    db.commit()
+    return {"filename": output.name, **details, "modified_at": datetime.fromtimestamp(output.stat().st_mtime, timezone.utc)}
+
+
+@app.post("/api/backups/{filename}/verify")
+def verify_backup_route(
+    filename: str,
+    payload: BackupPassphraseIn,
+    request: Request,
+    user: User = Depends(require_permission("backups.verify")),
+    db: Session = Depends(get_db),
+):
+    _require_backup_storage()
+    if not _BACKUP_FILENAME_PATTERN.fullmatch(filename):
+        raise HTTPException(422, "Invalid backup filename")
+    path = BACKUP_DIR / filename
+    if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
+        raise HTTPException(404, "Backup file not found")
+    try:
+        with tempfile.TemporaryDirectory(prefix="vetmed-verify-") as temp:
+            manifest = decrypt_backup(path, payload.passphrase, Path(temp))
+            info_path = Path(temp) / "payload" / "backup-info.json"
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+        result = {
+            "valid": True,
+            "created_at": manifest.get("created_at"),
+            "file_count": len(manifest.get("files", [])),
+            "database_engine": info.get("database_engine"),
+            "size_bytes": path.stat().st_size,
+            "sha256": backup_sha256(path),
+        }
+    except Exception as exc:
+        log_event(db, request, user, "BACKUP_VERIFY_FAILED", "backup", filename, new_value={"error_type": type(exc).__name__})
+        db.commit()
+        raise HTTPException(422, "Backup verification failed. Check the passphrase and file integrity") from exc
+    log_event(db, request, user, "BACKUP_VERIFY", "backup", filename, new_value={"sha256": result["sha256"], "file_count": result["file_count"]})
+    db.commit()
+    return result
 
 
 def _lock_clinic_profile_for_invoice_snapshot(db: Session) -> None:
@@ -2649,6 +2746,7 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "inventory_adjustment": "inventory.view",
         "stock_movement": "inventory.view",
         "inventory_dispense": "inventory.view",
+        "backup": "backups.view",
         "cashbook": "finance.view",
         "clinic": "clinic.view",
         "user": "users.view",
