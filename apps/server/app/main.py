@@ -661,12 +661,100 @@ def add_diagnosis(visit_id: int, payload: DiagnosisIn, request: Request, user: U
 @app.post("/api/visits/{visit_id}/prescriptions")
 def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, user: User = Depends(require_permission("prescriptions.create")), db: Session = Depends(get_db)):
     ensure_visit_scope(db, user, visit_id)
-    row = Prescription(visit_id=visit_id, **payload.model_dump())
+    inventory_item = None
+    batches = []
+    requested_quantity = payload.dispense_quantity
+
+    if payload.inventory_item_id is not None:
+        if not user.is_admin and not _has_permission(db, user.id, "inventory.create"):
+            request.state.denied_permission = "inventory.create"
+            raise HTTPException(403, "Inventory create permission is required to dispense stock")
+        inventory_item = db.scalar(
+            select(InventoryItem).where(
+                InventoryItem.id == payload.inventory_item_id,
+                InventoryItem.is_active.is_(True),
+            ).with_for_update()
+        )
+        if not inventory_item:
+            raise HTTPException(404, "Active inventory item not found")
+
+        today = clinic_today()
+        batches = db.scalars(
+            select(InventoryBatch)
+            .where(
+                InventoryBatch.item_id == inventory_item.id,
+                InventoryBatch.remaining_quantity > 0,
+                or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today),
+            )
+            .order_by(
+                case((InventoryBatch.expiry_date.is_(None), 1), else_=0),
+                InventoryBatch.expiry_date.asc(),
+                InventoryBatch.received_at.asc(),
+                InventoryBatch.id.asc(),
+            )
+            .with_for_update()
+        ).all()
+        available = sum((stock_quantity(Decimal(batch.remaining_quantity)) for batch in batches), Decimal("0.000"))
+        if requested_quantity is None or available < requested_quantity:
+            raise HTTPException(
+                409,
+                f"Insufficient non-expired stock for {inventory_item.name}: "
+                f"requested {requested_quantity or '—'} {inventory_item.stock_unit}, available {available} {inventory_item.stock_unit}",
+            )
+
+    prescription_data = payload.model_dump(exclude={"inventory_item_id", "dispense_quantity"})
+    if inventory_item:
+        prescription_data["medication_name"] = inventory_item.name
+        prescription_data["active_ingredient"] = inventory_item.active_ingredient or payload.active_ingredient
+    row = Prescription(
+        visit_id=visit_id,
+        inventory_item_id=inventory_item.id if inventory_item else None,
+        dispensed_quantity=requested_quantity if inventory_item else None,
+        **prescription_data,
+    )
     db.add(row)
     db.flush()
-    log_event(db, request, user, "CREATE", "prescription", row.id, new_value=payload.model_dump())
+
+    allocations = []
+    if inventory_item and requested_quantity is not None:
+        left = requested_quantity
+        for batch in batches:
+            if left <= 0:
+                break
+            available_in_batch = stock_quantity(Decimal(batch.remaining_quantity))
+            taken = min(available_in_batch, left)
+            if taken <= 0:
+                continue
+            batch.remaining_quantity = stock_quantity(available_in_batch - taken)
+            movement = _create_stock_movement(
+                db, item_id=inventory_item.id, batch_id=batch.id,
+                source_type="prescription", source_id=row.id, direction="out",
+                quantity=taken, unit_cost=Decimal(batch.unit_cost),
+                reason=f"Dispensed for prescription #{row.id}", created_by=user.id,
+            )
+            allocations.append({
+                "batch_id": batch.id, "batch_number": batch.batch_number,
+                "quantity": str(taken), "movement_code": movement.movement_code,
+            })
+            left = stock_quantity(left - taken)
+
+    log_event(
+        db, request, user, "CREATE", "prescription", row.id,
+        new_value={
+            **prescription_data,
+            "inventory_item_id": inventory_item.id if inventory_item else None,
+            "dispensed_quantity": str(requested_quantity) if inventory_item else None,
+            "stock_allocations": allocations,
+        },
+    )
     db.commit()
-    return {"id": row.id, **payload.model_dump()}
+    return {
+        "id": row.id, **prescription_data,
+        "inventory_item_id": inventory_item.id if inventory_item else None,
+        "dispensed_quantity": str(requested_quantity) if inventory_item else None,
+        "stock_unit": inventory_item.stock_unit if inventory_item else None,
+        "stock_allocations": allocations,
+    }
 
 
 @app.post("/api/pets/{pet_id}/vaccinations")
@@ -1043,6 +1131,378 @@ def set_opening_balance(
         db.rollback()
         raise HTTPException(409, "Opening balance has already been recorded; use an audited adjustment entry instead") from exc
     return {"entry_id": entry.id, "entry_code": entry.entry_code, "direction": entry.direction, "amount": str(amount), "currency": CURRENCY}
+
+
+@app.get("/api/inventory/items")
+def list_inventory_items(
+    q: str = "",
+    include_inactive: bool = False,
+    user: User = Depends(require_permission("inventory.view")),
+    db: Session = Depends(get_db),
+):
+    today = clinic_today()
+    filters = []
+    if not include_inactive:
+        filters.append(InventoryItem.is_active.is_(True))
+    query = q.strip()
+    if query:
+        pattern = f"%{query}%"
+        filters.append(or_(
+            InventoryItem.name.ilike(pattern),
+            InventoryItem.sku.ilike(pattern),
+            InventoryItem.active_ingredient.ilike(pattern),
+        ))
+    items = db.scalars(select(InventoryItem).where(*filters).order_by(InventoryItem.name.asc()).limit(500)).all()
+    totals = db.execute(
+        select(
+            InventoryBatch.item_id,
+            func.coalesce(func.sum(InventoryBatch.remaining_quantity), 0),
+            func.coalesce(func.sum(case((
+                or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today),
+                InventoryBatch.remaining_quantity,
+            ), else_=0)), 0),
+            func.coalesce(func.sum(case((
+                InventoryBatch.expiry_date < today, InventoryBatch.remaining_quantity,
+            ), else_=0)), 0),
+        ).group_by(InventoryBatch.item_id)
+    ).all()
+    by_item = {
+        item_id: (stock_quantity(Decimal(on_hand or 0)), stock_quantity(Decimal(available or 0)), stock_quantity(Decimal(expired or 0)))
+        for item_id, on_hand, available, expired in totals
+    }
+    log_event(db, request=Request(scope={"type":"http","headers":[],"client":None,"server":None,"method":"GET","path":"/api/inventory/items","query_string":b"","scheme":"http","http_version":"1.1","asgi":{"version":"3.0"}}), actor=user, action="VIEW_INVENTORY", entity_type="inventory_item")
+    db.commit()
+    result = []
+    for item in items:
+        on_hand, available, expired = by_item.get(item.id, (Decimal("0.000"), Decimal("0.000"), Decimal("0.000")))
+        result.append({
+            "id": item.id, "sku": item.sku, "name": item.name, "category": item.category,
+            "active_ingredient": item.active_ingredient, "dosage_form": item.dosage_form,
+            "stock_unit": item.stock_unit, "reorder_level": str(item.reorder_level),
+            "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
+            "is_active": item.is_active, "on_hand": str(on_hand),
+            "available_quantity": str(available), "expired_quantity": str(expired),
+            "low_stock": available <= Decimal(item.reorder_level),
+        })
+    return result
+
+
+@app.post("/api/inventory/items")
+def create_inventory_item(
+    payload: InventoryItemCreate,
+    request: Request,
+    user: User = Depends(require_permission("inventory.create")),
+    db: Session = Depends(get_db),
+):
+    item = InventoryItem(
+        sku=payload.sku, name=payload.name, category=payload.category,
+        active_ingredient=payload.active_ingredient, dosage_form=payload.dosage_form,
+        stock_unit=payload.stock_unit, reorder_level=payload.reorder_level,
+        default_sale_price=payload.default_sale_price, created_by=user.id,
+    )
+    db.add(item)
+    try:
+        db.flush()
+        log_event(
+            db, request, user, "INVENTORY_ITEM_CREATE", "inventory_item", item.id,
+            new_value={"sku": item.sku, "name": item.name, "category": item.category, "stock_unit": item.stock_unit},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "SKU already exists or inventory item conflicts with a database constraint") from exc
+    return {
+        "id": item.id, "sku": item.sku, "name": item.name, "category": item.category,
+        "active_ingredient": item.active_ingredient, "dosage_form": item.dosage_form,
+        "stock_unit": item.stock_unit, "reorder_level": str(item.reorder_level),
+        "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
+        "is_active": item.is_active, "on_hand": "0.000", "available_quantity": "0.000",
+        "expired_quantity": "0.000", "low_stock": Decimal("0") <= Decimal(item.reorder_level),
+    }
+
+
+@app.get("/api/inventory/receipts")
+def list_inventory_receipts(
+    limit: int = 100,
+    user: User = Depends(require_permission("inventory.view")),
+    db: Session = Depends(get_db),
+):
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    rows = db.execute(
+        select(InventoryReceipt, User.full_name)
+        .join(User, User.id == InventoryReceipt.created_by)
+        .order_by(InventoryReceipt.received_at.desc(), InventoryReceipt.id.desc())
+        .limit(limit)
+    ).all()
+    return [{
+        "id": receipt.id, "receipt_code": receipt.receipt_code,
+        "supplier": receipt.supplier, "reference": receipt.reference,
+        "status": receipt.status, "total_cost": str(receipt.total_cost),
+        "payment_method": receipt.payment_method, "received_at": receipt.received_at,
+        "paid_at": receipt.paid_at, "created_by_name": actor_name,
+    } for receipt, actor_name in rows]
+
+
+@app.post("/api/inventory/receipts")
+def create_inventory_receipt(
+    payload: InventoryReceiptCreate,
+    request: Request,
+    user: User = Depends(require_permission("inventory.create")),
+    db: Session = Depends(get_db),
+):
+    item_ids = sorted({line.inventory_item_id for line in payload.items})
+    item_rows = db.scalars(
+        select(InventoryItem).where(InventoryItem.id.in_(item_ids)).order_by(InventoryItem.id).with_for_update()
+    ).all()
+    items_by_id = {item.id: item for item in item_rows}
+    if len(items_by_id) != len(item_ids) or any(not item.is_active for item in item_rows):
+        raise HTTPException(422, "Every receipt line must reference an active inventory item")
+
+    for line in payload.items:
+        exists = db.scalar(
+            select(InventoryBatch.id).where(
+                InventoryBatch.item_id == line.inventory_item_id,
+                InventoryBatch.batch_number == line.batch_number,
+            ).limit(1)
+        )
+        if exists:
+            raise HTTPException(409, f"Batch {line.batch_number} already exists for {items_by_id[line.inventory_item_id].name}")
+
+    total_cost = money(sum((line.quantity * line.unit_cost for line in payload.items), Decimal("0.00")))
+    received_at = payload.received_at or utcnow()
+    receipt = InventoryReceipt(
+        receipt_code=f"RCV-{uuid.uuid4().hex[:12].upper()}",
+        supplier=payload.supplier, reference=payload.reference,
+        status="paid" if payload.paid else "unpaid",
+        total_cost=total_cost, payment_method=payload.payment_method if payload.paid else None,
+        received_at=received_at, paid_at=utcnow() if payload.paid else None,
+        created_by=user.id,
+    )
+    db.add(receipt)
+    db.flush()
+
+    created_batches = []
+    for line in payload.items:
+        item = items_by_id[line.inventory_item_id]
+        batch = InventoryBatch(
+            item_id=item.id, receipt_id=receipt.id, batch_number=line.batch_number,
+            expiry_date=line.expiry_date, received_quantity=stock_quantity(line.quantity),
+            remaining_quantity=stock_quantity(line.quantity), unit_cost=money(line.unit_cost),
+            received_at=received_at, created_by=user.id,
+        )
+        db.add(batch)
+        db.flush()
+        movement = _create_stock_movement(
+            db, item_id=item.id, batch_id=batch.id, source_type="receipt",
+            source_id=receipt.id, direction="in", quantity=line.quantity,
+            unit_cost=line.unit_cost, reason=f"Stock receipt {receipt.receipt_code} from {receipt.supplier}",
+            created_by=user.id, occurred_at=received_at,
+        )
+        created_batches.append({
+            "batch_id": batch.id, "item_id": item.id, "sku": item.sku,
+            "batch_number": batch.batch_number, "quantity": str(batch.remaining_quantity),
+            "movement_code": movement.movement_code,
+        })
+
+    cashbook_entry = None
+    if payload.paid:
+        cashbook_entry = _create_cashbook_entry(
+            db, direction="expense", source_type="inventory_purchase", source_id=receipt.id,
+            category="inventory_purchase", description=f"Stock purchase from {receipt.supplier}",
+            amount=total_cost, method=payload.payment_method or "cash",
+            reference=payload.reference, occurred_at=receipt.paid_at or utcnow(), created_by=user.id,
+        )
+    log_event(
+        db, request, user, "INVENTORY_RECEIPT_CREATE", "inventory_receipt", receipt.id,
+        new_value={
+            "receipt_code": receipt.receipt_code, "supplier": receipt.supplier,
+            "status": receipt.status, "total_cost": str(total_cost),
+            "batch_ids": [row["batch_id"] for row in created_batches],
+            "cashbook_entry_code": cashbook_entry.entry_code if cashbook_entry else None,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Stock receipt conflicts with an existing batch or financial entry") from exc
+    return {
+        "id": receipt.id, "receipt_code": receipt.receipt_code, "supplier": receipt.supplier,
+        "status": receipt.status, "total_cost": str(total_cost), "currency": CURRENCY,
+        "batches": created_batches,
+        "cashbook_entry_code": cashbook_entry.entry_code if cashbook_entry else None,
+    }
+
+
+@app.post("/api/inventory/receipts/{receipt_id}/pay")
+def pay_inventory_receipt(
+    receipt_id: int,
+    payload: InventoryReceiptPay,
+    request: Request,
+    user: User = Depends(require_permission("finance.manage")),
+    db: Session = Depends(get_db),
+):
+    receipt = db.scalar(select(InventoryReceipt).where(InventoryReceipt.id == receipt_id).with_for_update())
+    if not receipt:
+        raise HTTPException(404, "Inventory receipt not found")
+    if receipt.status == "paid":
+        raise HTTPException(409, "Inventory receipt has already been paid")
+    if Decimal(receipt.total_cost) <= 0:
+        raise HTTPException(409, "A zero-value stock receipt cannot create a cashbook payment")
+    receipt.status = "paid"
+    receipt.payment_method = payload.payment_method
+    receipt.paid_at = utcnow()
+    entry = _create_cashbook_entry(
+        db, direction="expense", source_type="inventory_purchase", source_id=receipt.id,
+        category="inventory_purchase", description=f"Stock purchase from {receipt.supplier}",
+        amount=Decimal(receipt.total_cost), method=payload.payment_method,
+        reference=payload.reference or receipt.reference,
+        occurred_at=receipt.paid_at, created_by=user.id,
+    )
+    log_event(
+        db, request, user, "INVENTORY_RECEIPT_PAID", "inventory_receipt", receipt.id,
+        old_value={"status": "unpaid"}, new_value={
+            "status": "paid", "payment_method": payload.payment_method,
+            "cashbook_entry_code": entry.entry_code, "amount": str(receipt.total_cost),
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Inventory receipt payment was already recorded") from exc
+    return {"ok": True, "receipt_id": receipt.id, "status": receipt.status, "cashbook_entry_code": entry.entry_code}
+
+
+@app.get("/api/inventory/batches")
+def list_inventory_batches(
+    item_id: int | None = None,
+    expiring_within_days: int | None = None,
+    include_depleted: bool = False,
+    limit: int = 300,
+    user: User = Depends(require_permission("inventory.view")),
+    db: Session = Depends(get_db),
+):
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    if expiring_within_days is not None and not 0 <= expiring_within_days <= 365:
+        raise HTTPException(422, "expiring_within_days must be between 0 and 365")
+    today = clinic_today()
+    filters = []
+    if item_id is not None:
+        filters.append(InventoryBatch.item_id == item_id)
+    if not include_depleted:
+        filters.append(InventoryBatch.remaining_quantity > 0)
+    if expiring_within_days is not None:
+        filters.extend([
+            InventoryBatch.expiry_date.is_not(None),
+            InventoryBatch.expiry_date >= today,
+            InventoryBatch.expiry_date <= today + timedelta(days=expiring_within_days),
+        ])
+    rows = db.execute(
+        select(InventoryBatch, InventoryItem, InventoryReceipt)
+        .join(InventoryItem, InventoryItem.id == InventoryBatch.item_id)
+        .join(InventoryReceipt, InventoryReceipt.id == InventoryBatch.receipt_id)
+        .where(*filters)
+        .order_by(
+            case((InventoryBatch.expiry_date.is_(None), 1), else_=0),
+            InventoryBatch.expiry_date.asc(),
+            InventoryBatch.received_at.asc(),
+            InventoryBatch.id.asc(),
+        ).limit(limit)
+    ).all()
+    return [{
+        "id": batch.id, "item_id": item.id, "sku": item.sku, "item_name": item.name,
+        "stock_unit": item.stock_unit, "receipt_id": receipt.id, "receipt_code": receipt.receipt_code,
+        "supplier": receipt.supplier, "batch_number": batch.batch_number,
+        "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
+        "received_quantity": str(batch.received_quantity), "remaining_quantity": str(batch.remaining_quantity),
+        "unit_cost": str(batch.unit_cost), "received_at": batch.received_at,
+        "expired": bool(batch.expiry_date and batch.expiry_date < today),
+    } for batch, item, receipt in rows]
+
+
+@app.get("/api/inventory/movements")
+def list_stock_movements(
+    item_id: int | None = None,
+    limit: int = 200,
+    user: User = Depends(require_permission("inventory.view")),
+    db: Session = Depends(get_db),
+):
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    filters = [StockMovement.item_id == item_id] if item_id is not None else []
+    rows = db.execute(
+        select(StockMovement, InventoryItem, InventoryBatch, User.full_name)
+        .join(InventoryItem, InventoryItem.id == StockMovement.item_id)
+        .join(InventoryBatch, InventoryBatch.id == StockMovement.batch_id)
+        .join(User, User.id == StockMovement.created_by)
+        .where(*filters)
+        .order_by(StockMovement.occurred_at.desc(), StockMovement.id.desc())
+        .limit(limit)
+    ).all()
+    return [{
+        "id": movement.id, "movement_code": movement.movement_code,
+        "item_id": item.id, "item_name": item.name, "sku": item.sku,
+        "batch_id": batch.id, "batch_number": batch.batch_number,
+        "source_type": movement.source_type, "source_id": movement.source_id,
+        "direction": movement.direction, "quantity": str(movement.quantity),
+        "unit_cost": str(movement.unit_cost), "reason": movement.reason,
+        "occurred_at": movement.occurred_at, "created_by_name": actor_name,
+    } for movement, item, batch, actor_name in rows]
+
+
+@app.post("/api/inventory/batches/{batch_id}/adjustments")
+def adjust_inventory_batch(
+    batch_id: int,
+    payload: InventoryAdjustmentCreate,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    batch = db.scalar(select(InventoryBatch).where(InventoryBatch.id == batch_id).with_for_update())
+    if not batch:
+        raise HTTPException(404, "Inventory batch not found")
+    quantity = stock_quantity(payload.quantity)
+    remaining = stock_quantity(Decimal(batch.remaining_quantity))
+    received = stock_quantity(Decimal(batch.received_quantity))
+    if payload.direction == "out" and quantity > remaining:
+        raise HTTPException(409, f"Adjustment exceeds remaining batch stock ({remaining})")
+    if payload.direction == "in" and batch.expiry_date and batch.expiry_date < clinic_today():
+        raise HTTPException(409, "Expired stock cannot be added back; receive a new valid batch instead")
+
+    adjustment = InventoryAdjustment(
+        batch_id=batch.id, direction=payload.direction, quantity=quantity,
+        reason=payload.reason, created_by=user.id,
+    )
+    db.add(adjustment)
+    db.flush()
+    if payload.direction == "in":
+        batch.received_quantity = stock_quantity(received + quantity)
+        batch.remaining_quantity = stock_quantity(remaining + quantity)
+    else:
+        batch.remaining_quantity = stock_quantity(remaining - quantity)
+
+    movement = _create_stock_movement(
+        db, item_id=batch.item_id, batch_id=batch.id, source_type="adjustment",
+        source_id=adjustment.id, direction=payload.direction, quantity=quantity,
+        unit_cost=Decimal(batch.unit_cost), reason=payload.reason, created_by=user.id,
+        occurred_at=adjustment.occurred_at,
+    )
+    log_event(
+        db, request, user, "INVENTORY_ADJUSTMENT", "inventory_adjustment", adjustment.id,
+        new_value={
+            "batch_id": batch.id, "direction": payload.direction, "quantity": str(quantity),
+            "reason": payload.reason, "movement_code": movement.movement_code,
+        },
+    )
+    db.commit()
+    return {
+        "id": adjustment.id, "batch_id": batch.id, "direction": payload.direction,
+        "quantity": str(quantity), "remaining_quantity": str(batch.remaining_quantity),
+        "movement_code": movement.movement_code,
+    }
 
 
 @app.put("/api/owners/{owner_id}")
