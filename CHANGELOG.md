@@ -3,8 +3,8 @@
 - Added a permission-gated Arabic backup workspace to create encrypted database + attachment backups, list backup files and verify their passphrase, manifest and SHA-256 integrity.
 - Added explicit server-side backup destination configuration via `VETMED_BACKUP_DIR`; production requires a separate filesystem and backup creation fails closed when the configured drive/folder is missing instead of silently falling back to the application disk.
 - Added API audit events for backup creation and verification, with separate `backups.view/create/verify` permissions.
-- Strengthened restore preflight: SQLite `PRAGMA integrity_check` and PostgreSQL `pg_restore --list` run before replacing live files; SQLite DB replacement is atomic, attachment rollback staging is safe across volumes, and PostgreSQL restore/rollback stop on first error and report failed automatic rollback explicitly.
-- Added encrypted backup, API permission (including the separate `backups.verify` permission), wrong-passphrase, path-traversal, same-volume rejection and SQLite database + attachment restore-drill tests.
+- Strengthened restore preflight: SQLite `PRAGMA integrity_check` and PostgreSQL `pg_restore --list` run before replacing live files; SQLite WAL is checkpointed and DB replacement is atomic; attachment rollback staging is safe across volumes; PostgreSQL restore/rollback stop on first error. If an automatic rollback fails, the tool attempts to preserve an encrypted pre-restore recovery archive with the database and attachments.
+- Added encrypted backup, API permission (including separate `backups.verify`), wrong-passphrase, path-traversal, same-volume rejection, read-only verification, SQLite database + attachment restore-drill and encrypted rollback-recovery failure tests.
 - Updated the Windows API Task Scheduler installer to prepare the external backup folder for the LocalSystem service account and resolve relative backup paths consistently.
 - Kept production restore as an offline maintenance operation requiring the API to be stopped; no destructive in-session restore endpoint is exposed.
 - Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.17`.
