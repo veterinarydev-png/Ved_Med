@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import case, func, or_, select, text as sql_text
+from sqlalchemy import and_, case, func, or_, select, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
@@ -689,7 +689,8 @@ def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, u
             .where(
                 InventoryBatch.item_id == inventory_item.id,
                 InventoryBatch.remaining_quantity > 0,
-                or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today),
+                InventoryBatch.expiry_date.is_not(None),
+                InventoryBatch.expiry_date >= today,
             )
             .order_by(
                 case((InventoryBatch.expiry_date.is_(None), 1), else_=0),
@@ -1270,28 +1271,50 @@ def list_inventory_items(
             InventoryItem.active_ingredient.ilike(pattern),
         ))
     items = db.scalars(select(InventoryItem).where(*filters).order_by(InventoryItem.name.asc()).limit(500)).all()
+    available_condition = or_(
+        and_(
+            InventoryItem.category.in_(("medication", "vaccine")),
+            InventoryBatch.expiry_date.is_not(None),
+            InventoryBatch.expiry_date >= today,
+        ),
+        and_(
+            InventoryItem.category.not_in(("medication", "vaccine")),
+            or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today),
+        ),
+    )
+    unverified_condition = and_(
+        InventoryItem.category.in_(("medication", "vaccine")),
+        InventoryBatch.expiry_date.is_(None),
+    )
     totals = db.execute(
         select(
             InventoryBatch.item_id,
             func.coalesce(func.sum(InventoryBatch.remaining_quantity), 0),
-            func.coalesce(func.sum(case((
-                or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today),
-                InventoryBatch.remaining_quantity,
-            ), else_=0)), 0),
+            func.coalesce(func.sum(case((available_condition, InventoryBatch.remaining_quantity), else_=0)), 0),
             func.coalesce(func.sum(case((
                 InventoryBatch.expiry_date < today, InventoryBatch.remaining_quantity,
             ), else_=0)), 0),
-        ).group_by(InventoryBatch.item_id)
+            func.coalesce(func.sum(case((unverified_condition, InventoryBatch.remaining_quantity), else_=0)), 0),
+        )
+        .join(InventoryItem, InventoryItem.id == InventoryBatch.item_id)
+        .group_by(InventoryBatch.item_id)
     ).all()
     by_item = {
-        item_id: (stock_quantity(Decimal(on_hand or 0)), stock_quantity(Decimal(available or 0)), stock_quantity(Decimal(expired or 0)))
-        for item_id, on_hand, available, expired in totals
+        item_id: (
+            stock_quantity(Decimal(on_hand or 0)),
+            stock_quantity(Decimal(available or 0)),
+            stock_quantity(Decimal(expired or 0)),
+            stock_quantity(Decimal(unverified or 0)),
+        )
+        for item_id, on_hand, available, expired, unverified in totals
     }
     log_event(db, request, user, "VIEW_INVENTORY", "inventory_item")
     db.commit()
     result = []
     for item in items:
-        on_hand, available, expired = by_item.get(item.id, (Decimal("0.000"), Decimal("0.000"), Decimal("0.000")))
+        on_hand, available, expired, unverified = by_item.get(
+            item.id, (Decimal("0.000"), Decimal("0.000"), Decimal("0.000"), Decimal("0.000"))
+        )
         result.append({
             "id": item.id, "sku": item.sku, "name": item.name, "category": item.category,
             "active_ingredient": item.active_ingredient, "dosage_form": item.dosage_form,
@@ -1299,6 +1322,7 @@ def list_inventory_items(
             "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
             "is_active": item.is_active, "on_hand": str(on_hand),
             "available_quantity": str(available), "expired_quantity": str(expired),
+            "unverified_quantity": str(unverified),
             "low_stock": available <= Decimal(item.reorder_level),
         })
     return result
@@ -1334,7 +1358,8 @@ def create_inventory_item(
         "stock_unit": item.stock_unit, "reorder_level": str(item.reorder_level),
         "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
         "is_active": item.is_active, "on_hand": "0.000", "available_quantity": "0.000",
-        "expired_quantity": "0.000", "low_stock": Decimal("0") <= Decimal(item.reorder_level),
+        "expired_quantity": "0.000", "unverified_quantity": "0.000",
+        "low_stock": Decimal("0") <= Decimal(item.reorder_level),
     }
 
 
