@@ -2203,6 +2203,13 @@ def update_prescription(prescription_id: int, payload: PrescriptionIn, request: 
     row = db.get(Prescription, prescription_id)
     if not row: raise HTTPException(404, "Prescription not found")
     ensure_visit_scope(db, user, row.visit_id)
+    if row.inventory_item_id is not None:
+        changes = payload.model_dump(exclude_unset=True)
+        if (
+            ("inventory_item_id" in changes and changes["inventory_item_id"] != row.inventory_item_id)
+            or ("dispense_quantity" in changes and changes["dispense_quantity"] != row.dispensed_quantity)
+        ):
+            raise HTTPException(409, "A dispensed prescription's stock allocation is immutable; record a documented stock adjustment instead")
     _update_record_fields(db, request, user, row, "prescription", payload.model_dump(exclude_unset=True))
     return {"ok": True, "prescription_id": row.id}
 
@@ -2212,6 +2219,8 @@ def delete_prescription(prescription_id: int, request: Request, user: User = Dep
     row = db.get(Prescription, prescription_id)
     if not row: raise HTTPException(404, "Prescription not found")
     ensure_visit_scope(db, user, row.visit_id)
+    if row.inventory_item_id is not None and row.dispensed_quantity is not None:
+        raise HTTPException(409, "A prescription that dispensed stock cannot be deleted; use a documented inventory adjustment to return stock if appropriate")
     _delete_record(db, request, user, row, "prescription")
     return {"ok": True}
 
