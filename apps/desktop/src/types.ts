@@ -94,6 +94,33 @@ export type CashbookSnapshot = {
   entries: CashbookEntry[];
 };
 
+export type InventoryItem = {
+  id:number; sku:string; name:string; category:'medication'|'vaccine'|'consumable'|'equipment';
+  active_ingredient?:string|null; dosage_form?:string|null; stock_unit:string;
+  reorder_level:string; default_sale_price?:string|null; is_active:boolean;
+  on_hand:string; available_quantity:string; expired_quantity:string; low_stock:boolean;
+};
+
+export type InventoryBatch = {
+  id:number; item_id:number; sku:string; item_name:string; stock_unit:string;
+  receipt_id:number; receipt_code:string; supplier:string; batch_number:string;
+  expiry_date?:string|null; received_quantity:string; remaining_quantity:string;
+  unit_cost:string; received_at:string; expired:boolean;
+};
+
+export type InventoryReceipt = {
+  id:number; receipt_code:string; supplier:string; reference?:string|null;
+  status:'unpaid'|'paid'; total_cost:string; payment_method?:string|null;
+  received_at:string; paid_at?:string|null; created_by_name?:string|null;
+};
+
+export type StockMovement = {
+  id:number; movement_code:string; item_id:number; item_name:string; sku:string;
+  batch_id:number; batch_number:string; source_type:'receipt'|'prescription'|'adjustment';
+  source_id:number; direction:'in'|'out'; quantity:string; unit_cost:string;
+  reason:string; occurred_at:string; created_by_name:string;
+};
+
 export type ExpenseCreate = {
   category: string;
   description: string;
