@@ -29,6 +29,17 @@ def _restore_cashbook_append_only(bind):
 def upgrade():
     bind = op.get_bind()
 
+    # "partially_settled" is 17 characters; migration 0010 originally allocated
+    # only 16. SQLite does not enforce VARCHAR length, while PostgreSQL does.
+    if bind.dialect.name == "postgresql":
+        op.alter_column(
+            "supplier_returns",
+            "status",
+            existing_type=sa.String(length=16),
+            type_=sa.String(length=24),
+            existing_nullable=False,
+        )
+
     # A supplier credit note may be collected in one or more instalments.
     # Each settlement is an immutable source record for one cashbook income row.
     if bind.dialect.name == "sqlite":
@@ -159,6 +170,15 @@ def upgrade():
 
 def downgrade():
     bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        too_long_status_count = bind.execute(
+            sa.text("SELECT COUNT(*) FROM supplier_returns WHERE length(status) > 16")
+        ).scalar_one()
+        if too_long_status_count:
+            raise RuntimeError(
+                "Cannot downgrade supplier return status column while partially_settled rows exist."
+            )
+
     settlement_count = bind.execute(
         sa.text("SELECT COUNT(*) FROM supplier_credit_settlements")
     ).scalar_one()
@@ -189,6 +209,14 @@ def downgrade():
 
     op.drop_index("ix_supplier_credit_settlements_return_id", table_name="supplier_credit_settlements")
     op.drop_table("supplier_credit_settlements")
+    if bind.dialect.name == "postgresql":
+        op.alter_column(
+            "supplier_returns",
+            "status",
+            existing_type=sa.String(length=24),
+            type_=sa.String(length=16),
+            existing_nullable=False,
+        )
     if bind.dialect.name == "sqlite":
         with op.batch_alter_table("cashbook_entries", recreate="always") as batch:
             batch.drop_constraint("ck_cashbook_source_type", type_="check")
