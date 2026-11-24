@@ -89,6 +89,8 @@ export const api = {
     request<{id:number;receipt_code:string;status:string;total_cost:string;expense_code?:string|null;cashbook_entry_code?:string|null;batches:Array<{batch_id:number;item_id:number;batch_number:string;quantity:string}>}>('/api/inventory/receipts',{method:'POST',body:JSON.stringify(body)}),
   payInventoryReceipt: (id:number,payment_method:string,reference?:string) =>
     request<{ok:boolean;receipt_id:number;status:string;expense_code:string;cashbook_entry_code:string}>(`/api/inventory/receipts/${id}/pay`,{method:'POST',body:JSON.stringify({payment_method,reference})}),
+  stocktakeInventoryBatch: (id:number,body:{expected_quantity:string;counted_quantity:string;reason:string}) =>
+    request<{batch_id:number;expected_quantity:string;counted_quantity:string;difference:string;remaining_quantity:string;changed:boolean;expired:boolean;movement_code:string|null}>(`/api/inventory/batches/${id}/stocktake`,{method:'POST',body:JSON.stringify(body)}),
   adjustInventoryBatch: (id:number,body:{direction:'in'|'out';quantity:string;reason:string}) =>
     request<{id:number;batch_id:number;direction:string;quantity:string;remaining_quantity:string;movement_code:string}>(`/api/inventory/batches/${id}/adjustments`,{method:'POST',body:JSON.stringify(body)}),
 
