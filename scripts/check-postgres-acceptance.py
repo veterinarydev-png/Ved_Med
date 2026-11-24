@@ -303,7 +303,7 @@ def main() -> None:
                 session, SupplierReturnLine, supplier_return_line.id, "supplier_return_lines",
                 {"quantity": Decimal("2.000")},
             )
-            require(rejected == 15, f"Expected 15 rejected mutations, received {rejected}.")
+            require(rejected == 16, f"Expected 16 rejected mutations, received {rejected}.")
             session.rollback()
 
         print("PostgreSQL 17 migration: PASS (Alembic head 0011_supplier_credit_settlements)")
