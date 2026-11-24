@@ -84,7 +84,7 @@ export const api = {
   createSupplierReturn: (body:{supplier:string;credit_note_number?:string;reason:string;lines:Array<{batch_id:number;quantity:string}>}) =>
     request<{id:number;return_code:string;supplier:string;credit_note_number?:string|null;reason:string;total_credit:string;currency:'EGP';status:'issued';lines:Array<{batch_id:number;sku:string;item_name:string;batch_number:string;quantity:string;unit_cost:string;credit_total:string;remaining_quantity:string;movement_code:string}>}>('/api/inventory/supplier-returns',{method:'POST',body:JSON.stringify(body)}),
   settleSupplierCredit: (id:number,body:{amount:string;method:string;reference?:string;received_at?:string}) =>
-    request<{id:number;supplier_return_id:number;return_code:string;amount_received:string;settled_amount:string;outstanding_credit:string;status:'issued'|'partially_settled'|'settled';currency:'EGP';method:string;reference?:string|null;received_at:string;cashbook_entry_code:string}>(`/api/inventory/supplier-returns/${id}/settlements',{method:'POST',body:JSON.stringify(body)}),
+    request<{id:number;supplier_return_id:number;return_code:string;amount_received:string;settled_amount:string;outstanding_credit:string;status:'issued'|'partially_settled'|'settled';currency:'EGP';method:string;reference?:string|null;received_at:string;cashbook_entry_code:string}>(`/api/inventory/supplier-returns/${id}/settlements`,{method:'POST',body:JSON.stringify(body)}),
   supplierCreditSettlements: (id:number) =>
     request<SupplierCreditSettlement[]>(`/api/inventory/supplier-returns/${id}/settlements`),
   stockMovements: (itemId?:number) => request<StockMovement[]>(`/api/inventory/movements?${itemId ? `item_id=${itemId}` : ''}`),
