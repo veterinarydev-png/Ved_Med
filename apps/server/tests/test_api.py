@@ -2192,6 +2192,16 @@ def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overco
     assert partial_result["status"] == "partially_settled"
     assert partial_result["cashbook_entry_code"].startswith("CB-")
 
+    # The header's settlement status can advance, but never regress.
+    with pytest.raises(Exception, match="supplier_returns are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("UPDATE supplier_returns SET status = 'issued' WHERE id = :id"),
+                {"id": document["id"]},
+            )
+            db.commit()
+
+
     listed = client.get("/api/inventory/supplier-returns", headers=admin_headers)
     assert listed.status_code == 200, listed.text
     listed_document = next(row for row in listed.json() if row["id"] == document["id"])
