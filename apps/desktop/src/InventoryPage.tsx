@@ -343,7 +343,12 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
           <td>{document.outstanding_credit} ج.م.</td>
           <td>{dateLabel(document.created_at)}</td>
           <td><span className={document.status==='settled'?'active-pill':'status-pill'}>{document.status==='settled'?'تم التحصيل بالكامل':document.status==='partially_settled'?'تحصيل جزئي':'بانتظار التحصيل'}</span></td>
-          <td>{canPay && Number(document.outstanding_credit)>0 ? <button type="button" className="text-button" onClick={()=>{void beginSupplierCreditSettlement(document)}}>تسجيل تحصيل</button> : document.status==='settled' ? 'مكتمل' : '—'}</td>
+          <td className="heading-actions">
+            {canPay && Number(document.outstanding_credit)>0 && <button type="button" className="text-button" onClick={()=>{void beginSupplierCreditSettlement(document)}}>تسجيل تحصيل</button>}
+            {canViewFinance && <button type="button" className="text-button" onClick={()=>{void beginSupplierCreditSettlement(document)}}>سجل التحصيل</button>}
+            {!canPay&&!canViewFinance ? '—' : null}
+            {canPay&&!canViewFinance&&document.status==='settled' ? 'مكتمل' : null}
+          </td>
         </tr>)}
       </tbody></table></div>}
       <small className="muted">قيمة الائتمان تقديرية وفق تكلفة الدفعة المسجلة. إصدار الإشعار لا يضيف مبلغًا إلى الخزينة؛ يُسجل التحصيل النقدي فقط عند استلامه فعليًا.</small>
@@ -425,8 +430,8 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {settlementReturn && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSettlementReturn(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="تحصيل إشعار دائن من مورد">
-      <div className="modal-heading"><h2>تحصيل إشعار دائن من المورد</h2><button type="button" onClick={()=>setSettlementReturn(null)} disabled={busy}>×</button></div>
+    {settlementReturn && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSettlementReturn(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={canPay ? "تحصيل إشعار دائن من مورد" : "سجل تحصيلات إشعار المورد"}>
+      <div className="modal-heading"><h2>{canPay ? "تحصيل إشعار دائن من المورد" : "سجل تحصيلات إشعار المورد"}</h2><button type="button" onClick={()=>setSettlementReturn(null)} disabled={busy}>×</button></div>
       <p className="muted">{settlementReturn.return_code} · {settlementReturn.supplier} · قيمة الإشعار {settlementReturn.total_credit} ج.م.</p>
       <div className="notice warning">المحصّل سابقًا: {settlementReturn.settled_amount} ج.م. · الرصيد المتبقي: {settlementReturn.outstanding_credit} ج.م.</div>
       {canViewFinance && <section className="panel compact-panel supplier-settlement-history">
@@ -444,13 +449,13 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
           </tbody></table></div>
         }
       </section>}
-      <form className="form-stack" onSubmit={saveSupplierCreditSettlement}>
+      {canPay && Number(settlementReturn.outstanding_credit)>0 ? <form className="form-stack" onSubmit={saveSupplierCreditSettlement}>
         <label>المبلغ المستلم الآن (ج.م.)<input required type="number" min="0.01" max={settlementReturn.outstanding_credit} step="0.01" value={settlementDraft.amount} onChange={e=>setSettlementDraft(v=>({...v,amount:e.target.value}))}/></label>
         <label>طريقة الاستلام<select value={settlementDraft.method} onChange={e=>setSettlementDraft(v=>({...v,method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>
         <label>مرجع التحصيل / رقم التحويل<input maxLength={120} value={settlementDraft.reference} onChange={e=>setSettlementDraft(v=>({...v,reference:e.target.value}))}/></label>
         <small className="muted">يُسجل المبلغ كإيراد في دفتر الخزينة عند تأكيد الاستلام فقط. يدعم النظام التحصيل الجزئي، ويرفض تجاوز قيمة إشعار الدائن.</small>
         <button type="submit" className="primary full" disabled={busy||!settlementDraft.amount||Number(settlementDraft.amount)<=0||Number(settlementDraft.amount)>Number(settlementReturn.outstanding_credit)}>{busy?'جارٍ تسجيل التحصيل…':'تأكيد استلام المبلغ وإضافته للخزينة'}</button>
-      </form>
+      </form> : <p className="muted">عرض فقط. لا تملك صلاحية تسجيل تحصيل مالي لهذا الإشعار.</p>}
     </section></div>}
 
     {payReceipt && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setPayReceipt(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="سداد فاتورة المورد">
