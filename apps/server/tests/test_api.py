@@ -2074,6 +2074,169 @@ def test_supplier_returns_reduce_stock_and_issue_audited_credit_notes(client, ad
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 
+def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overcollection(client, admin_headers, staff_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="MED-CREDIT-SETTLE-001", name="Supplier Credit Settlement Test Drug"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Credit",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "CREDIT-LOT-01",
+                "expiry_date": "2028-12-31",
+                "quantity": "10.000",
+                "unit_cost": "2.50",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    batch_id = receipt.json()["batches"][0]["batch_id"]
+    returned = client.post(
+        "/api/inventory/supplier-returns",
+        headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Credit",
+            "credit_note_number": "CN-CREDIT-SETTLE-001",
+            "reason": "Return unopened excess stock",
+            "lines": [{"batch_id": batch_id, "quantity": "4.000"}],
+        },
+    )
+    assert returned.status_code == 200, returned.text
+    document = returned.json()
+
+    before = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert before.status_code == 200, before.text
+    before_count = before.json()["summary"]["entries_count"]
+    before_income = Decimal(before.json()["summary"]["total_income"])
+
+    payload = {
+        "amount": "4.50",
+        "method": "bank_transfer",
+        "reference": "BANK-REF-001",
+        "received_at": "2026-11-24T10:00:00+02:00",
+    }
+    denied = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=staff_headers,
+        json=payload,
+    )
+    assert denied.status_code == 403
+
+    invalid_method = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={**payload, "method": "crypto"},
+    )
+    assert invalid_method.status_code == 422
+
+    partial = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json=payload,
+    )
+    assert partial.status_code == 200, partial.text
+    partial_result = partial.json()
+    assert partial_result["amount_received"] == "4.50"
+    assert partial_result["settled_amount"] == "4.50"
+    assert partial_result["outstanding_credit"] == "5.50"
+    assert partial_result["status"] == "partially_settled"
+    assert partial_result["cashbook_entry_code"].startswith("CB-")
+
+    listed = client.get("/api/inventory/supplier-returns", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    listed_document = next(row for row in listed.json() if row["id"] == document["id"])
+    assert listed_document["status"] == "partially_settled"
+    assert listed_document["settled_amount"] == "4.50"
+    assert listed_document["outstanding_credit"] == "5.50"
+
+    overpayment = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={"amount": "5.51", "method": "cash"},
+    )
+    assert overpayment.status_code == 409
+    assert "exceeds the remaining" in overpayment.json()["detail"]
+
+    middle = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert middle.status_code == 200
+    assert middle.json()["summary"]["entries_count"] == before_count + 1
+    assert Decimal(middle.json()["summary"]["total_income"]) == before_income + Decimal("4.50")
+    ledger_entry = next(
+        row for row in middle.json()["entries"]
+        if row["source_type"] == "supplier_credit_settlement"
+        and row["source_id"] == partial_result["id"]
+    )
+    assert ledger_entry["direction"] == "income"
+    assert ledger_entry["category"] == "supplier_refund"
+    assert ledger_entry["amount"] == "4.50"
+    assert ledger_entry["method"] == "bank_transfer"
+
+    final = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={"amount": "5.50", "method": "cash", "reference": "CASH-REF-002"},
+    )
+    assert final.status_code == 200, final.text
+    final_result = final.json()
+    assert final_result["settled_amount"] == "10.00"
+    assert final_result["outstanding_credit"] == "0.00"
+    assert final_result["status"] == "settled"
+
+    after_full = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={"amount": "0.01", "method": "cash"},
+    )
+    assert after_full.status_code == 409
+
+    final_list = client.get("/api/inventory/supplier-returns", headers=admin_headers).json()
+    final_document = next(row for row in final_list if row["id"] == document["id"])
+    assert final_document["status"] == "settled"
+    assert final_document["settled_amount"] == "10.00"
+    assert final_document["outstanding_credit"] == "0.00"
+
+    denied_history = client.get(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=staff_headers,
+    )
+    assert denied_history.status_code == 403
+    history = client.get(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+    )
+    assert history.status_code == 200, history.text
+    assert len(history.json()) == 2
+    assert sum(Decimal(row["amount"]) for row in history.json()) == Decimal("10.00")
+
+    after = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert after.status_code == 200
+    assert after.json()["summary"]["entries_count"] == before_count + 2
+    assert Decimal(after.json()["summary"]["total_income"]) == before_income + Decimal("10.00")
+
+    from sqlalchemy import text
+    import pytest
+    with pytest.raises(Exception, match="supplier_credit_settlements are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("UPDATE supplier_credit_settlements SET reference = 'tampered' WHERE id = :id"),
+                {"id": partial_result["id"]},
+            )
+            db.commit()
+    with pytest.raises(Exception, match="supplier_credit_settlements are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("DELETE FROM supplier_credit_settlements WHERE id = :id"),
+                {"id": partial_result["id"]},
+            )
+            db.commit()
+
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
 def test_supplier_return_cannot_return_same_batch_twice_in_one_document(client, admin_headers):
     item = _create_inventory_item(
         client, admin_headers, sku="MED-SUP-RETURN-002", name="Duplicate Return Test Drug"
