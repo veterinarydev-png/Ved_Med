@@ -1,3 +1,13 @@
+## 0.4.18 — 2026-11-24 (candidate)
+
+- Added PostgreSQL 17 release acceptance for migrations through Alembic head `0009_inventory_stock`, including rejection of ordinary UPDATE/DELETE attempts against protected ledgers.
+- Added concurrent FEFO dispensing acceptance so simultaneous prescription issues cannot overspend a batch.
+- Added encrypted PostgreSQL database + attachment backup/restore acceptance using the production VMBK02 tooling, including manifest/SHA-256 checks, wrong-passphrase rejection, database and byte-for-byte attachment restore, removal of post-snapshot records, and audit-chain verification.
+- Added inventory item editing and deactivation with audit history; category and stock unit are protected after historical batches exist.
+- Added physical batch stocktake with a row lock, stale-count HTTP 409 guard, recorded stock adjustments/movements, audit events and expired-batch exclusion from FEFO stock.
+- Added a reproducible npm dependency lockfile and locked dependency installation for Windows packaging.
+- Advanced desktop, Tauri, Rust and FastAPI version identifiers to `0.4.18`.
+
 ## 0.4.17 — 2026-11-23
 
 - Added a permission-gated Arabic backup workspace to create encrypted database + attachment backups, list backup files and verify their passphrase, manifest and SHA-256 integrity.

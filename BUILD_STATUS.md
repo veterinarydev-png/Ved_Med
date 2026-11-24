@@ -1,62 +1,56 @@
 # Vet med — Build & Acceptance Status
 
-Source version: `0.4.17` candidate | Snapshot: 23 November 2026  
+Source version: `0.4.18` candidate | Snapshot: 24 November 2026  
 Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 ## Current Git state
 
-- `main` includes the inventory increment (PR #3) and backup-management/recovery increment (PR #4).
-- PR #5 — [desktop npm lockfile](https://github.com/veterinarydev-png/Ved_Med/pull/5): open, Draft. Its CI run `45265614442` passed the 81-test backend suite, Python compilation, release-version consistency, SQLite migration through `0009_inventory_stock`, TypeScript/Vite build, NSIS packaging and Windows install/launch/uninstall smoke test. It adds `apps/desktop/package-lock.json`; it has not yet been merged.
-- PR #6 — [PostgreSQL 17 acceptance gate](https://github.com/veterinarydev-png/Ved_Med/pull/6): open, Draft. It corrects PostgreSQL trigger-function quoting in migrations 0008/0009 and adds a PostgreSQL 17 service job. Its latest workflow run is pending; no PostgreSQL pass is claimed yet.
-- Latest published Windows installer: [GitHub Release v0.4.14](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.14). PR installer builds are not published as Releases.
+- PR #5 (reproducible desktop npm lockfile) is merged into `main`.
+- PR #8 (PostgreSQL 17 acceptance, encrypted PostgreSQL backup/restore acceptance, inventory item editing/deactivation) is merged into `main`.
+- PR #10 — [physical inventory stocktake](https://github.com/veterinarydev-png/Ved_Med/pull/10) is the clean single-feature review based on current `main`. It carries the `0.4.18` candidate version and is undergoing final CI validation.
+- The older stacked PostgreSQL PR #6 and stocktake PR #9 were superseded and closed; their useful changes are either merged (#8) or carried by the clean PR #10.
+- Latest published release: [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Version `0.4.18` is not published yet.
 
-## Verified capabilities in the source
+## Implemented capabilities
 
-- Clinical records: owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia and monitoring, hospitalization, follow-ups and attachments.
-- Access control: per-user module/action permissions enforced by the API, session expiry/revocation, login throttling and an append-only audit trail.
-- Finance: EGP-only invoices, discounts, payments/refunds, expenses, one-time opening balance and append-only cashbook.
-- Inventory: SKU catalogue, batch receipts, lot/expiry tracking, FEFO dispensing and controlled stock adjustments.
-- Backup: encrypted database + attachment backup creation, listing and integrity verification in-app; destructive restore remains an offline maintenance procedure.
-- Desktop client: Arabic-first RTL React/TypeScript UI packaged by Tauri 2 for Windows NSIS.
+- Clinical records: owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia and observations, hospitalization, follow-ups and attachments.
+- Authentication and access control: Argon2id password hashing, expiring/revocable sessions, login throttling, per-user module/action permissions enforced by the API, and append-only audit events.
+- Finance: EGP-only invoices, discounts, payments/refunds, expenses, opening balance and append-only cashbook.
+- Inventory: SKU catalogue with editing/deactivation, supplier batch receipts, lot/expiry tracking, FEFO dispensing, adjustments and permission-gated physical stocktake with stale-count protection.
+- Backup: encrypted database + attachment backup, listing and integrity verification in-app; destructive restore remains an offline maintenance operation.
+- Desktop: Arabic-first RTL React/TypeScript client packaged with Tauri 2 for Windows NSIS.
 
-## CI evidence and its boundary
+## Verified CI evidence
 
-### SQLite/backend + Windows
-Run `45265614442` on PR #5 completed successfully:
-- **81 backend tests passed** (one Starlette/httpx deprecation warning).
-- Python compilation and release-version consistency passed.
-- Fresh SQLite Alembic migration reached `0009_inventory_stock`.
-- TypeScript and Vite production build passed.
-- Windows x64 NSIS installer built and automated install/launch/uninstall smoke test passed.
-- Release publishing was skipped because this run was triggered by a Pull Request.
+### Integrated PostgreSQL/recovery baseline — run #73
 
-Run `45234568760` for the merged backup/recovery increment also passed the backend tests and Windows installer smoke checks.
+[Workflow run #73](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45348336493) completed successfully on the PR #8 integration branch immediately before merge:
 
-### PostgreSQL 17
-- The current `main` branch has not yet passed an end-to-end PostgreSQL 17 migration/trigger gate.
-- PR #6 adds a PostgreSQL 17 service container, runs the full Alembic chain to `0009_inventory_stock`, and exercises actual UPDATE/DELETE attempts against four protected ledgers. The probe transaction is rolled back.
-- Until that job passes, PostgreSQL production migration remains unverified.
-- Even a passing CI migration/trigger job will not prove backup restoration, concurrency under clinic load, or a successful real clinic deployment.
+- 82 backend tests passed (one Starlette/httpx TestClient deprecation warning).
+- Fresh PostgreSQL 17 migrations reached Alembic head `0009_inventory_stock`.
+- Eight UPDATE/DELETE attempts against four protected ledgers were rejected.
+- FEFO concurrency acceptance passed: two simultaneous 7-unit requests against 10 units produced one success and one conflict; final stock was 3 units with one dispense.
+- Encrypted PostgreSQL backup/restore passed. The test checks manifest/SHA-256 integrity, wrong-passphrase rejection, restoration of owner/patient/medical history/deleted visit/attachment bytes/audit event, removal of post-snapshot data, and audit-chain integrity after restore.
+- Windows x64 NSIS installer built and automated install/launch/uninstall smoke test passed on a GitHub-hosted Windows runner.
+- Release publishing was skipped for the pull-request run.
 
-## Not accepted for production
+### Physical stocktake — PR #10
 
-- PostgreSQL 17 staging database migration, backup/restore and rollback drill using a real database and attachment set.
-- Multi-device LAN operation, simultaneous invoice/stock transactions, FEFO contention and restart/network recovery.
-- Windows server setup, TLS certificate trust, firewall scope, service account ACLs and Task Scheduler operation on clinic hardware.
-- Full role-based clinic workflow E2E, clinician/accounting review, physical printer acceptance and controlled clinic pilot.
-- Automated backup scheduling, retention/rotation, second-site/cloud replication and restore-point management.
-- Inventory item editing/deactivation, supplier returns/credit notes, package-unit conversions, full stocktake and sale-price invoice automation.
-- Google sign-in, phone OTP, cloud sync, branded PDF templates, English/LTR localization and code signing/SmartScreen validation.
+The stocktake branch adds permission-gated batch reconciliation. It locks the batch, compares the live quantity with the balance shown when the count form opened, rejects stale submissions with HTTP 409, and records differences as stock movements and audit events. Expired stock can be counted physically but remains excluded from FEFO availability. An initial clean-branch Windows type-check exposed a JSX sibling-fragment error; the action cell has been corrected, and the current PR workflow is the acceptance gate for the corrected `0.4.18` candidate. No successful Windows claim is made for this exact candidate until its current workflow passes.
 
-## Production decision
+## Explicitly not production-certified
 
-**Not production-certified. Use dummy data only.** Do not enter live patient or financial records until PostgreSQL 17, backup/restore, LAN/TLS, multi-client concurrency, permission isolation and clinic-pilot acceptance have been independently completed.
+CI runs do not replace an on-site staging and clinic pilot. These checks remain:
 
-## Next work sequence
+- PostgreSQL staging migration and recovery using the clinic's actual database/attachment layout and separate backup media.
+- Multi-device LAN operation, concurrent clinical/finance/inventory writes, FEFO contention under clinic load, and restart/network recovery.
+- Windows server service account, Task Scheduler, TLS certificate trust, firewall scope and filesystem ACLs on clinic hardware.
+- Permission-isolation checks with real role accounts, clinical/finance user acceptance, printer/PDF output and controlled clinic pilot.
+- Backup retention/rotation, off-site copy and tested recovery-point objectives.
+- Code signing/SmartScreen reputation.
 
-1. Complete PR #5 lockfile checks and merge.
-2. Complete PR #6 PostgreSQL 17 migration + append-only trigger checks; fix any issues found.
-3. Run a staging PostgreSQL backup/restore + rollback drill with database and attachments.
-4. Test multi-client LAN operation, concurrent finance/inventory writes and service restart recovery.
-5. Complete clinical/financial E2E, physical printer checks and controlled clinic pilot.
-6. Publish a signed release only after all acceptance gates pass.
+## Remaining product scope
+
+Not implemented as complete workflows yet: supplier returns/credit notes, package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore is intentionally offline-only; server installation/configuration and LAN TLS/firewall setup remain operator-script workflows.
+
+**Production decision: not certified. Use dummy data only until the manual acceptance gates above pass.**
