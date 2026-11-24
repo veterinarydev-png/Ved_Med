@@ -2108,6 +2108,28 @@ def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overco
     assert returned.status_code == 200, returned.text
     document = returned.json()
 
+    from sqlalchemy import text
+    import pytest
+    with app.state.test_session_factory() as db:
+        line_id = db.execute(
+            text("SELECT id FROM supplier_return_lines WHERE supplier_return_id = :id"),
+            {"id": document["id"]},
+        ).scalar_one()
+    with pytest.raises(Exception, match="supplier_returns are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("UPDATE supplier_returns SET total_credit = 0.01 WHERE id = :id"),
+                {"id": document["id"]},
+            )
+            db.commit()
+    with pytest.raises(Exception, match="supplier_return_lines are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("DELETE FROM supplier_return_lines WHERE id = :id"),
+                {"id": line_id},
+            )
+            db.commit()
+
     before = client.get("/api/finance/cashbook", headers=admin_headers)
     assert before.status_code == 200, before.text
     before_count = before.json()["summary"]["entries_count"]
