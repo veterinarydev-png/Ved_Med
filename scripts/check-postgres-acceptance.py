@@ -307,7 +307,7 @@ def main() -> None:
             session.rollback()
 
         print("PostgreSQL 17 migration: PASS (Alembic head 0011_supplier_credit_settlements)")
-        print("PostgreSQL append-only guards: PASS (14 UPDATE/DELETE attempts rejected across 7 ledgers)")
+        print("PostgreSQL append-only guards: PASS (16 UPDATE/DELETE attempts rejected across 7 protected tables)")
         print("PostgreSQL acceptance: PASS")
     finally:
         engine.dispose()
