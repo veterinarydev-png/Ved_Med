@@ -2287,10 +2287,12 @@ def settle_supplier_credit_note(
     if outstanding_before <= 0:
         raise HTTPException(409, "Supplier credit note has already been fully settled")
     if amount > outstanding_before:
-        raise HTTPException(
-            409,
-            f"Settlement exceeds the remaining supplier credit of {outstanding_before} EGP.",
+        detail = (
+            f"Settlement exceeds the remaining supplier credit of {outstanding_before} EGP."
+            if _can_view_finance(db, user)
+            else "Settlement exceeds the outstanding supplier credit."
         )
+        raise HTTPException(409, detail)
 
     received_at = payload.received_at or utcnow()
     settlement = SupplierCreditSettlement(
