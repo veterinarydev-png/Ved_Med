@@ -1979,3 +1979,131 @@ def test_inventory_stocktake_is_atomic_audited_and_rejects_stale_counts(client, 
         assert sum(row.action == "INVENTORY_STOCKTAKE" for row in events) == 3
         assert sum(row.action == "INVENTORY_STOCKTAKE_NO_CHANGE" for row in events) == 1
         assert all(row.old_value is not None and row.new_value is not None for row in events)
+
+
+
+def test_supplier_returns_reduce_stock_and_issue_audited_credit_notes(client, admin_headers, staff_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="MED-SUP-RETURN-001", name="Supplier Return Test Drug"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Returns",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "SUP-RETURN-LOT-01",
+                "expiry_date": "2028-12-31",
+                "quantity": "10.000",
+                "unit_cost": "2.50",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    batch_id = receipt.json()["batches"][0]["batch_id"]
+
+    cashbook_before = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert cashbook_before.status_code == 200, cashbook_before.text
+    before_count = cashbook_before.json()["summary"]["entries_count"]
+
+    payload = {
+        "supplier": "Vet Wholesale Returns",
+        "credit_note_number": "CN-2026-001",
+        "reason": "Supplier agreed to accept unopened surplus stock",
+        "lines": [{"batch_id": batch_id, "quantity": "4.000"}],
+    }
+    denied = client.post("/api/inventory/supplier-returns", headers=staff_headers, json=payload)
+    assert denied.status_code == 403
+
+    wrong_supplier = {**payload, "supplier": "Different Supplier"}
+    rejected_supplier = client.post(
+        "/api/inventory/supplier-returns", headers=admin_headers, json=wrong_supplier
+    )
+    assert rejected_supplier.status_code == 422
+
+    excessive = {
+        **payload,
+        "lines": [{"batch_id": batch_id, "quantity": "11.000"}],
+    }
+    rejected_quantity = client.post(
+        "/api/inventory/supplier-returns", headers=admin_headers, json=excessive
+    )
+    assert rejected_quantity.status_code == 409
+
+    returned = client.post("/api/inventory/supplier-returns", headers=admin_headers, json=payload)
+    assert returned.status_code == 200, returned.text
+    result = returned.json()
+    assert result["return_code"].startswith("SRT-")
+    assert result["credit_note_number"] == "CN-2026-001"
+    assert result["total_credit"] == "10.00"
+    assert result["status"] == "issued"
+    assert len(result["lines"]) == 1
+    assert result["lines"][0]["quantity"] == "4.000"
+    assert result["lines"][0]["credit_total"] == "10.00"
+    assert result["lines"][0]["remaining_quantity"] == "6.000"
+
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    )
+    assert batches.status_code == 200, batches.text
+    batch = next(row for row in batches.json() if row["id"] == batch_id)
+    assert batch["remaining_quantity"] == "6.000"
+
+    movements = client.get(f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers)
+    assert movements.status_code == 200, movements.text
+    return_movement = next(
+        row for row in movements.json()
+        if row["reason"].startswith("Supplier return ")
+    )
+    assert return_movement["direction"] == "out"
+    assert return_movement["quantity"] == "4.000"
+    assert return_movement["source_type"] == "adjustment"
+
+    listed = client.get("/api/inventory/supplier-returns", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    assert any(row["return_code"] == result["return_code"] for row in listed.json())
+
+    # Issuing a supplier credit note is not a cash receipt. Cashbook income is
+    # recorded only when the supplier actually pays/refunds the credit.
+    cashbook_after = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert cashbook_after.status_code == 200
+    assert cashbook_after.json()["summary"]["entries_count"] == before_count
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
+def test_supplier_return_cannot_return_same_batch_twice_in_one_document(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="MED-SUP-RETURN-002", name="Duplicate Return Test Drug"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts", headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Duplicate",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "DUP-RETURN-LOT",
+                "expiry_date": "2028-12-31",
+                "quantity": "5.000",
+                "unit_cost": "1.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    batch_id = receipt.json()["batches"][0]["batch_id"]
+    invalid = client.post(
+        "/api/inventory/supplier-returns",
+        headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Duplicate",
+            "reason": "Duplicate line check",
+            "lines": [
+                {"batch_id": batch_id, "quantity": "1.000"},
+                {"batch_id": batch_id, "quantity": "1.000"},
+            ],
+        },
+    )
+    assert invalid.status_code == 422

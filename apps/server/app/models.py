@@ -360,6 +360,45 @@ class InventoryAdjustment(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SupplierReturn(Base):
+    """Immutable supplier return / credit-note document."""
+    __tablename__ = "supplier_returns"
+    __table_args__ = (
+        UniqueConstraint("return_code", name="uq_supplier_returns_return_code"),
+        CheckConstraint("total_credit >= 0", name="ck_supplier_return_total_credit"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    return_code: Mapped[str] = mapped_column(String(24), nullable=False)
+    supplier: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
+    credit_note_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    reason: Mapped[str] = mapped_column(String(480), nullable=False)
+    total_credit: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="issued", nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class SupplierReturnLine(Base):
+    __tablename__ = "supplier_return_lines"
+    __table_args__ = (
+        UniqueConstraint("supplier_return_id", "batch_id", name="uq_supplier_return_batch"),
+        UniqueConstraint("adjustment_id", name="uq_supplier_return_adjustment"),
+        CheckConstraint("quantity > 0", name="ck_supplier_return_line_quantity"),
+        CheckConstraint("unit_cost >= 0", name="ck_supplier_return_line_unit_cost"),
+        CheckConstraint("credit_total >= 0", name="ck_supplier_return_line_credit_total"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    supplier_return_id: Mapped[int] = mapped_column(ForeignKey("supplier_returns.id", ondelete="RESTRICT"), nullable=False, index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    adjustment_id: Mapped[int] = mapped_column(ForeignKey("inventory_adjustments.id", ondelete="RESTRICT"), nullable=False)
+    sku: Mapped[str] = mapped_column(String(48), nullable=False)
+    item_name: Mapped[str] = mapped_column(String(180), nullable=False)
+    batch_number: Mapped[str] = mapped_column(String(100), nullable=False)
+    quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
+    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    credit_total: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+
+
 class StockMovement(Base):
     """Append-only quantity ledger. Batch remaining quantities are the locked projection."""
     __tablename__ = "stock_movements"

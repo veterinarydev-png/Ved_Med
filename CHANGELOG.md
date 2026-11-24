@@ -1,3 +1,12 @@
+## 0.4.19 — 2026-11-24 (candidate)
+
+- Added permission-gated supplier returns linked to the original supplier and stock batches.
+- Added immutable supplier return documents and line snapshots, supplier credit-note references, and estimated credit values based on batch purchase cost.
+- Returns lock batch rows, reject wrong-supplier or excessive returns, reduce stock through append-only adjustment movements, and write audit-chain events.
+- Supplier credit notes are not treated as cash income; the cashbook remains unchanged until funds are actually received.
+- Added desktop return workflow, supplier-return history, and API tests for authorization, source supplier matching, quantity validation, stock balances and audit integrity.
+- Added Alembic migration 0010_supplier_returns and aligned desktop, Tauri, Rust and FastAPI versions to 0.4.19.
+
 ## 0.4.18 — 2026-11-24 (candidate)
 
 - Added PostgreSQL 17 release acceptance for migrations through Alembic head `0009_inventory_stock`, including rejection of ordinary UPDATE/DELETE attempts against protected ledgers.

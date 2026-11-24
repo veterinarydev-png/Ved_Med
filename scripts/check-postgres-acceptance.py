@@ -25,12 +25,15 @@ from app.models import (
     Owner,
     Pet,
     StockMovement,
+    SupplierReturn,
+    SupplierReturnLine,
+    InventoryAdjustment,
     User,
     Vaccination,
     Visit,
 )
 
-EXPECTED_REVISION = "0009_inventory_stock"
+EXPECTED_REVISION = "0010_supplier_returns"
 
 
 def require(condition: bool, message: str) -> None:
@@ -95,7 +98,7 @@ def main() -> None:
                 "users", "owners", "pets", "visits", "audit_events",
                 "expenses", "cashbook_entries", "inventory_items",
                 "inventory_receipts", "inventory_batches",
-                "stock_movements", "inventory_dispenses",
+                "stock_movements", "inventory_dispenses", "supplier_returns", "supplier_return_lines",
             }
             existing_tables = set(
                 connection.execute(
@@ -177,6 +180,39 @@ def main() -> None:
             session.add(batch)
             session.flush()
 
+            supplier_return = SupplierReturn(
+                return_code=f"PG-SRT-{suffix}",
+                supplier=receipt.supplier,
+                credit_note_number=f"PG-CN-{suffix}",
+                reason="PostgreSQL supplier-return acceptance probe",
+                total_credit=Decimal("1.00"),
+                status="issued",
+                created_by=user.id,
+            )
+            session.add(supplier_return)
+            adjustment = InventoryAdjustment(
+                batch_id=batch.id,
+                direction="out",
+                quantity=Decimal("1.000"),
+                reason="PostgreSQL supplier-return acceptance probe",
+                created_by=user.id,
+            )
+            session.add(adjustment)
+            session.flush()
+            supplier_return_line = SupplierReturnLine(
+                supplier_return_id=supplier_return.id,
+                batch_id=batch.id,
+                adjustment_id=adjustment.id,
+                sku=item.sku,
+                item_name=item.name,
+                batch_number=batch.batch_number,
+                quantity=Decimal("1.000"),
+                unit_cost=Decimal("1.00"),
+                credit_total=Decimal("1.00"),
+            )
+            session.add(supplier_return_line)
+            session.flush()
+
             audit_event = AuditEvent(
                 actor_user_id=user.id,
                 action="POSTGRES_ACCEPTANCE",
@@ -241,7 +277,7 @@ def main() -> None:
             require(rejected == 8, f"Expected 8 rejected mutations, received {rejected}.")
             session.rollback()
 
-        print("PostgreSQL 17 migration: PASS (Alembic head 0009_inventory_stock)")
+        print("PostgreSQL 17 migration: PASS (Alembic head 0010_supplier_returns)")
         print("PostgreSQL append-only guards: PASS (8 UPDATE/DELETE attempts rejected across 4 ledgers)")
         print("PostgreSQL acceptance: PASS")
     finally:

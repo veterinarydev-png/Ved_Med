@@ -1,22 +1,23 @@
 # Vet med — Build & Acceptance Status
 
-Source version: `0.4.18` candidate | Snapshot: 24 November 2026  
+Source version: `0.4.19` candidate | Snapshot: 24 November 2026  
 Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 ## Current Git state
 
 - PR #5 (reproducible desktop npm lockfile) is merged into `main`.
 - PR #8 (PostgreSQL 17 acceptance, encrypted PostgreSQL backup/restore acceptance, inventory item editing/deactivation) is merged into `main`.
-- PR #10 — [physical inventory stocktake](https://github.com/veterinarydev-png/Ved_Med/pull/10) is the clean single-feature review based on current `main`. It carries the `0.4.18` candidate version and is undergoing final CI validation.
+- PR #10 — [physical inventory stocktake](https://github.com/veterinarydev-png/Ved_Med/pull/10) is merged to `main` as `0.4.18`; run #77 passed backend, PostgreSQL 17, encrypted backup/restore, FEFO concurrency and Windows install/launch/uninstall gates.
+- PR #11 — [supplier returns and credit notes](https://github.com/veterinarydev-png/Ved_Med/pull/11) is the current `0.4.19` candidate. Its CI acceptance is pending; no pass is claimed.
 - The older stacked PostgreSQL PR #6 and stocktake PR #9 were superseded and closed; their useful changes are either merged (#8) or carried by the clean PR #10.
-- Latest published release: [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Version `0.4.18` is not published yet.
+- Latest published release: [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Versions `0.4.18` and `0.4.19` are source candidates and are not published as releases.
 
 ## Implemented capabilities
 
 - Clinical records: owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia and observations, hospitalization, follow-ups and attachments.
 - Authentication and access control: Argon2id password hashing, expiring/revocable sessions, login throttling, per-user module/action permissions enforced by the API, and append-only audit events.
 - Finance: EGP-only invoices, discounts, payments/refunds, expenses, opening balance and append-only cashbook.
-- Inventory: SKU catalogue with editing/deactivation, supplier batch receipts, lot/expiry tracking, FEFO dispensing, adjustments and permission-gated physical stocktake with stale-count protection.
+- Inventory: SKU catalogue with editing/deactivation, supplier batch receipts, lot/expiry tracking, FEFO dispensing, adjustments, physical stocktake with stale-count protection, and (in the pending 0.4.19 candidate) audited supplier returns/credit notes.
 - Backup: encrypted database + attachment backup, listing and integrity verification in-app; destructive restore remains an offline maintenance operation.
 - Desktop: Arabic-first RTL React/TypeScript client packaged with Tauri 2 for Windows NSIS.
 
@@ -36,7 +37,7 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 ### Physical stocktake — PR #10
 
-The stocktake branch adds permission-gated batch reconciliation. It locks the batch, compares the live quantity with the balance shown when the count form opened, rejects stale submissions with HTTP 409, and records differences as stock movements and audit events. Expired stock can be counted physically but remains excluded from FEFO availability. An initial clean-branch Windows type-check exposed a JSX sibling-fragment error; the action cell has been corrected, and the current PR workflow is the acceptance gate for the corrected `0.4.18` candidate. No successful Windows claim is made for this exact candidate until its current workflow passes.
+The `0.4.18` stocktake increment is merged and passed run #77, including the Windows installer smoke test. The `0.4.19` supplier-return candidate adds batch-locked returns, immutable credit-note records, append-only stock movements and audit entries; its fresh SQLite/PostgreSQL 17/Windows checks remain pending.
 
 ## Explicitly not production-certified
 
@@ -51,6 +52,6 @@ CI runs do not replace an on-site staging and clinic pilot. These checks remain:
 
 ## Remaining product scope
 
-Not implemented as complete workflows yet: supplier returns/credit notes, package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore is intentionally offline-only; server installation/configuration and LAN TLS/firewall setup remain operator-script workflows.
+Not implemented as complete workflows yet: package-unit conversions, automatic invoice-line creation from inventory sale prices, supplier refund settlement into cashbook, Google sign-in, phone OTP and cloud sync. Destructive restore is intentionally offline-only; server installation/configuration and LAN TLS/firewall setup remain operator-script workflows.
 
 **Production decision: not certified. Use dummy data only until the manual acceptance gates above pass.**

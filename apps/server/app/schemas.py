@@ -802,6 +802,44 @@ class InventoryStocktake(BaseModel):
         return value
 
 
+class SupplierReturnLineIn(BaseModel):
+    batch_id: int = Field(ge=1)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+
+
+class SupplierReturnCreate(BaseModel):
+    supplier: str = Field(min_length=2, max_length=180)
+    credit_note_number: str | None = Field(default=None, max_length=120)
+    reason: str = Field(min_length=3, max_length=480)
+    lines: list[SupplierReturnLineIn] = Field(min_length=1, max_length=100)
+
+    @field_validator("supplier", "credit_note_number", "reason", mode="before")
+    @classmethod
+    def trim_supplier_return_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("supplier")
+    @classmethod
+    def valid_supplier_return_supplier(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Supplier cannot be blank")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def valid_supplier_return_reason(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Supplier return reason cannot be blank")
+        return value
+
+    @model_validator(mode="after")
+    def unique_supplier_return_batches(self):
+        batch_ids = [line.batch_id for line in self.lines]
+        if len(batch_ids) != len(set(batch_ids)):
+            raise ValueError("A supplier return cannot contain the same batch more than once")
+        return self
+
+
 class FollowUpIn(BaseModel):
     due_at: datetime
     description: str = Field(min_length=1, max_length=10000)

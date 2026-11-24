@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api';
-import type { InventoryBatch, InventoryItem, InventoryReceipt, StockMovement } from './types';
+import type { InventoryBatch, InventoryItem, InventoryReceipt, SupplierReturnDocument, StockMovement } from './types';
 
 const emptyItem = {
   sku:'', name:'', category:'medication', active_ingredient:'', dosage_form:'',
@@ -29,6 +29,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [items,setItems] = useState<InventoryItem[]>([]);
   const [batches,setBatches] = useState<InventoryBatch[]>([]);
   const [receipts,setReceipts] = useState<InventoryReceipt[]>([]);
+  const [supplierReturns,setSupplierReturns] = useState<SupplierReturnDocument[]>([]);
   const [movements,setMovements] = useState<StockMovement[]>([]);
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
@@ -43,6 +44,8 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [adjustmentBatch,setAdjustmentBatch] = useState<InventoryBatch|null>(null);
   const [stocktakeBatch,setStocktakeBatch] = useState<InventoryBatch|null>(null);
   const [stocktakeDraft,setStocktakeDraft] = useState({expected_quantity:'',counted_quantity:'',reason:''});
+  const [supplierReturnBatch,setSupplierReturnBatch] = useState<InventoryBatch|null>(null);
+  const [supplierReturnDraft,setSupplierReturnDraft] = useState({supplier:'',credit_note_number:'',quantity:'',reason:''});
   const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
   const [itemDraft,setItemDraft] = useState(emptyItem);
   const [receiptDraft,setReceiptDraft] = useState({...emptyReceipt,paid:canPay});
@@ -53,10 +56,10 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   async function load() {
     setLoading(true); setError('');
     try {
-      const [nextItems,nextBatches,nextReceipts,nextMovements] = await Promise.all([
-        api.inventoryItems('',canManage && showInactive), api.inventoryBatches(undefined,true), api.inventoryReceipts(), api.stockMovements(),
+      const [nextItems,nextBatches,nextReceipts,nextSupplierReturns,nextMovements] = await Promise.all([
+        api.inventoryItems('',canManage && showInactive), api.inventoryBatches(undefined,true), api.inventoryReceipts(), api.supplierReturns(), api.stockMovements(),
       ]);
-      setItems(nextItems); setBatches(nextBatches); setReceipts(nextReceipts); setMovements(nextMovements);
+      setItems(nextItems); setBatches(nextBatches); setReceipts(nextReceipts); setSupplierReturns(nextSupplierReturns); setMovements(nextMovements);
     } catch(e) { setError((e as Error).message); }
     finally { setLoading(false); }
   }
@@ -175,6 +178,37 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     finally { setBusy(false); }
   }
 
+
+  function beginSupplierReturn(batch:InventoryBatch) {
+    setSupplierReturnBatch(batch);
+    setSupplierReturnDraft({
+      supplier:batch.supplier,
+      credit_note_number:'',
+      quantity:'',
+      reason:'',
+    });
+  }
+
+  async function saveSupplierReturn(event:FormEvent) {
+    event.preventDefault();
+    if(!supplierReturnBatch) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const result=await api.createSupplierReturn({
+        supplier:supplierReturnDraft.supplier.trim(),
+        credit_note_number:supplierReturnDraft.credit_note_number.trim()||undefined,
+        reason:supplierReturnDraft.reason.trim(),
+        lines:[{batch_id:supplierReturnBatch.id,quantity:supplierReturnDraft.quantity}],
+      });
+      setSupplierReturnBatch(null);
+      setSupplierReturnDraft({supplier:'',credit_note_number:'',quantity:'',reason:''});
+      setMessage(`تم إصدار إشعار إرجاع ${result.return_code} بقيمة ائتمان ${result.total_credit} ج.م. وخُصمت الكمية من الدفعة. لا تُسجل القيمة كإيراد نقدي قبل استلام المبلغ فعليًا.`);
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+
   async function settleReceipt(event:FormEvent) {
     event.preventDefault(); if(!payReceipt) return; setBusy(true); setError(''); setMessage('');
     try {
@@ -187,11 +221,11 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
   useEffect(()=>{
-    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!payReceipt) return;
-    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setPayReceipt(null);}};
+    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!supplierReturnBatch&&!payReceipt) return;
+    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setPayReceipt(null);}};
     window.addEventListener('keydown',handle);
     return ()=>window.removeEventListener('keydown',handle);
-  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,payReceipt,busy]);
+  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,supplierReturnBatch,payReceipt,busy]);
 
   const categoryLabel=(value:string)=>({
     medication:'دواء',vaccine:'لقاح',consumable:'مستهلك طبي',equipment:'معدات',
@@ -237,7 +271,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="panel-heading"><div><h2>دفعات المخزون والصلاحية</h2><p className="muted">الدفعات المنتهية لا تُستخدم في الصرف التلقائي.</p></div></div>
       {batches.length===0 ? <div className="empty-state compact"><p>لا توجد دفعات مستلمة حتى الآن.</p></div> :
       <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th><th>تكلفة الوحدة</th><th>المورد</th><th>إجراء</th></tr></thead><tbody>
-        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button></>}</td></tr>})}
+        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button><button type="button" className="text-button" onClick={()=>beginSupplierReturn(batch)} disabled={Number(batch.remaining_quantity)<=0}>إرجاع للمورد</button></>}</td></tr>})}
       </tbody></table></div>}
     </section>
 
@@ -247,6 +281,15 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="table-wrap"><table><thead><tr><th>رقم الاستلام</th><th>المورد</th><th>المرجع</th><th>التاريخ</th><th>القيمة</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
         {receipts.map(receipt=><tr key={receipt.id}><td><span className="code-pill">{receipt.receipt_code}</span></td><td>{receipt.supplier}</td><td>{receipt.reference||'—'}</td><td>{dateLabel(receipt.received_at)}</td><td>{receipt.total_cost} ج.م.</td><td>{receipt.status==='paid'?<span className="active-pill">مسدد</span>:<span className="status-pill">غير مسدد</span>}</td><td>{receipt.status==='unpaid'&&canPay&&<button type="button" className="text-button" onClick={()=>setPayReceipt(receipt)}>تسجيل السداد</button>}</td></tr>)}
       </tbody></table></div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><h2>مرتجعات الموردين وإشعارات الدائن</h2><p className="muted">كل مرتجع يخصم رصيد الدفعة ويُسجل حركة مخزون وإشعار ائتمان تقديري حسب تكلفة الشراء.</p></div></div>
+      {supplierReturns.length===0 ? <div className="empty-state compact"><p>لا توجد مرتجعات للموردين.</p></div> :
+      <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>المورد</th><th>إشعار الدائن</th><th>السبب</th><th>قيمة الائتمان</th><th>التاريخ</th><th>الحالة</th></tr></thead><tbody>
+        {supplierReturns.map(document=><tr key={document.id}><td><span className="code-pill">{document.return_code}</span></td><td>{document.supplier}</td><td>{document.credit_note_number||'—'}</td><td>{document.reason}</td><td>{document.total_credit} ج.م.</td><td>{dateLabel(document.created_at)}</td><td><span className="status-pill">صدر إشعار دائن</span></td></tr>)}
+      </tbody></table></div>}
+      <small className="muted">قيمة الائتمان تقديرية وفق تكلفة الدفعة المسجلة. إصدار الإشعار لا يضيف مبلغًا إلى الخزينة؛ يُسجل التحصيل النقدي فقط عند استلامه فعليًا.</small>
     </section>
 
     <section className="panel">
@@ -309,6 +352,19 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
         <label>سبب التسوية<input required minLength={3} maxLength={500} value={adjustmentDraft.reason} onChange={e=>setAdjustmentDraft(v=>({...v,reason:e.target.value}))}/></label>
         <small className="muted">التسوية تُسجل كحركة جديدة ولا تعدّل الحركات السابقة. لا يمكن إعادة إضافة كمية إلى دفعة منتهية.</small>
         <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ التسجيل…':'تأكيد التسوية'}</button>
+      </form>
+    </section></div>}
+
+    {supplierReturnBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSupplierReturnBatch(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إرجاع مخزون إلى المورد">
+      <div className="modal-heading"><h2>إرجاع دفعة إلى المورد</h2><button type="button" onClick={()=>setSupplierReturnBatch(null)} disabled={busy}>×</button></div>
+      <p className="muted">{supplierReturnBatch.item_name} · {supplierReturnBatch.batch_number} · المتاح للإرجاع {supplierReturnBatch.remaining_quantity} {supplierReturnBatch.stock_unit} · تكلفة الوحدة {supplierReturnBatch.unit_cost} ج.م.</p>
+      <form className="form-stack" onSubmit={saveSupplierReturn}>
+        <label>المورد<input required minLength={2} maxLength={180} value={supplierReturnDraft.supplier} onChange={e=>setSupplierReturnDraft(v=>({...v,supplier:e.target.value}))}/><small className="muted">يجب أن يطابق المورد الذي استُلمت منه هذه الدفعة.</small></label>
+        <label>رقم إشعار الدائن من المورد (اختياري)<input maxLength={120} value={supplierReturnDraft.credit_note_number} onChange={e=>setSupplierReturnDraft(v=>({...v,credit_note_number:e.target.value}))}/></label>
+        <label>الكمية المرتجعة<input required type="number" min="0.001" max={supplierReturnBatch.remaining_quantity} step="0.001" value={supplierReturnDraft.quantity} onChange={e=>setSupplierReturnDraft(v=>({...v,quantity:e.target.value}))}/></label>
+        <label>سبب الإرجاع<input required minLength={3} maxLength={480} value={supplierReturnDraft.reason} onChange={e=>setSupplierReturnDraft(v=>({...v,reason:e.target.value}))} placeholder="مثال: عبوات تالفة / مرتجع متفق عليه"/></label>
+        <small className="muted">قيمة إشعار الدائن تُحسب من تكلفة الشراء المخزنة للدفعة، ويُحفظ المرتجع وحركة الخروج وسجل التدقيق في معاملة واحدة. لا يُسجل المبلغ كتحصيل نقدي.</small>
+        <button type="submit" className="primary full" disabled={busy||!supplierReturnDraft.quantity||supplierReturnDraft.reason.trim().length<3}>{busy?'جارٍ تسجيل المرتجع…':'تأكيد الإرجاع وإصدار إشعار الدائن'}</button>
       </form>
     </section></div>}
 

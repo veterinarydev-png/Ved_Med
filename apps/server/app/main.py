@@ -32,13 +32,13 @@ from .database import Base, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryDispense, InventoryReceipt, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierReturnCreate,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -120,7 +120,7 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(
-    title="Vet med API", version="0.4.18", description="LAN-first veterinary clinic management API", lifespan=lifespan,
+    title="Vet med API", version="0.4.19", description="LAN-first veterinary clinic management API", lifespan=lifespan,
     docs_url=None if APP_ENV == "production" else "/docs",
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
@@ -2001,6 +2001,179 @@ def stocktake_inventory_batch(
         "changed": True,
         "expired": bool(batch.expiry_date and batch.expiry_date < clinic_today()),
         "movement_code": movement.movement_code,
+    }
+
+
+@app.get("/api/inventory/supplier-returns")
+def list_supplier_returns(
+    request: Request,
+    limit: int = 200,
+    user: User = Depends(require_permission("inventory.view")),
+    db: Session = Depends(get_db),
+):
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    rows = db.execute(
+        select(SupplierReturn, User.full_name)
+        .join(User, User.id == SupplierReturn.created_by)
+        .order_by(SupplierReturn.created_at.desc(), SupplierReturn.id.desc())
+        .limit(limit)
+    ).all()
+    log_event(db, request, user, "VIEW_SUPPLIER_RETURNS", "supplier_return")
+    db.commit()
+    return [
+        {
+            "id": document.id,
+            "return_code": document.return_code,
+            "supplier": document.supplier,
+            "credit_note_number": document.credit_note_number,
+            "reason": document.reason,
+            "total_credit": str(document.total_credit),
+            "status": document.status,
+            "created_at": document.created_at,
+            "created_by_name": actor_name,
+        }
+        for document, actor_name in rows
+    ]
+
+
+@app.post("/api/inventory/supplier-returns")
+def create_supplier_return(
+    payload: SupplierReturnCreate,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    batch_ids = sorted(line.batch_id for line in payload.lines)
+    locked_batches = db.scalars(
+        select(InventoryBatch)
+        .where(InventoryBatch.id.in_(batch_ids))
+        .order_by(InventoryBatch.id)
+        .with_for_update()
+    ).all()
+    batches_by_id = {batch.id: batch for batch in locked_batches}
+    if len(batches_by_id) != len(batch_ids):
+        raise HTTPException(404, "One or more selected inventory batches were not found")
+
+    prepared_lines = []
+    total_credit = Decimal("0.00")
+    for line in payload.lines:
+        batch = batches_by_id[line.batch_id]
+        quantity = stock_quantity(line.quantity)
+        remaining = stock_quantity(Decimal(batch.remaining_quantity))
+        if quantity > remaining:
+            raise HTTPException(
+                409,
+                f"Cannot return {quantity} units from batch {batch.batch_number}; only {remaining} remain.",
+            )
+        receipt = db.get(InventoryReceipt, batch.receipt_id)
+        if not receipt or receipt.supplier.strip().casefold() != payload.supplier.strip().casefold():
+            raise HTTPException(
+                422,
+                f"Batch {batch.batch_number} was not received from the selected supplier.",
+            )
+        item = db.get(InventoryItem, batch.item_id)
+        if not item:
+            raise HTTPException(409, f"Inventory item for batch {batch.batch_number} is unavailable.")
+        unit_cost = money(Decimal(batch.unit_cost))
+        line_credit = money(quantity * unit_cost)
+        prepared_lines.append((line, batch, item, quantity, unit_cost, line_credit))
+        total_credit += line_credit
+
+    total_credit = money(total_credit)
+    if total_credit > Decimal("9999999999.99"):
+        raise HTTPException(422, "Supplier credit note exceeds supported EGP precision.")
+
+    document = SupplierReturn(
+        return_code=next_code(db, SupplierReturn, "return_code", "SRT"),
+        supplier=payload.supplier,
+        credit_note_number=payload.credit_note_number,
+        reason=payload.reason,
+        total_credit=total_credit,
+        status="issued",
+        created_by=user.id,
+    )
+    db.add(document)
+    db.flush()
+    finalize_code(document, "return_code", "SRT")
+
+    result_lines = []
+    for _line, batch, item, quantity, unit_cost, line_credit in prepared_lines:
+        adjustment = InventoryAdjustment(
+            batch_id=batch.id,
+            direction="out",
+            quantity=quantity,
+            reason=f"Supplier return {document.return_code}: {payload.reason}",
+            created_by=user.id,
+        )
+        db.add(adjustment)
+        db.flush()
+        batch.remaining_quantity = stock_quantity(Decimal(batch.remaining_quantity) - quantity)
+        movement = _create_stock_movement(
+            db,
+            item_id=item.id,
+            batch_id=batch.id,
+            source_type="adjustment",
+            source_id=adjustment.id,
+            direction="out",
+            quantity=quantity,
+            unit_cost=unit_cost,
+            reason=f"Supplier return {document.return_code} to {payload.supplier}",
+            created_by=user.id,
+            occurred_at=adjustment.occurred_at,
+        )
+        detail = SupplierReturnLine(
+            supplier_return_id=document.id,
+            batch_id=batch.id,
+            adjustment_id=adjustment.id,
+            sku=item.sku,
+            item_name=item.name,
+            batch_number=batch.batch_number,
+            quantity=quantity,
+            unit_cost=unit_cost,
+            credit_total=line_credit,
+        )
+        db.add(detail)
+        result_lines.append({
+            "batch_id": batch.id,
+            "sku": item.sku,
+            "item_name": item.name,
+            "batch_number": batch.batch_number,
+            "quantity": str(quantity),
+            "unit_cost": str(unit_cost),
+            "credit_total": str(line_credit),
+            "remaining_quantity": str(batch.remaining_quantity),
+            "movement_code": movement.movement_code,
+        })
+
+    log_event(
+        db, request, user, "INVENTORY_SUPPLIER_RETURN_CREATE",
+        "supplier_return", document.id,
+        new_value={
+            "return_code": document.return_code,
+            "supplier": document.supplier,
+            "credit_note_number": document.credit_note_number,
+            "reason": document.reason,
+            "total_credit": str(total_credit),
+            "lines": result_lines,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Supplier return conflicts with an existing stock or credit-note record") from exc
+
+    return {
+        "id": document.id,
+        "return_code": document.return_code,
+        "supplier": document.supplier,
+        "credit_note_number": document.credit_note_number,
+        "reason": document.reason,
+        "total_credit": str(total_credit),
+        "currency": CURRENCY,
+        "status": document.status,
+        "lines": result_lines,
     }
 
 
