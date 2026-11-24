@@ -105,7 +105,7 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_supplier_return_snapshot_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $ BEGIN "
+            "LANGUAGE plpgsql AS $$ BEGIN "
             "IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'supplier_returns are append-only'; END IF; "
             "IF NEW.return_code IS DISTINCT FROM OLD.return_code "
             "OR NEW.supplier IS DISTINCT FROM OLD.supplier "
@@ -115,7 +115,7 @@ def upgrade():
             "OR NEW.created_by IS DISTINCT FROM OLD.created_by "
             "OR NEW.created_at IS DISTINCT FROM OLD.created_at "
             "THEN RAISE EXCEPTION 'supplier_returns are append-only except settlement status'; END IF; "
-            "RETURN NEW; END; $"
+            "RETURN NEW; END; $$"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER supplier_returns_snapshot_immutable BEFORE UPDATE OR DELETE ON supplier_returns "
@@ -123,7 +123,7 @@ def upgrade():
         )
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_supplier_return_line_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'supplier_return_lines are append-only'; RETURN OLD; END; $"
+            "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'supplier_return_lines are append-only'; RETURN OLD; END; $$"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER supplier_return_lines_append_only BEFORE UPDATE OR DELETE ON supplier_return_lines "
