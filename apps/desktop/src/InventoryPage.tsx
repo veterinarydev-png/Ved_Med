@@ -46,6 +46,8 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [stocktakeDraft,setStocktakeDraft] = useState({expected_quantity:'',counted_quantity:'',reason:''});
   const [supplierReturnBatch,setSupplierReturnBatch] = useState<InventoryBatch|null>(null);
   const [supplierReturnDraft,setSupplierReturnDraft] = useState({supplier:'',credit_note_number:'',quantity:'',reason:''});
+  const [settlementReturn,setSettlementReturn] = useState<SupplierReturnDocument|null>(null);
+  const [settlementDraft,setSettlementDraft] = useState({amount:'',method:'cash',reference:''});
   const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
   const [itemDraft,setItemDraft] = useState(emptyItem);
   const [receiptDraft,setReceiptDraft] = useState({...emptyReceipt,paid:canPay});
@@ -209,6 +211,37 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
 
+  function beginSupplierCreditSettlement(document:SupplierReturnDocument) {
+    setSettlementReturn(document);
+    setSettlementDraft({
+      amount:document.outstanding_credit,
+      method:'cash',
+      reference:document.credit_note_number||'',
+    });
+  }
+
+  async function saveSupplierCreditSettlement(event:FormEvent) {
+    event.preventDefault();
+    if(!settlementReturn) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const result=await api.settleSupplierCredit(settlementReturn.id,{
+        amount:settlementDraft.amount,
+        method:settlementDraft.method,
+        reference:settlementDraft.reference.trim()||undefined,
+      });
+      setSettlementReturn(null);
+      setSettlementDraft({amount:'',method:'cash',reference:''});
+      setMessage(
+        result.outstanding_credit==='0.00'
+          ? `تم تحصيل إشعار الدائن بالكامل. إجمالي التحصيل ${result.settled_amount} ج.م.`
+          : `تم تسجيل تحصيل جزئي ${result.amount_received} ج.م.؛ المتبقي ${result.outstanding_credit} ج.م.`
+      );
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function settleReceipt(event:FormEvent) {
     event.preventDefault(); if(!payReceipt) return; setBusy(true); setError(''); setMessage('');
     try {
@@ -221,11 +254,11 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
   useEffect(()=>{
-    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!supplierReturnBatch&&!payReceipt) return;
-    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setPayReceipt(null);}};
+    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!supplierReturnBatch&&!settlementReturn&&!payReceipt) return;
+    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setSettlementReturn(null);setPayReceipt(null);}};
     window.addEventListener('keydown',handle);
     return ()=>window.removeEventListener('keydown',handle);
-  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,supplierReturnBatch,payReceipt,busy]);
+  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,supplierReturnBatch,settlementReturn,payReceipt,busy]);
 
   const categoryLabel=(value:string)=>({
     medication:'دواء',vaccine:'لقاح',consumable:'مستهلك طبي',equipment:'معدات',
@@ -286,8 +319,19 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     <section className="panel">
       <div className="panel-heading"><div><h2>مرتجعات الموردين وإشعارات الدائن</h2><p className="muted">كل مرتجع يخصم رصيد الدفعة ويُسجل حركة مخزون وإشعار ائتمان تقديري حسب تكلفة الشراء.</p></div></div>
       {supplierReturns.length===0 ? <div className="empty-state compact"><p>لا توجد مرتجعات للموردين.</p></div> :
-      <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>المورد</th><th>إشعار الدائن</th><th>السبب</th><th>قيمة الائتمان</th><th>التاريخ</th><th>الحالة</th></tr></thead><tbody>
-        {supplierReturns.map(document=><tr key={document.id}><td><span className="code-pill">{document.return_code}</span></td><td>{document.supplier}</td><td>{document.credit_note_number||'—'}</td><td>{document.reason}</td><td>{document.total_credit} ج.م.</td><td>{dateLabel(document.created_at)}</td><td><span className="status-pill">صدر إشعار دائن</span></td></tr>)}
+      <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>المورد</th><th>إشعار الدائن</th><th>السبب</th><th>قيمة الائتمان</th><th>تم تحصيله</th><th>المتبقي</th><th>التاريخ</th><th>الحالة</th><th>إجراء مالي</th></tr></thead><tbody>
+        {supplierReturns.map(document=><tr key={document.id}>
+          <td><span className="code-pill">{document.return_code}</span></td>
+          <td>{document.supplier}</td>
+          <td>{document.credit_note_number||'—'}</td>
+          <td>{document.reason}</td>
+          <td>{document.total_credit} ج.م.</td>
+          <td className="online-text">{document.settled_amount} ج.م.</td>
+          <td>{document.outstanding_credit} ج.م.</td>
+          <td>{dateLabel(document.created_at)}</td>
+          <td><span className={document.status==='settled'?'active-pill':'status-pill'}>{document.status==='settled'?'تم التحصيل بالكامل':document.status==='partially_settled'?'تحصيل جزئي':'بانتظار التحصيل'}</span></td>
+          <td>{canPay && Number(document.outstanding_credit)>0 ? <button type="button" className="text-button" onClick={()=>beginSupplierCreditSettlement(document)}>تسجيل تحصيل</button> : document.status==='settled' ? 'مكتمل' : '—'}</td>
+        </tr>)}
       </tbody></table></div>}
       <small className="muted">قيمة الائتمان تقديرية وفق تكلفة الدفعة المسجلة. إصدار الإشعار لا يضيف مبلغًا إلى الخزينة؛ يُسجل التحصيل النقدي فقط عند استلامه فعليًا.</small>
     </section>
@@ -365,6 +409,19 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
         <label>سبب الإرجاع<input required minLength={3} maxLength={480} value={supplierReturnDraft.reason} onChange={e=>setSupplierReturnDraft(v=>({...v,reason:e.target.value}))} placeholder="مثال: عبوات تالفة / مرتجع متفق عليه"/></label>
         <small className="muted">قيمة إشعار الدائن تُحسب من تكلفة الشراء المخزنة للدفعة، ويُحفظ المرتجع وحركة الخروج وسجل التدقيق في معاملة واحدة. لا يُسجل المبلغ كتحصيل نقدي.</small>
         <button type="submit" className="primary full" disabled={busy||!supplierReturnDraft.quantity||supplierReturnDraft.reason.trim().length<3}>{busy?'جارٍ تسجيل المرتجع…':'تأكيد الإرجاع وإصدار إشعار الدائن'}</button>
+      </form>
+    </section></div>}
+
+    {settlementReturn && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSettlementReturn(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="تحصيل إشعار دائن من مورد">
+      <div className="modal-heading"><h2>تحصيل إشعار دائن من المورد</h2><button type="button" onClick={()=>setSettlementReturn(null)} disabled={busy}>×</button></div>
+      <p className="muted">{settlementReturn.return_code} · {settlementReturn.supplier} · قيمة الإشعار {settlementReturn.total_credit} ج.م.</p>
+      <div className="notice warning">المحصّل سابقًا: {settlementReturn.settled_amount} ج.م. · الرصيد المتبقي: {settlementReturn.outstanding_credit} ج.م.</div>
+      <form className="form-stack" onSubmit={saveSupplierCreditSettlement}>
+        <label>المبلغ المستلم الآن (ج.م.)<input required type="number" min="0.01" max={settlementReturn.outstanding_credit} step="0.01" value={settlementDraft.amount} onChange={e=>setSettlementDraft(v=>({...v,amount:e.target.value}))}/></label>
+        <label>طريقة الاستلام<select value={settlementDraft.method} onChange={e=>setSettlementDraft(v=>({...v,method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>
+        <label>مرجع التحصيل / رقم التحويل<input maxLength={120} value={settlementDraft.reference} onChange={e=>setSettlementDraft(v=>({...v,reference:e.target.value}))}/></label>
+        <small className="muted">يُسجل المبلغ كإيراد في دفتر الخزينة عند تأكيد الاستلام فقط. يدعم النظام التحصيل الجزئي، ويرفض تجاوز قيمة إشعار الدائن.</small>
+        <button type="submit" className="primary full" disabled={busy||!settlementDraft.amount||Number(settlementDraft.amount)<=0||Number(settlementDraft.amount)>Number(settlementReturn.outstanding_credit)}>{busy?'جارٍ تسجيل التحصيل…':'تأكيد استلام المبلغ وإضافته للخزينة'}</button>
       </form>
     </section></div>}
 
