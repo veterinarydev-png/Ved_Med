@@ -88,7 +88,10 @@ def upgrade():
             "OR NEW.total_credit IS NOT OLD.total_credit "
             "OR NEW.created_by IS NOT OLD.created_by "
             "OR NEW.created_at IS NOT OLD.created_at "
-            "BEGIN SELECT RAISE(ABORT, 'supplier_returns are append-only except settlement status'); END"
+            "OR NEW.status NOT IN ('issued', 'partially_settled', 'settled') "
+            "OR (OLD.status = 'settled' AND NEW.status <> 'settled') "
+            "OR (OLD.status = 'partially_settled' AND NEW.status = 'issued') "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_returns are append-only except valid settlement status transitions'); END"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER supplier_returns_no_delete BEFORE DELETE ON supplier_returns "
@@ -105,8 +108,12 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_supplier_return_snapshot_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $$ BEGIN "
+            "LANGUAGE plpgsql AS $ BEGIN "
             "IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'supplier_returns are append-only'; END IF; "
+            "IF NEW.status NOT IN ('issued', 'partially_settled', 'settled') "
+            "OR (OLD.status = 'settled' AND NEW.status <> 'settled') "
+            "OR (OLD.status = 'partially_settled' AND NEW.status = 'issued') "
+            "THEN RAISE EXCEPTION 'invalid supplier return settlement status transition'; END IF; "
             "IF NEW.return_code IS DISTINCT FROM OLD.return_code "
             "OR NEW.supplier IS DISTINCT FROM OLD.supplier "
             "OR NEW.credit_note_number IS DISTINCT FROM OLD.credit_note_number "
