@@ -58,3 +58,11 @@
 ## Financial data integrity — EGP-only
 
 `EGP` is a system invariant, not a tenant preference. The display symbol is `ج.م.`. Do not change legacy invoice currency labels directly in SQL. If the migration detects a foreign-currency invoice, take a verified backup and reconcile it through a documented historical exchange-rate process before migrating; preserve the original amount, original currency and converted amount as an auditable record.
+
+
+## Supplier returns and credit settlement
+
+- Supplier-return source fields and line snapshots are protected by database triggers against ordinary UPDATE/DELETE. Only a constrained settlement status transition is allowed on the header; the batch stock adjustment and audit event remain separate immutable records.
+- Supplier-credit settlement rows are append-only. The API locks the supplier-return row while computing the outstanding credit, rejects amounts above the remaining balance, and inserts the settlement and cashbook income row in one transaction.
+- Do not record a supplier credit note as cash until money or a bank/card/wallet receipt is actually received. Partial receipts create separate cashbook entries; the accumulated settlement amount cannot exceed the credit-note total.
+- Supplier-return audit events require `inventory.view`; actual cashbook settlement events and settlement history require `finance.view`. Recording collections requires `finance.create`.
