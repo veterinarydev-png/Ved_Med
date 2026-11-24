@@ -791,7 +791,7 @@ class InventoryAdjustmentCreate(BaseModel):
 class InventoryStocktake(BaseModel):
     expected_quantity: Decimal = Field(ge=0, max_digits=12, decimal_places=3)
     counted_quantity: Decimal = Field(ge=0, max_digits=12, decimal_places=3)
-    reason: str = Field(min_length=3, max_length=500)
+    reason: str = Field(min_length=3, max_length=480)
 
     @field_validator("reason")
     @classmethod
