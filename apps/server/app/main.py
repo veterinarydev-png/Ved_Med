@@ -38,7 +38,7 @@ from .models import (
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryReceiptCreate, InventoryReceiptPay,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -179,7 +179,15 @@ def next_code(db: Session, model, field: str, prefix: str) -> str:
     # Temporary unique value satisfies NOT NULL/UNIQUE before INSERT. Replace it
     # after flush with a code derived from the DB-generated primary key, avoiding
     # count()+1 collisions when several clinic PCs create records concurrently.
-    return f"{prefix}-TMP-{uuid.uuid4().hex.upper()}"
+    # Keep the temporary value within the actual database column length: PostgreSQL
+    # enforces VARCHAR(n), unlike SQLite's developer/test database.
+    temporary = f"{prefix}-TMP-{uuid.uuid4().hex[:16].upper()}"
+    max_length = model.__table__.c[field].type.length
+    if max_length is not None and len(temporary) > max_length:
+        raise ValueError(
+            f"Temporary {model.__name__}.{field} code exceeds its {max_length}-character column"
+        )
+    return temporary
 
 
 def finalize_code(row, field: str, prefix: str) -> None:
@@ -1478,6 +1486,73 @@ def create_inventory_item(
         "expired_quantity": "0.000", "unverified_quantity": "0.000",
         "low_stock": Decimal(item.reorder_level) > 0,
     }
+
+
+@app.put("/api/inventory/items/{item_id}")
+def update_inventory_item(
+    item_id: int,
+    payload: InventoryItemUpdate,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    item = db.scalar(
+        select(InventoryItem).where(InventoryItem.id == item_id).with_for_update()
+    )
+    if not item:
+        raise HTTPException(404, "Inventory item not found")
+
+    has_batches = bool(db.scalar(
+        select(func.count()).select_from(InventoryBatch).where(InventoryBatch.item_id == item.id)
+    ) or 0)
+    if has_batches and payload.category != item.category:
+        raise HTTPException(
+            409,
+            "An inventory item's category cannot change after batch history exists; create a new SKU instead",
+        )
+    if has_batches and payload.stock_unit != item.stock_unit:
+        raise HTTPException(
+            409,
+            "An inventory item's stock unit cannot change after batch history exists; use a new SKU and controlled stock migration",
+        )
+
+    changes = payload.model_dump()
+    old_value = {
+        "sku": item.sku,
+        "name": item.name,
+        "category": item.category,
+        "active_ingredient": item.active_ingredient,
+        "dosage_form": item.dosage_form,
+        "stock_unit": item.stock_unit,
+        "reorder_level": str(item.reorder_level),
+        "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
+        "is_active": item.is_active,
+    }
+    for field, value in changes.items():
+        setattr(item, field, value)
+
+    new_value = {
+        "sku": item.sku,
+        "name": item.name,
+        "category": item.category,
+        "active_ingredient": item.active_ingredient,
+        "dosage_form": item.dosage_form,
+        "stock_unit": item.stock_unit,
+        "reorder_level": str(item.reorder_level),
+        "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
+        "is_active": item.is_active,
+    }
+    try:
+        log_event(
+            db, request, user, "INVENTORY_ITEM_UPDATE", "inventory_item", item.id,
+            old_value=old_value, new_value=new_value,
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "SKU already exists or inventory item conflicts with a database constraint") from exc
+
+    return {"id": item.id, **new_value}
 
 
 @app.get("/api/inventory/receipts")

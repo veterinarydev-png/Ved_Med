@@ -115,7 +115,7 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_cashbook_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'cashbook_entries are append-only'; RETURN OLD; END; $"
+            "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'cashbook_entries are append-only'; RETURN OLD; END; $$"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER cashbook_entries_append_only BEFORE UPDATE OR DELETE ON cashbook_entries "

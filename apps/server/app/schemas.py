@@ -677,6 +677,10 @@ class InventoryItemCreate(BaseModel):
         return value
 
 
+class InventoryItemUpdate(InventoryItemCreate):
+    is_active: bool = True
+
+
 class InventoryReceiptLine(BaseModel):
     inventory_item_id: int = Field(ge=1)
     batch_number: str = Field(min_length=1, max_length=100)

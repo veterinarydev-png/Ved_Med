@@ -154,7 +154,7 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_stock_movement_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'stock_movements are append-only'; RETURN OLD; END; $"
+            "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stock_movements are append-only'; RETURN OLD; END; $$"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER stock_movements_append_only BEFORE UPDATE OR DELETE ON stock_movements "
@@ -173,7 +173,7 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_inventory_dispense_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'inventory_dispenses are append-only'; RETURN OLD; END; $"
+            "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'inventory_dispenses are append-only'; RETURN OLD; END; $$"
         )
         bind.exec_driver_sql(
             "CREATE TRIGGER inventory_dispenses_append_only BEFORE UPDATE OR DELETE ON inventory_dispenses "

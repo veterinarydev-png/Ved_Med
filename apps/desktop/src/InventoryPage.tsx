@@ -36,6 +36,9 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [message,setMessage] = useState('');
   const [query,setQuery] = useState('');
   const [itemOpen,setItemOpen] = useState(false);
+  const [editingItem,setEditingItem] = useState<number|null>(null);
+  const [itemActive,setItemActive] = useState(true);
+  const [showInactive,setShowInactive] = useState(false);
   const [receiptOpen,setReceiptOpen] = useState(false);
   const [adjustmentBatch,setAdjustmentBatch] = useState<InventoryBatch|null>(null);
   const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
@@ -49,13 +52,13 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     setLoading(true); setError('');
     try {
       const [nextItems,nextBatches,nextReceipts,nextMovements] = await Promise.all([
-        api.inventoryItems(), api.inventoryBatches(undefined,true), api.inventoryReceipts(), api.stockMovements(),
+        api.inventoryItems('',canManage && showInactive), api.inventoryBatches(undefined,true), api.inventoryReceipts(), api.stockMovements(),
       ]);
       setItems(nextItems); setBatches(nextBatches); setReceipts(nextReceipts); setMovements(nextMovements);
     } catch(e) { setError((e as Error).message); }
     finally { setLoading(false); }
   }
-  useEffect(()=>{ void load(); },[]);
+  useEffect(()=>{ void load(); },[showInactive]);
 
   const visibleItems = useMemo(()=>{
     const q=query.trim().toLocaleLowerCase();
@@ -73,17 +76,40 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const selectedReceiptItem = items.find(item=>String(item.id)===receiptDraft.item_id);
   const expiryRequired = selectedReceiptItem?.category === 'medication' || selectedReceiptItem?.category === 'vaccine';
 
-  async function createItem(event:FormEvent) {
+  function beginEditItem(item:InventoryItem) {
+    setEditingItem(item.id);
+    setItemActive(item.is_active);
+    setItemDraft({
+      sku:item.sku,
+      name:item.name,
+      category:item.category,
+      active_ingredient:item.active_ingredient||'',
+      dosage_form:item.dosage_form||'',
+      stock_unit:item.stock_unit,
+      reorder_level:item.reorder_level,
+      default_sale_price:item.default_sale_price||'',
+    });
+    setItemOpen(true);
+  }
+
+  async function saveItem(event:FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    const payload = {
+      sku:itemDraft.sku.trim(), name:itemDraft.name.trim(), category:itemDraft.category,
+      active_ingredient:itemDraft.active_ingredient.trim()||undefined,
+      dosage_form:itemDraft.dosage_form.trim()||undefined,
+      stock_unit:itemDraft.stock_unit.trim(), reorder_level:itemDraft.reorder_level,
+      default_sale_price:itemDraft.default_sale_price||undefined,
+    };
     try {
-      await api.createInventoryItem({
-        sku:itemDraft.sku.trim(), name:itemDraft.name.trim(), category:itemDraft.category,
-        active_ingredient:itemDraft.active_ingredient.trim()||undefined,
-        dosage_form:itemDraft.dosage_form.trim()||undefined,
-        stock_unit:itemDraft.stock_unit.trim(), reorder_level:itemDraft.reorder_level,
-        default_sale_price:itemDraft.default_sale_price||undefined,
-      });
-      setItemOpen(false); setItemDraft(emptyItem); setMessage('تم إنشاء الصنف في دليل المخزون.');
+      if (editingItem !== null) {
+        await api.updateInventoryItem(editingItem,{...payload,is_active:itemActive});
+        setMessage(itemActive?'تم تحديث بيانات الصنف.':'تم إيقاف الصنف مع الاحتفاظ بسجل دفعاته وحركاته.');
+      } else {
+        await api.createInventoryItem(payload);
+        setMessage('تم إنشاء الصنف في دليل المخزون.');
+      }
+      setItemOpen(false); setEditingItem(null); setItemActive(true); setItemDraft(emptyItem);
       await load();
     } catch(e) { setError((e as Error).message); }
     finally { setBusy(false); }
@@ -151,7 +177,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div><p className="eyebrow">MEDICINE & SUPPLY CONTROL</p><h1>المخزون والدفعات</h1><p className="muted">تتبع الكميات والدفعات والصلاحية، مع صرف FEFO وربط مشتريات المخزون بالخزينة.</p></div>
       <div className="heading-actions">
         <button type="button" className="secondary" onClick={()=>void load()} disabled={loading}>{loading?'جارٍ التحديث…':'تحديث المخزون ↻'}</button>
-        {canCreate && <button type="button" className="secondary" onClick={()=>setItemOpen(true)}>＋ صنف جديد</button>}
+        {canCreate && <button type="button" className="secondary" onClick={()=>{setEditingItem(null);setItemActive(true);setItemDraft(emptyItem);setItemOpen(true);}}>＋ صنف جديد</button>}
         {canCreate && <button type="button" className="primary" onClick={()=>setReceiptOpen(true)}>＋ استلام دفعة</button>}
       </div>
     </div>
@@ -169,11 +195,11 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     </section>}
 
     <section className="panel">
-      <div className="panel-heading"><div><h2>دليل الأصناف</h2><p className="muted">{visibleItems.length} صنف ظاهر</p></div><div className="inventory-search"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ابحث بالاسم أو SKU أو المادة الفعالة…"/></div></div>
+      <div className="panel-heading"><div><h2>دليل الأصناف</h2><p className="muted">{visibleItems.length} صنف ظاهر</p></div><div className="inventory-search"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ابحث بالاسم أو SKU أو المادة الفعالة…"/>{canManage && <label className="inventory-checkbox"><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> عرض الأصناف الموقوفة</label>}</div></div>
       {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المخزون…</div> :
       visibleItems.length===0 ? <div className="empty-state compact"><p>لا توجد أصناف مطابقة. أضف صنفًا جديدًا أو غيّر البحث.</p></div> :
-      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>إجمالي المخزون</th><th>المتاح للصرف</th><th>منتهي</th><th>صلاحية غير مسجلة</th><th>حد الطلب</th><th>الحالة</th></tr></thead><tbody>
-        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td className={Number(item.unverified_quantity)>0?'danger-text':''}>{item.unverified_quantity}</td><td>{item.reorder_level}</td><td>{item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td></tr>)}
+      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>إجمالي المخزون</th><th>المتاح للصرف</th><th>منتهي</th><th>صلاحية غير مسجلة</th><th>حد الطلب</th><th>الحالة</th>{canManage && <th>إدارة</th>}</tr></thead><tbody>
+        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td className={Number(item.unverified_quantity)>0?'danger-text':''}>{item.unverified_quantity}</td><td>{item.reorder_level}</td><td>{!item.is_active?<span className="inactive-pill">موقوف</span>:item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td>{canManage && <td><button type="button" className="text-button" onClick={()=>beginEditItem(item)}>تعديل</button></td>}</tr>)}
       </tbody></table></div>}
     </section>
 
@@ -201,15 +227,17 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       </tbody></table></div>}
     </section>
 
-    {itemOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setItemOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إضافة صنف للمخزون">
-      <div className="modal-heading"><h2>إضافة صنف للمخزون</h2><button type="button" onClick={()=>setItemOpen(false)} disabled={busy}>×</button></div>
-      <form className="form-stack" onSubmit={createItem}>
+    {itemOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setItemOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={editingItem!==null?'تعديل صنف المخزون':'إضافة صنف للمخزون'}>
+      <div className="modal-heading"><h2>{editingItem!==null?'تعديل بيانات الصنف':'إضافة صنف للمخزون'}</h2><button type="button" onClick={()=>setItemOpen(false)} disabled={busy}>×</button></div>
+      <form className="form-stack" onSubmit={saveItem}>
         <div className="form-row"><label>SKU / كود الصنف<input required minLength={2} maxLength={48} value={itemDraft.sku} onChange={e=>setItemDraft(v=>({...v,sku:e.target.value.toUpperCase()}))}/></label><label>اسم الصنف<input required minLength={2} maxLength={180} value={itemDraft.name} onChange={e=>setItemDraft(v=>({...v,name:e.target.value}))}/></label></div>
-        <div className="form-row"><label>التصنيف<select value={itemDraft.category} onChange={e=>setItemDraft(v=>({...v,category:e.target.value}))}><option value="medication">دواء</option><option value="vaccine">لقاح</option><option value="consumable">مستهلك طبي</option><option value="equipment">معدات</option></select></label><label>وحدة المخزون<input required maxLength={40} value={itemDraft.stock_unit} onChange={e=>setItemDraft(v=>({...v,stock_unit:e.target.value}))} placeholder="قرص / كبسولة / زجاجة"/></label></div>
+        <div className="form-row"><label>التصنيف<select disabled={editingItem!==null&&batches.some(batch=>batch.item_id===editingItem)} value={itemDraft.category} onChange={e=>setItemDraft(v=>({...v,category:e.target.value}))}><option value="medication">دواء</option><option value="vaccine">لقاح</option><option value="consumable">مستهلك طبي</option><option value="equipment">معدات</option></select></label><label>وحدة المخزون<input required maxLength={40} readOnly={editingItem!==null&&batches.some(batch=>batch.item_id===editingItem)} value={itemDraft.stock_unit} onChange={e=>setItemDraft(v=>({...v,stock_unit:e.target.value}))} placeholder="قرص / كبسولة / زجاجة"/></label></div>
         <label>المادة الفعالة (اختياري)<input value={itemDraft.active_ingredient} onChange={e=>setItemDraft(v=>({...v,active_ingredient:e.target.value}))}/></label>
         <div className="form-row"><label>الشكل الدوائي<input value={itemDraft.dosage_form} onChange={e=>setItemDraft(v=>({...v,dosage_form:e.target.value}))} placeholder="قرص / شراب / حقن"/></label><label>حد إعادة الطلب<input type="number" min="0" step="0.001" value={itemDraft.reorder_level} onChange={e=>setItemDraft(v=>({...v,reorder_level:e.target.value}))}/></label></div>
         <label>سعر البيع الافتراضي (ج.م. - اختياري)<input type="number" min="0" step="0.01" value={itemDraft.default_sale_price} onChange={e=>setItemDraft(v=>({...v,default_sale_price:e.target.value}))}/><small className="muted">للعرض المرجعي فقط حاليًا؛ لن يضاف تلقائيًا إلى الفاتورة.</small></label>
-        <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':'حفظ الصنف'}</button>
+        {editingItem!==null && <label className="inventory-checkbox"><input type="checkbox" checked={itemActive} onChange={e=>setItemActive(e.target.checked)}/> الصنف نشط ومتاح لاستلام وصرف دفعات جديدة</label>}
+        {editingItem!==null && batches.some(batch=>batch.item_id===editingItem) && <small className="muted">لا يمكن تغيير التصنيف أو وحدة القياس بعد وجود سجل دفعات؛ للحفاظ على صحة كميات وحركات المخزون التاريخية.</small>}
+        <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':editingItem!==null?'حفظ التعديلات':'حفظ الصنف'}</button>
       </form>
     </section></div>}
 
