@@ -43,8 +43,8 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 The settlement feature and security hardening have been committed on `phase-8/supplier-credit-settlement`. It is not declared complete until a fresh workflow passes:
 - API tests for partial/full supplier-credit collection, overcollection rejection, finance permissions, cashbook accounting and settlement immutability.
 - SQLite migration through `0011_supplier_credit_settlements`.
-- PostgreSQL 17 migration through `0011_supplier_credit_settlements` and 14 rejected UPDATE/DELETE attempts across seven protected ledgers/snapshots.
-- Existing FEFO concurrency and encrypted PostgreSQL backup/restore checks against the new Alembic head.
+- PostgreSQL 17 migration through `0011_supplier_credit_settlements` and 15 rejected UPDATE/DELETE attempts across seven protected ledgers/snapshots.
+- Existing FEFO concurrency and encrypted PostgreSQL backup/restore checks against the new Alembic head, including restoration of supplier credit notes, partial settlements and related cashbook entries.
 - Windows typecheck, NSIS build, and installer install/launch/uninstall smoke test.
 
 ## Remaining manual clinic acceptance
