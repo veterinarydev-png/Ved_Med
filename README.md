@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
 
-> **Release status (24 November 2026):** `v0.4.19` is the latest published Windows installer. `0.4.20` is a source candidate on PR #12 that adds supplier-credit settlement. PR #12's previous head passed workflow run #105, but the current permission-hardening and supplier-settlement concurrency changes must pass fresh CI before merge. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
+> **Release status (24 November 2026):** `v0.4.19` is the latest published Windows installer. `0.4.20` is the supplier-credit settlement candidate on PR #12. The current PR head (`95b2fcb2fd3c9a29496af0f988cd4b1d2588ae61`) passed all five CI jobs in workflow run #117, including 86 backend tests, PostgreSQL 17 acceptance, encrypted backup/restore and Windows installer smoke tests. PR #12 is still awaiting merge and `0.4.20` is not yet a published release. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
