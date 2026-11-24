@@ -118,6 +118,11 @@ export type InventoryReceipt = {
   received_at:string; paid_at?:string|null; created_by_name?:string|null;
 };
 
+export type SupplierReturnDocument = {
+  id:number; return_code:string; supplier:string; credit_note_number?:string|null;
+  reason:string; total_credit:string; status:'issued'; created_at:string; created_by_name?:string|null;
+};
+
 export type StockMovement = {
   id:number; movement_code:string; item_id:number; item_name:string; sku:string;
   batch_id:number; batch_number:string; source_type:'receipt'|'prescription'|'vaccination'|'adjustment';
