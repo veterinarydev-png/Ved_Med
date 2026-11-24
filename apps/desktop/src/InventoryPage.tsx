@@ -41,6 +41,8 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [showInactive,setShowInactive] = useState(false);
   const [receiptOpen,setReceiptOpen] = useState(false);
   const [adjustmentBatch,setAdjustmentBatch] = useState<InventoryBatch|null>(null);
+  const [stocktakeBatch,setStocktakeBatch] = useState<InventoryBatch|null>(null);
+  const [stocktakeDraft,setStocktakeDraft] = useState({expected_quantity:'',counted_quantity:'',reason:''});
   const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
   const [itemDraft,setItemDraft] = useState(emptyItem);
   const [receiptDraft,setReceiptDraft] = useState({...emptyReceipt,paid:canPay});
@@ -145,6 +147,34 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     finally { setBusy(false); }
   }
 
+  function beginStocktake(batch:InventoryBatch) {
+    setStocktakeBatch(batch);
+    setStocktakeDraft({
+      expected_quantity:batch.remaining_quantity,
+      counted_quantity:batch.remaining_quantity,
+      reason:'',
+    });
+  }
+
+  async function saveStocktake(event:FormEvent) {
+    event.preventDefault();
+    if(!stocktakeBatch) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const result=await api.stocktakeInventoryBatch(stocktakeBatch.id,stocktakeDraft);
+      setStocktakeBatch(null);
+      setStocktakeDraft({expected_quantity:'',counted_quantity:'',reason:''});
+      const difference=Number(result.difference);
+      setMessage(
+        result.changed
+          ? `تم اعتماد الجرد. الفرق ${difference>0?'+':''}${result.difference} ${stocktakeBatch.stock_unit}، والرصيد الجديد ${result.remaining_quantity}.${result.expired?' الدفعة منتهية وتظل مستبعدة من الصرف.':''}`
+          : 'نتيجة الجرد مطابقة للرصيد المسجل؛ لم تُنشأ حركة كمية.'
+      );
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function settleReceipt(event:FormEvent) {
     event.preventDefault(); if(!payReceipt) return; setBusy(true); setError(''); setMessage('');
     try {
@@ -157,11 +187,11 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
   useEffect(()=>{
-    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!payReceipt) return;
-    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setPayReceipt(null);}};
+    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!payReceipt) return;
+    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setPayReceipt(null);}};
     window.addEventListener('keydown',handle);
     return ()=>window.removeEventListener('keydown',handle);
-  },[itemOpen,receiptOpen,adjustmentBatch,payReceipt,busy]);
+  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,payReceipt,busy]);
 
   const categoryLabel=(value:string)=>({
     medication:'دواء',vaccine:'لقاح',consumable:'مستهلك طبي',equipment:'معدات',
@@ -207,7 +237,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="panel-heading"><div><h2>دفعات المخزون والصلاحية</h2><p className="muted">الدفعات المنتهية لا تُستخدم في الصرف التلقائي.</p></div></div>
       {batches.length===0 ? <div className="empty-state compact"><p>لا توجد دفعات مستلمة حتى الآن.</p></div> :
       <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th><th>تكلفة الوحدة</th><th>المورد</th><th>إجراء</th></tr></thead><tbody>
-        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button>}</td></tr>})}
+        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button></>}</td></tr>})}
       </tbody></table></div>}
     </section>
 
@@ -254,6 +284,19 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
         {!canPay && <small className="muted">لا تملك صلاحية finance.create؛ سيتم تسجيل الاستلام كفاتورة غير مسددة.</small>}
         <small className="muted">يسمح النموذج الحالي باستلام دفعة واحدة في كل عملية. يمكن استلام الكمية على دفعات متكررة لنفس رقم التشغيلة. يلزم تاريخ الانتهاء للأدوية واللقاحات.</small>
         <button type="submit" className="primary full" disabled={busy||!receiptDraft.item_id}>{busy?'جارٍ التسجيل…':'تأكيد الاستلام وإضافة الكمية'}</button>
+      </form>
+    </section></div>}
+
+    {stocktakeBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setStocktakeBatch(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="جرد فعلي لدفعة المخزون">
+      <div className="modal-heading"><h2>جرد فعلي للدفعة</h2><button type="button" onClick={()=>setStocktakeBatch(null)} disabled={busy}>×</button></div>
+      <p className="muted">{stocktakeBatch.item_name} · {stocktakeBatch.batch_number} · وحدة القياس {stocktakeBatch.stock_unit}</p>
+      <form className="form-stack" onSubmit={saveStocktake}>
+        <label>الرصيد المسجل وقت فتح الجرد<input value={stocktakeDraft.expected_quantity} readOnly/></label>
+        <label>الكمية الفعلية بعد العد<input required type="number" min="0" max="999999999.999" step="0.001" value={stocktakeDraft.counted_quantity} onChange={e=>setStocktakeDraft(v=>({...v,counted_quantity:e.target.value}))}/></label>
+        <label>سبب الجرد / ملاحظات الفارق<input required minLength={3} maxLength={480} value={stocktakeDraft.reason} onChange={e=>setStocktakeDraft(v=>({...v,reason:e.target.value}))} placeholder="مثال: العد الفعلي بعد مراجعة الرف"/></label>
+        <small className="muted">لن يُعتمد الجرد إذا تغيّر رصيد الدفعة بعد فتح النموذج؛ حدّث الجدول وأعد العد. كل فرق يُسجل كحركة تسوية مستقلة مع المستخدم والسبب.</small>
+        {stocktakeBatch.expired && <small className="danger-text">هذه الدفعة منتهية الصلاحية. الجرد يثبت الكمية الموجودة فعليًا فقط ولا يجعلها صالحة للصرف.</small>}
+        <button type="submit" className="primary full" disabled={busy||stocktakeDraft.counted_quantity===''||stocktakeDraft.reason.trim().length<3}>{busy?'جارٍ اعتماد الجرد…':'اعتماد نتيجة الجرد'}</button>
       </form>
     </section></div>}
 
