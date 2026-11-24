@@ -154,7 +154,7 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
       {!cashbook && cashbookLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل دفتر الخزينة…</div> : !cashbook ? <div className="notice error" role="alert">تعذر تحميل دفتر الخزينة. تحقق من اتصال الخادم ثم أعد المحاولة. <button type="button" className="text-button" onClick={()=>void loadCashbook()} disabled={cashbookLoading}>إعادة المحاولة</button></div> : <>
         <div className="stats-grid cashbook-summary">
           <div className="stat-card"><span>الرصيد الافتتاحي</span><strong>{moneyLabel(cashbook.summary.opening_balance)}</strong><small>يُسجل مرة واحدة ولا يُحسب كإيراد</small></div>
-          <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>دفعات الفواتير فقط</small></div>
+          <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>كل الإيرادات المسجلة في الدفتر، بما فيها تحصيلات الموردين</small></div>
           <div className="stat-card"><span>إجمالي المصروفات</span><strong>{moneyLabel(cashbook.summary.total_expenses)}</strong><small>يشمل المصروفات والاستردادات</small></div>
           <div className="stat-card"><span>صافي الحركة</span><strong>{moneyLabel(cashbook.summary.net_movement)}</strong><small>الحركة التشغيلية دون الرصيد الافتتاحي</small></div>
           <div className="stat-card"><span>رصيد النقدية الحالي</span><strong>{moneyLabel(cashbook.summary.cash_balance)}</strong><small>الرصيد الافتتاحي + صافي حركات النقد</small></div>
