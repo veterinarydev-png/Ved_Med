@@ -108,7 +108,7 @@ def upgrade():
     elif bind.dialect.name == "postgresql":
         bind.exec_driver_sql(
             "CREATE FUNCTION vetmed_reject_supplier_return_snapshot_mutation() RETURNS trigger "
-            "LANGUAGE plpgsql AS $ BEGIN "
+            "LANGUAGE plpgsql AS $$ BEGIN "
             "IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'supplier_returns are append-only'; END IF; "
             "IF NEW.status NOT IN ('issued', 'partially_settled', 'settled') "
             "OR (OLD.status = 'settled' AND NEW.status <> 'settled') "
