@@ -9,7 +9,7 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 - PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
 - PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
 - PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
-- PR #12 — supplier credit settlement (`0.4.20`): previous head passed all five CI jobs in workflow run #105, including 86 backend tests, PostgreSQL 17 migration/append-only acceptance, FEFO concurrency, encrypted backup/restore and Windows install/launch/uninstall. This is historical evidence for the previous head only; the latest permission-hardening and supplier-settlement concurrency changes require fresh CI before merge.
+- PR #12 — supplier credit settlement (`0.4.20`): current head `95b2fcb2fd3c9a29496af0f988cd4b1d2588ae61` passed all five CI jobs in workflow run #117 (`45382440958`) on 24 November 2026. The run includes 86 passing backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent inventory and supplier-settlement acceptance, encrypted backup/restore, and Windows NSIS build/install/launch/uninstall smoke tests.
 - Latest published Windows release is [Vet med v0.4.19](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19). Version `0.4.20` is an unpublished source candidate on PR #12.
 
 ## Implemented product scope
@@ -38,17 +38,16 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 [Run #86](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45355189428) passed the same backend, PostgreSQL 17, FEFO, backup/restore and Windows installer gates after adding supplier returns. This verifies the merged `0.4.19` baseline, not the new `0.4.20` settlement work.
 
-### Version 0.4.20 — CI accepted on workflow run #103
+### Version 0.4.20 — current PR head passed on workflow run #117
 
-[Workflow run #103](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45360507965) passed every gate on the supplier-settlement PR head before the final cashbook caption-only correction:
+[Workflow run #117](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45382440958) passed all five gates on the current supplier-settlement PR head (`95b2fcb2fd3c9a29496af0f988cd4b1d2588ae61`):
 - **86 backend tests passed** (one Starlette/httpx TestClient deprecation warning).
 - PostgreSQL 17 migration through `0011_supplier_credit_settlements` passed; 16 UPDATE/DELETE attempts against seven protected record tables were rejected.
 - FEFO concurrency acceptance passed.
 - Encrypted PostgreSQL backup/restore passed with supplier credit note, return-line snapshot, partial settlement and cashbook row restored; post-snapshot settlement/cashbook entries were removed.
 - Windows NSIS build and install/launch/uninstall smoke test passed.
 
-The final UI caption correction changes no business logic and is undergoing one last CI re-run.
-- Re-run the same full CI matrix after the final caption-only UI correction; all five jobs passed in run #103 before that text correction.
+The NSIS installer was built and passed automated install/launch/uninstall smoke testing. Release publishing was correctly skipped because this was a `pull_request` workflow event; the `main` push workflow is configured to publish the versioned installer and checksum manifest after merge.
 
 ## Remaining manual clinic acceptance
 
