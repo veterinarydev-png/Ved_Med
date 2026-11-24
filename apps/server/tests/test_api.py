@@ -2120,17 +2120,78 @@ def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overco
         json=[
             {"permission_key": "audit.view", "allowed": True},
             {"permission_key": "inventory.view", "allowed": True},
+            {"permission_key": "finance.view", "allowed": False},
         ],
     )
     assert permission_update.status_code == 200, permission_update.text
     inventory_audit = client.get("/api/audit/events?limit=500", headers=staff_headers)
     assert inventory_audit.status_code == 200, inventory_audit.text
-    assert any(
-        row["entity_type"] == "supplier_return"
+    supplier_audit_event = next(
+        row for row in inventory_audit.json()
+        if row["entity_type"] == "supplier_return"
         and row["entity_id"] == str(document["id"])
-        for row in inventory_audit.json()
+    )
+    assert not any(
+        secret in str(supplier_audit_event.get("new_value"))
+        for secret in ("total_credit", "unit_cost", "credit_total")
     )
     assert not any(row["entity_type"] == "cashbook" for row in inventory_audit.json())
+
+    # Inventory-only access must not expose purchase/sale valuation through
+    # inventory read APIs or their audit feed.
+    priced_item_response = client.post(
+        "/api/inventory/items",
+        headers=admin_headers,
+        json={
+            "sku": "MED-PRIVATE-PRICE-001",
+            "name": "Private Sale Price Probe",
+            "category": "consumable",
+            "stock_unit": "unit",
+            "default_sale_price": "12.00",
+        },
+    )
+    assert priced_item_response.status_code == 200, priced_item_response.text
+    priced_item_id = priced_item_response.json()["id"]
+
+    staff_items = client.get("/api/inventory/items", headers=staff_headers)
+    staff_receipts = client.get("/api/inventory/receipts", headers=staff_headers)
+    staff_batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=staff_headers,
+    )
+    staff_movements = client.get(
+        f"/api/inventory/movements?item_id={item['id']}",
+        headers=staff_headers,
+    )
+    staff_returns = client.get("/api/inventory/supplier-returns", headers=staff_headers)
+    assert all(response.status_code == 200 for response in (
+        staff_items, staff_receipts, staff_batches, staff_movements, staff_returns
+    ))
+    assert "default_sale_price" not in next(
+        row for row in staff_items.json() if row["id"] == priced_item_id
+    )
+    staff_receipt = next(row for row in staff_receipts.json() if row["id"] == receipt.json()["id"])
+    assert not {"total_cost", "payment_method", "paid_at"} & set(staff_receipt)
+    staff_batch = next(row for row in staff_batches.json() if row["id"] == batch_id)
+    assert "unit_cost" not in staff_batch
+    assert all("unit_cost" not in row for row in staff_movements.json())
+    staff_return = next(row for row in staff_returns.json() if row["id"] == document["id"])
+    assert not {"total_credit", "settled_amount", "outstanding_credit"} & set(staff_return)
+
+    # Admin/finance users retain the values needed for purchasing and reconciliation.
+    admin_items = client.get("/api/inventory/items", headers=admin_headers)
+    admin_receipts = client.get("/api/inventory/receipts", headers=admin_headers)
+    admin_batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    )
+    admin_returns = client.get("/api/inventory/supplier-returns", headers=admin_headers)
+    assert "default_sale_price" in next(
+        row for row in admin_items.json() if row["id"] == priced_item_id
+    )
+    assert "total_cost" in next(row for row in admin_receipts.json() if row["id"] == receipt.json()["id"])
+    assert "unit_cost" in next(row for row in admin_batches.json() if row["id"] == batch_id)
+    assert "total_credit" in next(row for row in admin_returns.json() if row["id"] == document["id"])
 
     from sqlalchemy import text
     import pytest
