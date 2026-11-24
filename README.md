@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
 
-> **Release status (24 November 2026):** `0.4.17` remains the latest published Windows package. `main` includes `0.4.18` physical stocktake and `0.4.19` supplier returns; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows install/launch/uninstall gates. The `0.4.20` candidate on PR #12 adds partial/full supplier-credit collection into the existing EGP cashbook, immutable settlement records, and supplier-return snapshot protections. Workflow run #103 passed backend (86 tests), PostgreSQL 17, FEFO, encrypted backup/restore and Windows install/launch/uninstall checks; a final cashbook caption-only correction is being revalidated. Windows runner acceptance does not replace a clinic-PC/LAN pilot. This system is not production-certified; use dummy data until local PostgreSQL/LAN, physical backup media/restore, role isolation, printer and clinic-pilot checks pass.
+> **Release status (24 November 2026):** `v0.4.19` is the latest published Windows installer. `0.4.20` is a source candidate on PR #12 that adds supplier-credit settlement. PR #12's previous head passed workflow run #105, but the current permission-hardening and supplier-settlement concurrency changes must pass fresh CI before merge. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
@@ -42,15 +42,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 
 ## Not finished / not accepted for production
 
-- The 0.4.17 source candidate has passed 81 backend tests, Python compilation, release-version consistency, fresh SQLite migration through `0009_inventory_stock`, TypeScript/Vite, Windows NSIS packaging and automated install/launch/uninstall smoke testing on PR #5. This is CI-runner evidence, not a physical clinic-PC acceptance test.
-- `apps/desktop/package-lock.json` is proposed in PR #5 but is not yet merged to `main`; the PR remains Draft.
-- PostgreSQL 17 migration and database-trigger acceptance are not yet verified. PR #6 adds a dedicated PostgreSQL 17 CI service and fixes invalid PL/pgSQL dollar-quote delimiters in migrations 0008 and 0009; the new acceptance workflow must pass before those fixes are accepted.
-- The latest published Windows installer remains v0.4.14. A PR build does not publish a release asset.
-- PostgreSQL deployment, TLS, firewall, Windows ACLs, simultaneous multi-device writes and server recovery need real environment testing.
-- A physical encrypted PostgreSQL + attachments backup/restore drill is still required.
-- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, automatic invoice lines from stock sale prices, Google sign-in, phone OTP and cloud sync are not implemented. Destructive restore remains an offline operator procedure; in-app backup listing, creation and verification are implemented.
-- In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows and species-specific clinical decision support remain incomplete.
-- English/LTR localization, branded PDF/receipt templates, printer acceptance and release signing are pending.
+- Latest published Windows installer: `v0.4.19`. The `0.4.20` source candidate is PR #12 and is not a published release.
+- PR #12 adds supplier-credit partial/full settlement, immutable settlement history and return snapshots. Its earlier CI run passed 86 backend tests, PostgreSQL 17 acceptance, FEFO concurrency, encrypted backup/restore and Windows installer smoke tests. The current permission-hardening changes and supplier-settlement concurrency test must pass the new PR checks before merge.
+- The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
+- Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
+- Not implemented as complete workflows: package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
 ## Repository layout
