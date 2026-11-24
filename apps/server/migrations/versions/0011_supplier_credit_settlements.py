@@ -1,0 +1,148 @@
+"""Track supplier credit-note settlements in the EGP cashbook.
+
+Revision ID: 0011_supplier_credit_settlements
+Revises: 0010_supplier_returns
+Create Date: 2026-11-24
+"""
+from alembic import op
+import sqlalchemy as sa
+
+
+revision = "0011_supplier_credit_settlements"
+down_revision = "0010_supplier_returns"
+branch_labels = None
+depends_on = None
+
+
+def _restore_cashbook_append_only(bind):
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql(
+            "CREATE TRIGGER cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries "
+            "BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries "
+            "BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END"
+        )
+
+
+def upgrade():
+    bind = op.get_bind()
+
+    # A supplier credit note may be collected in one or more instalments.
+    # Each settlement is an immutable source record for one cashbook income row.
+    if bind.dialect.name == "sqlite":
+        with op.batch_alter_table("cashbook_entries", recreate="always") as batch:
+            batch.drop_constraint("ck_cashbook_source_type", type_="check")
+            batch.create_check_constraint(
+                "ck_cashbook_source_type",
+                "source_type IN ('payment', 'refund', 'expense', 'opening_balance', 'supplier_credit_settlement')",
+            )
+    elif bind.dialect.name == "postgresql":
+        op.drop_constraint("ck_cashbook_source_type", "cashbook_entries", type_="check")
+        op.create_check_constraint(
+            "ck_cashbook_source_type",
+            "cashbook_entries",
+            "source_type IN ('payment', 'refund', 'expense', 'opening_balance', 'supplier_credit_settlement')",
+        )
+
+    op.create_check_constraint(
+        "ck_supplier_return_status",
+        "supplier_returns",
+        "status IN ('issued', 'partially_settled', 'settled')",
+    )
+
+    op.create_table(
+        "supplier_credit_settlements",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column(
+            "supplier_return_id",
+            sa.Integer(),
+            sa.ForeignKey("supplier_returns.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
+        sa.Column("amount", sa.Numeric(12, 2), nullable=False),
+        sa.Column("method", sa.String(length=40), nullable=False),
+        sa.Column("reference", sa.String(length=120), nullable=True),
+        sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "created_by",
+            sa.Integer(),
+            sa.ForeignKey("users.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.CheckConstraint("amount > 0", name="ck_supplier_credit_settlement_amount"),
+        sa.CheckConstraint(
+            "method IN ('cash', 'card', 'bank_transfer', 'wallet')",
+            name="ck_supplier_credit_settlement_method",
+        ),
+    )
+    op.create_index(
+        "ix_supplier_credit_settlements_return_id",
+        "supplier_credit_settlements",
+        ["supplier_return_id"],
+    )
+
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_credit_settlements_no_update BEFORE UPDATE ON supplier_credit_settlements "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_credit_settlements are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_credit_settlements_no_delete BEFORE DELETE ON supplier_credit_settlements "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_credit_settlements are append-only'); END"
+        )
+        _restore_cashbook_append_only(bind)
+    elif bind.dialect.name == "postgresql":
+        bind.exec_driver_sql(
+            "CREATE FUNCTION vetmed_reject_supplier_credit_settlement_mutation() RETURNS trigger "
+            "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'supplier_credit_settlements are append-only'; RETURN OLD; END; $$"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_credit_settlements_append_only BEFORE UPDATE OR DELETE ON supplier_credit_settlements "
+            "FOR EACH ROW EXECUTE FUNCTION vetmed_reject_supplier_credit_settlement_mutation()"
+        )
+
+
+def downgrade():
+    bind = op.get_bind()
+    settlement_count = bind.execute(
+        sa.text("SELECT COUNT(*) FROM supplier_credit_settlements")
+    ).scalar_one()
+    cashbook_count = bind.execute(
+        sa.text("SELECT COUNT(*) FROM cashbook_entries WHERE source_type = 'supplier_credit_settlement'")
+    ).scalar_one()
+    if settlement_count or cashbook_count:
+        raise RuntimeError(
+            "Cannot downgrade supplier credit settlement migration while settlement records or cashbook entries exist."
+        )
+
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_credit_settlements_no_update")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_credit_settlements_no_delete")
+    elif bind.dialect.name == "postgresql":
+        bind.exec_driver_sql(
+            "DROP TRIGGER IF EXISTS supplier_credit_settlements_append_only ON supplier_credit_settlements"
+        )
+        bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_supplier_credit_settlement_mutation()")
+
+    op.drop_index("ix_supplier_credit_settlements_return_id", table_name="supplier_credit_settlements")
+    op.drop_table("supplier_credit_settlements")
+    op.drop_constraint("ck_supplier_return_status", "supplier_returns", type_="check")
+
+    if bind.dialect.name == "sqlite":
+        with op.batch_alter_table("cashbook_entries", recreate="always") as batch:
+            batch.drop_constraint("ck_cashbook_source_type", type_="check")
+            batch.create_check_constraint(
+                "ck_cashbook_source_type",
+                "source_type IN ('payment', 'refund', 'expense', 'opening_balance')",
+            )
+        _restore_cashbook_append_only(bind)
+    elif bind.dialect.name == "postgresql":
+        op.drop_constraint("ck_cashbook_source_type", "cashbook_entries", type_="check")
+        op.create_check_constraint(
+            "ck_cashbook_source_type",
+            "cashbook_entries",
+            "source_type IN ('payment', 'refund', 'expense', 'opening_balance')",
+        )
