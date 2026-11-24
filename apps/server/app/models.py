@@ -373,7 +373,7 @@ class SupplierReturn(Base):
     credit_note_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reason: Mapped[str] = mapped_column(String(480), nullable=False)
     total_credit: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
-    status: Mapped[str] = mapped_column(String(16), default="issued", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="issued", nullable=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
