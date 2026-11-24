@@ -788,6 +788,20 @@ class InventoryAdjustmentCreate(BaseModel):
         return value
 
 
+class InventoryStocktake(BaseModel):
+    expected_quantity: Decimal = Field(ge=0, max_digits=12, decimal_places=3)
+    counted_quantity: Decimal = Field(ge=0, max_digits=12, decimal_places=3)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_stocktake_reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Stocktake reason cannot be blank")
+        return value
+
+
 class FollowUpIn(BaseModel):
     due_at: datetime
     description: str = Field(min_length=1, max_length=10000)
