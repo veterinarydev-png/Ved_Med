@@ -3326,6 +3326,21 @@ _AUDIT_INVENTORY_ENTITIES = frozenset({
 
 
 def _redact_inventory_audit_value(value):
+    # AuditEvent stores stable JSON snapshots as strings so the hash chain is
+    # deterministic. Decode those snapshots before filtering sensitive keys.
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            return value
+        if isinstance(decoded, (dict, list)):
+            return json.dumps(
+                _redact_inventory_audit_value(decoded),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        return value
     if isinstance(value, dict):
         return {
             key: _redact_inventory_audit_value(nested)
