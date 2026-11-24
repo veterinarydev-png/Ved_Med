@@ -9,7 +9,7 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 - PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
 - PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
 - PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
-- Current development branch: `phase-8/supplier-credit-settlement`; candidate version `0.4.20`. It adds supplier credit-note partial/full settlement into the EGP cashbook and closes two automated-review findings around supplier-return audit visibility and DB-level snapshot immutability. Fresh CI is required before merge.
+- PR #12 — supplier credit settlement (`0.4.20`): all CI gates passed in workflow run #103. It adds partial/full supplier credit collection into the EGP cashbook, append-only settlement history, supplier-return snapshot protections, and permission-separated history/collection UI. A final finance summary caption correction is being revalidated in the latest run.
 - Latest published Windows release remains [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Versions `0.4.18`, `0.4.19` and `0.4.20` are source versions, not published releases.
 
 ## Implemented product scope
@@ -38,14 +38,17 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 [Run #86](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45355189428) passed the same backend, PostgreSQL 17, FEFO, backup/restore and Windows installer gates after adding supplier returns. This verifies the merged `0.4.19` baseline, not the new `0.4.20` settlement work.
 
-### Version 0.4.20 — not yet accepted
+### Version 0.4.20 — CI accepted on workflow run #103
 
-The settlement feature and security hardening have been committed on `phase-8/supplier-credit-settlement`. It is not declared complete until a fresh workflow passes:
-- API tests for partial/full supplier-credit collection, overcollection rejection, finance permissions, cashbook accounting and settlement immutability.
-- SQLite migration through `0011_supplier_credit_settlements`.
-- PostgreSQL 17 migration through `0011_supplier_credit_settlements` and 16 rejected UPDATE/DELETE attempts across seven protected record tables.
-- Existing FEFO concurrency and encrypted PostgreSQL backup/restore checks against the new Alembic head, including restoration of supplier credit notes, partial settlements and related cashbook entries.
-- Windows typecheck, NSIS build, and installer install/launch/uninstall smoke test.
+[Workflow run #103](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45360507965) passed every gate on the supplier-settlement PR head before the final cashbook caption-only correction:
+- **86 backend tests passed** (one Starlette/httpx TestClient deprecation warning).
+- PostgreSQL 17 migration through `0011_supplier_credit_settlements` passed; 16 UPDATE/DELETE attempts against seven protected record tables were rejected.
+- FEFO concurrency acceptance passed.
+- Encrypted PostgreSQL backup/restore passed with supplier credit note, return-line snapshot, partial settlement and cashbook row restored; post-snapshot settlement/cashbook entries were removed.
+- Windows NSIS build and install/launch/uninstall smoke test passed.
+
+The final UI caption correction changes no business logic and is undergoing one last CI re-run.
+- Re-run the same full CI matrix after the final caption-only UI correction; all five jobs passed in run #103 before that text correction.
 
 ## Remaining manual clinic acceptance
 
