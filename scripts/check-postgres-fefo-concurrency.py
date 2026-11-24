@@ -237,9 +237,11 @@ async def main_async() -> None:
                 StockMovement.direction == "out",
             )
         ) or Decimal("0")
+        # Three units were deliberately returned to the supplier after the
+        # FEFO race, so the final physical batch balance is now zero.
         require(
-            remaining == Decimal("3.000"),
-            f"Expected exactly 3.000 tablets to remain, found {remaining}.",
+            remaining == Decimal("0.000"),
+            f"Expected 0.000 tablets after returning the remaining three units, found {remaining}.",
         )
         require(dispenses == 1, f"Expected exactly one dispense record, found {dispenses}.")
         require(
@@ -272,7 +274,7 @@ async def main_async() -> None:
 
     print("PostgreSQL 17 concurrent prescription dispensing: PASS")
     print("HTTP outcomes: one 200 success + one 409 insufficient-stock conflict")
-    print("Inventory invariant: 10.000 received = 7.000 dispensed + 3.000 remaining")
+    print("Inventory invariant: 10.000 received = 7.000 dispensed + 3.000 returned; 0.000 remaining")
     print("PostgreSQL 17 concurrent supplier-credit settlement: PASS")
     print("Supplier credit invariant: 3.00 issued = 2.00 settled + 1.00 outstanding")
     print("Concurrency acceptance: PASS")
