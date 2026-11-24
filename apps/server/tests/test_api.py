@@ -2253,6 +2253,28 @@ def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overco
     assert partial_result["status"] == "partially_settled"
     assert partial_result["cashbook_entry_code"].startswith("CB-")
 
+    # A finance.create-only user may record an amount but must not learn the
+    # outstanding balance from an over-collection error response.
+    grant_settlement_only = client.put(
+        f"/api/users/{staff_id}/permissions",
+        headers=admin_headers,
+        json=[
+            {"permission_key": "audit.view", "allowed": True},
+            {"permission_key": "inventory.view", "allowed": True},
+            {"permission_key": "finance.view", "allowed": False},
+            {"permission_key": "finance.create", "allowed": True},
+        ],
+    )
+    assert grant_settlement_only.status_code == 200, grant_settlement_only.text
+    limited_overpayment = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=staff_headers,
+        json={"amount": "5.51", "method": "cash"},
+    )
+    assert limited_overpayment.status_code == 409
+    assert "5.50" not in limited_overpayment.text
+    assert "outstanding supplier credit" in limited_overpayment.json()["detail"]
+
     # The header's settlement status can advance, but never regress.
     with pytest.raises(Exception, match="supplier_returns are append-only"):
         with app.state.test_session_factory() as db:
