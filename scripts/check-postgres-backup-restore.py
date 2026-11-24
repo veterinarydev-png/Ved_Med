@@ -10,6 +10,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from decimal import Decimal
 from datetime import datetime, timezone
 
 SERVER_SOURCE = Path(__file__).resolve().parents[1] / "apps" / "server"
