@@ -139,7 +139,7 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
   const categoryLabel = (category:string) => ({
     rent:'إيجار',utilities:'مرافق',salaries:'رواتب',medicines:'أدوية ومستلزمات',equipment:'أجهزة ومعدات',
     maintenance:'صيانة',marketing:'تسويق',transport:'نقل ومواصلات',taxes:'ضرائب ورسوم',other:'أخرى',
-    invoice_payment:'تحصيل فاتورة',invoice_refund:'استرداد فاتورة',opening_balance:'رصيد افتتاحي'
+    invoice_payment:'تحصيل فاتورة',invoice_refund:'استرداد فاتورة',supplier_refund:'استرداد من مورد',opening_balance:'رصيد افتتاحي'
   }[category] || category);
   return <>
     <section className="panel cashbook-panel">
