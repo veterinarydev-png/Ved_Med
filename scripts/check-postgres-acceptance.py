@@ -221,6 +221,10 @@ def main() -> None:
             )
             session.add_all([supplier_return_line, settlement])
             session.flush()
+            # Settlement state is mutable, but the source credit-note snapshot and
+            # its itemized return lines must reject ordinary UPDATE/DELETE.
+            supplier_return.status = "partially_settled"
+            session.flush()
 
             audit_event = AuditEvent(
                 actor_user_id=user.id,
@@ -287,11 +291,19 @@ def main() -> None:
                 session, SupplierCreditSettlement, settlement.id, "supplier_credit_settlements",
                 {"amount": Decimal("0.75")},
             )
-            require(rejected == 10, f"Expected 10 rejected mutations, received {rejected}.")
+            rejected += expect_append_only_rejection(
+                session, SupplierReturn, supplier_return.id, "supplier_returns",
+                {"total_credit": Decimal("2.00")},
+            )
+            rejected += expect_append_only_rejection(
+                session, SupplierReturnLine, supplier_return_line.id, "supplier_return_lines",
+                {"quantity": Decimal("2.000")},
+            )
+            require(rejected == 14, f"Expected 14 rejected mutations, received {rejected}.")
             session.rollback()
 
         print("PostgreSQL 17 migration: PASS (Alembic head 0011_supplier_credit_settlements)")
-        print("PostgreSQL append-only guards: PASS (10 UPDATE/DELETE attempts rejected across 5 ledgers)")
+        print("PostgreSQL append-only guards: PASS (14 UPDATE/DELETE attempts rejected across 7 ledgers)")
         print("PostgreSQL acceptance: PASS")
     finally:
         engine.dispose()
