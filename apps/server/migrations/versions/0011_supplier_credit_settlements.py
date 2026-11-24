@@ -80,6 +80,57 @@ def upgrade():
 
     if bind.dialect.name == "sqlite":
         bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_returns_snapshot_no_update BEFORE UPDATE ON supplier_returns "
+            "WHEN NEW.return_code IS NOT OLD.return_code "
+            "OR NEW.supplier IS NOT OLD.supplier "
+            "OR NEW.credit_note_number IS NOT OLD.credit_note_number "
+            "OR NEW.reason IS NOT OLD.reason "
+            "OR NEW.total_credit IS NOT OLD.total_credit "
+            "OR NEW.created_by IS NOT OLD.created_by "
+            "OR NEW.created_at IS NOT OLD.created_at "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_returns are append-only except settlement status'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_returns_no_delete BEFORE DELETE ON supplier_returns "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_returns are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_no_update BEFORE UPDATE ON supplier_return_lines "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_return_lines are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_no_delete BEFORE DELETE ON supplier_return_lines "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_return_lines are append-only'); END"
+        )
+    elif bind.dialect.name == "postgresql":
+        bind.exec_driver_sql(
+            "CREATE FUNCTION vetmed_reject_supplier_return_snapshot_mutation() RETURNS trigger "
+            "LANGUAGE plpgsql AS $ BEGIN "
+            "IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'supplier_returns are append-only'; END IF; "
+            "IF NEW.return_code IS DISTINCT FROM OLD.return_code "
+            "OR NEW.supplier IS DISTINCT FROM OLD.supplier "
+            "OR NEW.credit_note_number IS DISTINCT FROM OLD.credit_note_number "
+            "OR NEW.reason IS DISTINCT FROM OLD.reason "
+            "OR NEW.total_credit IS DISTINCT FROM OLD.total_credit "
+            "OR NEW.created_by IS DISTINCT FROM OLD.created_by "
+            "OR NEW.created_at IS DISTINCT FROM OLD.created_at "
+            "THEN RAISE EXCEPTION 'supplier_returns are append-only except settlement status'; END IF; "
+            "RETURN NEW; END; $"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_returns_snapshot_immutable BEFORE UPDATE OR DELETE ON supplier_returns "
+            "FOR EACH ROW EXECUTE FUNCTION vetmed_reject_supplier_return_snapshot_mutation()"
+        )
+        bind.exec_driver_sql(
+            "CREATE FUNCTION vetmed_reject_supplier_return_line_mutation() RETURNS trigger "
+            "LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'supplier_return_lines are append-only'; RETURN OLD; END; $"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_append_only BEFORE UPDATE OR DELETE ON supplier_return_lines "
+            "FOR EACH ROW EXECUTE FUNCTION vetmed_reject_supplier_return_line_mutation()"
+        )
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql(
             "CREATE TRIGGER supplier_credit_settlements_no_update BEFORE UPDATE ON supplier_credit_settlements "
             "BEGIN SELECT RAISE(ABORT, 'supplier_credit_settlements are append-only'); END"
         )
@@ -113,9 +164,17 @@ def downgrade():
         )
 
     if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_returns_snapshot_no_update")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_returns_no_delete")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_return_lines_no_update")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_return_lines_no_delete")
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_credit_settlements_no_update")
         bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_credit_settlements_no_delete")
     elif bind.dialect.name == "postgresql":
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_returns_snapshot_immutable ON supplier_returns")
+        bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_supplier_return_snapshot_mutation()")
+        bind.exec_driver_sql("DROP TRIGGER IF EXISTS supplier_return_lines_append_only ON supplier_return_lines")
+        bind.exec_driver_sql("DROP FUNCTION IF EXISTS vetmed_reject_supplier_return_line_mutation()")
         bind.exec_driver_sql(
             "DROP TRIGGER IF EXISTS supplier_credit_settlements_append_only ON supplier_credit_settlements"
         )
