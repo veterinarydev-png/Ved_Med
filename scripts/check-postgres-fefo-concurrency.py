@@ -17,7 +17,7 @@ from sqlalchemy import func, select, text
 
 from app.database import SessionLocal, engine
 from app.main import app
-from app.models import InventoryBatch, InventoryDispense, StockMovement, User
+from app.models import CashbookEntry, InventoryBatch, InventoryDispense, StockMovement, SupplierCreditSettlement, SupplierReturn, User
 from app.security import hash_password
 
 
@@ -173,6 +173,52 @@ async def main_async() -> None:
             f"received {statuses}, bodies={[response.text[:500] for response in responses]}",
         )
 
+        # Exercise supplier-return row locking separately from FEFO. Two
+        # simultaneous 2 EGP collections race against a 3 EGP credit note:
+        # only one may succeed, leaving exactly 1 EGP outstanding.
+        receipt_batch_id = receipt_response.json()["batches"][0]["batch_id"]
+        return_response = await client.post(
+            "/api/inventory/supplier-returns",
+            headers=headers,
+            json={
+                "supplier": "PostgreSQL FEFO CI supplier",
+                "credit_note_number": f"CN-{suffix}",
+                "reason": "Concurrent settlement acceptance probe",
+                "lines": [{"batch_id": receipt_batch_id, "quantity": "3.000"}],
+            },
+        )
+        require_status(return_response, 200, "Create supplier credit note")
+        supplier_return_id = return_response.json()["id"]
+        require(
+            return_response.json()["total_credit"] == "3.00",
+            "Supplier credit probe must be worth exactly 3.00 EGP.",
+        )
+
+        settlement_start = asyncio.Event()
+
+        async def settle_supplier_credit() -> httpx.Response:
+            await settlement_start.wait()
+            return await client.post(
+                f"/api/inventory/supplier-returns/{supplier_return_id}/settlements",
+                headers=headers,
+                json={"amount": "2.00", "method": "cash"},
+            )
+
+        settlement_requests = [
+            asyncio.create_task(settle_supplier_credit()),
+            asyncio.create_task(settle_supplier_credit()),
+        ]
+        await asyncio.sleep(0)
+        settlement_start.set()
+        settlement_responses = await asyncio.gather(*settlement_requests)
+        settlement_statuses = sorted(response.status_code for response in settlement_responses)
+        require(
+            settlement_statuses == [200, 409],
+            "Two concurrent 2.00 EGP settlements against a 3.00 EGP supplier credit must yield "
+            f"one success and one conflict; received {settlement_statuses}, "
+            f"bodies={[response.text[:600] for response in settlement_responses]}",
+        )
+
     with SessionLocal() as db:
         batch = db.scalar(
             select(InventoryBatch).where(InventoryBatch.item_id == item_id)
@@ -201,9 +247,34 @@ async def main_async() -> None:
             f"Expected exactly 7.000 tablets in outgoing movements, found {movement_total}.",
         )
 
+        supplier_return = db.get(SupplierReturn, supplier_return_id)
+        settlements = db.scalars(
+            select(SupplierCreditSettlement).where(
+                SupplierCreditSettlement.supplier_return_id == supplier_return_id
+            )
+        ).all()
+        require(supplier_return is not None, "Concurrent supplier credit note disappeared.")
+        require(supplier_return.status == "partially_settled", "Supplier credit status did not remain partially settled.")
+        require(len(settlements) == 1, f"Expected one supplier settlement, found {len(settlements)}.")
+        require(settlements[0].amount == Decimal("2.00"), "Supplier settlement amount is not exactly 2.00 EGP.")
+        outstanding = Decimal(supplier_return.total_credit) - sum(
+            (Decimal(row.amount) for row in settlements), Decimal("0.00")
+        )
+        require(outstanding == Decimal("1.00"), f"Expected 1.00 EGP outstanding, found {outstanding}.")
+        cashbook_rows = db.scalars(
+            select(CashbookEntry).where(
+                CashbookEntry.source_type == "supplier_credit_settlement",
+                CashbookEntry.source_id == settlements[0].id,
+            )
+        ).all()
+        require(len(cashbook_rows) == 1, f"Expected one cashbook row for successful settlement, found {len(cashbook_rows)}.")
+        require(cashbook_rows[0].amount == Decimal("2.00"), "Cashbook amount does not match the successful supplier settlement.")
+
     print("PostgreSQL 17 concurrent prescription dispensing: PASS")
     print("HTTP outcomes: one 200 success + one 409 insufficient-stock conflict")
     print("Inventory invariant: 10.000 received = 7.000 dispensed + 3.000 remaining")
+    print("PostgreSQL 17 concurrent supplier-credit settlement: PASS")
+    print("Supplier credit invariant: 3.00 issued = 2.00 settled + 1.00 outstanding")
     print("Concurrency acceptance: PASS")
 
 
