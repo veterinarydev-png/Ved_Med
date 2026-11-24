@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api';
-import type { InventoryBatch, InventoryItem, InventoryReceipt, SupplierReturnDocument, StockMovement } from './types';
+import type { InventoryBatch, InventoryItem, InventoryReceipt, SupplierCreditSettlement, SupplierReturnDocument, StockMovement } from './types';
 
 const emptyItem = {
   sku:'', name:'', category:'medication', active_ingredient:'', dosage_form:'',
@@ -25,7 +25,7 @@ function statusForBatch(batch:InventoryBatch) {
   return {label:'ساري',className:'active-pill'};
 }
 
-export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:boolean;canManage:boolean;canPay:boolean}) {
+export default function InventoryPage({canCreate,canManage,canPay,canViewFinance}:{canCreate:boolean;canManage:boolean;canPay:boolean;canViewFinance:boolean}) {
   const [items,setItems] = useState<InventoryItem[]>([]);
   const [batches,setBatches] = useState<InventoryBatch[]>([]);
   const [receipts,setReceipts] = useState<InventoryReceipt[]>([]);
@@ -48,6 +48,8 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [supplierReturnDraft,setSupplierReturnDraft] = useState({supplier:'',credit_note_number:'',quantity:'',reason:''});
   const [settlementReturn,setSettlementReturn] = useState<SupplierReturnDocument|null>(null);
   const [settlementDraft,setSettlementDraft] = useState({amount:'',method:'cash',reference:''});
+  const [settlementHistory,setSettlementHistory] = useState<SupplierCreditSettlement[]>([]);
+  const [settlementHistoryLoading,setSettlementHistoryLoading] = useState(false);
   const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
   const [itemDraft,setItemDraft] = useState(emptyItem);
   const [receiptDraft,setReceiptDraft] = useState({...emptyReceipt,paid:canPay});
@@ -211,13 +213,24 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
 
-  function beginSupplierCreditSettlement(document:SupplierReturnDocument) {
+  async function beginSupplierCreditSettlement(document:SupplierReturnDocument) {
     setSettlementReturn(document);
     setSettlementDraft({
       amount:document.outstanding_credit,
       method:'cash',
       reference:document.credit_note_number||'',
     });
+    setSettlementHistory([]);
+    if (canViewFinance) {
+      setSettlementHistoryLoading(true);
+      try {
+        setSettlementHistory(await api.supplierCreditSettlements(document.id));
+      } catch(e) {
+        setError((e as Error).message);
+      } finally {
+        setSettlementHistoryLoading(false);
+      }
+    }
   }
 
   async function saveSupplierCreditSettlement(event:FormEvent) {
@@ -330,7 +343,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
           <td>{document.outstanding_credit} ج.م.</td>
           <td>{dateLabel(document.created_at)}</td>
           <td><span className={document.status==='settled'?'active-pill':'status-pill'}>{document.status==='settled'?'تم التحصيل بالكامل':document.status==='partially_settled'?'تحصيل جزئي':'بانتظار التحصيل'}</span></td>
-          <td>{canPay && Number(document.outstanding_credit)>0 ? <button type="button" className="text-button" onClick={()=>beginSupplierCreditSettlement(document)}>تسجيل تحصيل</button> : document.status==='settled' ? 'مكتمل' : '—'}</td>
+          <td>{canPay && Number(document.outstanding_credit)>0 ? <button type="button" className="text-button" onClick={()=>{void beginSupplierCreditSettlement(document)}}>تسجيل تحصيل</button> : document.status==='settled' ? 'مكتمل' : '—'}</td>
         </tr>)}
       </tbody></table></div>}
       <small className="muted">قيمة الائتمان تقديرية وفق تكلفة الدفعة المسجلة. إصدار الإشعار لا يضيف مبلغًا إلى الخزينة؛ يُسجل التحصيل النقدي فقط عند استلامه فعليًا.</small>
@@ -416,6 +429,21 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       <div className="modal-heading"><h2>تحصيل إشعار دائن من المورد</h2><button type="button" onClick={()=>setSettlementReturn(null)} disabled={busy}>×</button></div>
       <p className="muted">{settlementReturn.return_code} · {settlementReturn.supplier} · قيمة الإشعار {settlementReturn.total_credit} ج.م.</p>
       <div className="notice warning">المحصّل سابقًا: {settlementReturn.settled_amount} ج.م. · الرصيد المتبقي: {settlementReturn.outstanding_credit} ج.م.</div>
+      {canViewFinance && <section className="panel compact-panel supplier-settlement-history">
+        <div className="panel-heading"><div><h3>سجل التحصيلات</h3><p className="muted">كل دفعة مستلمة ومثبتة في دفتر الخزينة.</p></div></div>
+        {settlementHistoryLoading ? <div className="timeline-loading">جارٍ تحميل سجل التحصيل…</div> :
+          settlementHistory.length===0 ? <div className="empty-state compact"><p>لم يُسجل تحصيل سابق لهذا الإشعار.</p></div> :
+          <div className="table-wrap"><table><thead><tr><th>تاريخ الاستلام</th><th>المبلغ</th><th>طريقة الاستلام</th><th>المرجع</th><th>المستخدم</th></tr></thead><tbody>
+            {settlementHistory.map(row=><tr key={row.id}>
+              <td>{new Date(row.received_at).toLocaleString('ar-EG')}</td>
+              <td className="online-text">{row.amount} ج.م.</td>
+              <td>{{cash:'نقدي',card:'بطاقة',bank_transfer:'تحويل بنكي',wallet:'محفظة إلكترونية'}[row.method]||row.method}</td>
+              <td>{row.reference||'—'}</td>
+              <td>{row.created_by_name||'—'}</td>
+            </tr>)}
+          </tbody></table></div>
+        }
+      </section>}
       <form className="form-stack" onSubmit={saveSupplierCreditSettlement}>
         <label>المبلغ المستلم الآن (ج.م.)<input required type="number" min="0.01" max={settlementReturn.outstanding_credit} step="0.01" value={settlementDraft.amount} onChange={e=>setSettlementDraft(v=>({...v,amount:e.target.value}))}/></label>
         <label>طريقة الاستلام<select value={settlementDraft.method} onChange={e=>setSettlementDraft(v=>({...v,method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>
