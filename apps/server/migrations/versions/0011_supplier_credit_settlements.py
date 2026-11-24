@@ -46,19 +46,6 @@ def upgrade():
             "source_type IN ('payment', 'refund', 'expense', 'opening_balance', 'supplier_credit_settlement')",
         )
 
-    if bind.dialect.name == "sqlite":
-        with op.batch_alter_table("supplier_returns", recreate="always") as batch:
-            batch.create_check_constraint(
-                "ck_supplier_return_status",
-                "status IN ('issued', 'partially_settled', 'settled')",
-            )
-    elif bind.dialect.name == "postgresql":
-        op.create_check_constraint(
-            "ck_supplier_return_status",
-            "supplier_returns",
-            "status IN ('issued', 'partially_settled', 'settled')",
-        )
-
     op.create_table(
         "supplier_credit_settlements",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -136,12 +123,6 @@ def downgrade():
 
     op.drop_index("ix_supplier_credit_settlements_return_id", table_name="supplier_credit_settlements")
     op.drop_table("supplier_credit_settlements")
-    if bind.dialect.name == "sqlite":
-        with op.batch_alter_table("supplier_returns", recreate="always") as batch:
-            batch.drop_constraint("ck_supplier_return_status", type_="check")
-    elif bind.dialect.name == "postgresql":
-        op.drop_constraint("ck_supplier_return_status", "supplier_returns", type_="check")
-
     if bind.dialect.name == "sqlite":
         with op.batch_alter_table("cashbook_entries", recreate="always") as batch:
             batch.drop_constraint("ck_cashbook_source_type", type_="check")
