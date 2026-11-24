@@ -92,7 +92,8 @@ def upgrade():
     if bind.dialect.name == "sqlite":
         bind.exec_driver_sql(
             "CREATE TRIGGER supplier_returns_snapshot_no_update BEFORE UPDATE ON supplier_returns "
-            "WHEN NEW.return_code IS NOT OLD.return_code "
+            "WHEN (NEW.return_code IS NOT OLD.return_code AND NOT (OLD.return_code LIKE 'SRT-TMP-%' "
+            "AND NEW.return_code = 'SRT-' || printf('%06d', OLD.id))) "
             "OR NEW.supplier IS NOT OLD.supplier "
             "OR NEW.credit_note_number IS NOT OLD.credit_note_number "
             "OR NEW.reason IS NOT OLD.reason "
@@ -125,7 +126,8 @@ def upgrade():
             "OR (OLD.status = 'settled' AND NEW.status <> 'settled') "
             "OR (OLD.status = 'partially_settled' AND NEW.status = 'issued') "
             "THEN RAISE EXCEPTION 'supplier_returns are append-only; invalid settlement status transition'; END IF; "
-            "IF NEW.return_code IS DISTINCT FROM OLD.return_code "
+            "IF (NEW.return_code IS DISTINCT FROM OLD.return_code AND NOT (OLD.return_code LIKE 'SRT-TMP-%' "
+            "AND NEW.return_code = 'SRT-' || LPAD(OLD.id::text, 6, '0'))) "
             "OR NEW.supplier IS DISTINCT FROM OLD.supplier "
             "OR NEW.credit_note_number IS DISTINCT FROM OLD.credit_note_number "
             "OR NEW.reason IS DISTINCT FROM OLD.reason "
