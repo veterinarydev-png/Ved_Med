@@ -9,8 +9,8 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 - PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
 - PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
 - PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
-- PR #12 — supplier credit settlement (`0.4.20`): all CI gates passed in workflow run #103. It adds partial/full supplier credit collection into the EGP cashbook, append-only settlement history, supplier-return snapshot protections, and permission-separated history/collection UI. A final finance summary caption correction is being revalidated in the latest run.
-- Latest published Windows release remains [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Versions `0.4.18`, `0.4.19` and `0.4.20` are source versions, not published releases.
+- PR #12 — supplier credit settlement (`0.4.20`): previous head passed all five CI jobs in workflow run #105, including 86 backend tests, PostgreSQL 17 migration/append-only acceptance, FEFO concurrency, encrypted backup/restore and Windows install/launch/uninstall. This is historical evidence for the previous head only; the latest permission-hardening and supplier-settlement concurrency changes require fresh CI before merge.
+- Latest published Windows release is [Vet med v0.4.19](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19). Version `0.4.20` is an unpublished source candidate on PR #12.
 
 ## Implemented product scope
 
