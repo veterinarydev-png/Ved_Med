@@ -1709,3 +1709,122 @@ def test_medication_and_vaccine_receipts_require_expiry_dates(client, admin_head
     detail_text = " ".join(str(part) for part in detail) if isinstance(detail, list) else str(detail)
     assert "already expired" in detail_text.lower()
 
+
+
+
+def test_inventory_item_edit_deactivation_and_historical_unit_safety(client, admin_headers, staff_headers):
+    item = _create_inventory_item(client, admin_headers, sku="MED-EDIT-001", name="Editable Stock Item")
+
+    original_payload = {
+        "sku": "MED-EDIT-001",
+        "name": "Editable Stock Item - Updated",
+        "category": "medication",
+        "active_ingredient": "Active ingredient A",
+        "dosage_form": "tablet",
+        "stock_unit": "tablet",
+        "reorder_level": "2.000",
+        "default_sale_price": "25.50",
+        "is_active": True,
+    }
+    denied = client.put(
+        f"/api/inventory/items/{item['id']}",
+        headers=staff_headers,
+        json=original_payload,
+    )
+    assert denied.status_code == 403
+
+    updated = client.put(
+        f"/api/inventory/items/{item['id']}",
+        headers=admin_headers,
+        json=original_payload,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "Editable Stock Item - Updated"
+    assert updated.json()["active_ingredient"] == "Active ingredient A"
+    assert updated.json()["default_sale_price"] == "25.50"
+
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Historical Unit Safety Supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "EDIT-LOT-1",
+                "expiry_date": "2027-12-31",
+                "quantity": "4.000",
+                "unit_cost": "3.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+
+    changed_unit = {**original_payload, "stock_unit": "box"}
+    rejected_unit = client.put(
+        f"/api/inventory/items/{item['id']}",
+        headers=admin_headers,
+        json=changed_unit,
+    )
+    assert rejected_unit.status_code == 409
+    assert "stock unit cannot change" in rejected_unit.json()["detail"]
+
+    changed_category = {**original_payload, "category": "consumable"}
+    rejected_category = client.put(
+        f"/api/inventory/items/{item['id']}",
+        headers=admin_headers,
+        json=changed_category,
+    )
+    assert rejected_category.status_code == 409
+    assert "category cannot change" in rejected_category.json()["detail"]
+
+    deactivated_payload = {**original_payload, "name": "Deactivated Stock Item", "is_active": False}
+    deactivated = client.put(
+        f"/api/inventory/items/{item['id']}",
+        headers=admin_headers,
+        json=deactivated_payload,
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["is_active"] is False
+
+    default_list = client.get("/api/inventory/items", headers=admin_headers)
+    assert default_list.status_code == 200
+    assert not any(row["id"] == item["id"] for row in default_list.json())
+
+    all_items = client.get(
+        "/api/inventory/items?include_inactive=true",
+        headers=admin_headers,
+    )
+    assert all_items.status_code == 200
+    inactive = next(row for row in all_items.json() if row["id"] == item["id"])
+    assert inactive["is_active"] is False
+    assert inactive["on_hand"] == "4.000"
+
+    blocked_receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Inactive SKU Supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "BLOCKED-LOT",
+                "expiry_date": "2027-12-31",
+                "quantity": "1.000",
+                "unit_cost": "1.00",
+            }],
+        },
+    )
+    assert blocked_receipt.status_code == 422
+
+    from app.models import AuditEvent
+    with app.state.test_session_factory() as db:
+        updates = db.scalars(
+            select(AuditEvent).where(
+                AuditEvent.entity_type == "inventory_item",
+                AuditEvent.entity_id == str(item["id"]),
+                AuditEvent.action == "INVENTORY_ITEM_UPDATE",
+            )
+        ).all()
+        assert len(updates) == 2
+        assert all(row.old_value and row.new_value for row in updates)
