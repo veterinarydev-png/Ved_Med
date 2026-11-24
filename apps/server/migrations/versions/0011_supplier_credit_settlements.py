@@ -113,7 +113,7 @@ def upgrade():
             "IF NEW.status NOT IN ('issued', 'partially_settled', 'settled') "
             "OR (OLD.status = 'settled' AND NEW.status <> 'settled') "
             "OR (OLD.status = 'partially_settled' AND NEW.status = 'issued') "
-            "THEN RAISE EXCEPTION 'invalid supplier return settlement status transition'; END IF; "
+            "THEN RAISE EXCEPTION 'supplier_returns are append-only; invalid settlement status transition'; END IF; "
             "IF NEW.return_code IS DISTINCT FROM OLD.return_code "
             "OR NEW.supplier IS DISTINCT FROM OLD.supplier "
             "OR NEW.credit_note_number IS DISTINCT FROM OLD.credit_note_number "
