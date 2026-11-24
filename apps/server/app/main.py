@@ -1552,14 +1552,7 @@ def update_inventory_item(
         db.rollback()
         raise HTTPException(409, "SKU already exists or inventory item conflicts with a database constraint") from exc
 
-    return {
-        "id": item.id, **new_value,
-        "on_hand": "0.000",
-        "available_quantity": "0.000",
-        "expired_quantity": "0.000",
-        "unverified_quantity": "0.000",
-        "low_stock": Decimal(item.reorder_level) > 0,
-    }
+    return {"id": item.id, **new_value}
 
 
 @app.get("/api/inventory/receipts")
