@@ -366,7 +366,6 @@ class SupplierReturn(Base):
     __table_args__ = (
         UniqueConstraint("return_code", name="uq_supplier_returns_return_code"),
         CheckConstraint("total_credit >= 0", name="ck_supplier_return_total_credit"),
-        CheckConstraint("status IN ('issued', 'partially_settled', 'settled')", name="ck_supplier_return_status"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     return_code: Mapped[str] = mapped_column(String(24), nullable=False)
