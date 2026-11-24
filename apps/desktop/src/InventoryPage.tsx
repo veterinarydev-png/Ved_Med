@@ -184,7 +184,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     setSupplierReturnDraft({
       supplier:batch.supplier,
       credit_note_number:'',
-      quantity:batch.remaining_quantity,
+      quantity:'',
       reason:'',
     });
   }
