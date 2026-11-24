@@ -32,13 +32,13 @@ from .database import Base, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryDispense, InventoryReceipt, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierReturnCreate,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -2019,22 +2019,34 @@ def list_supplier_returns(
         .order_by(SupplierReturn.created_at.desc(), SupplierReturn.id.desc())
         .limit(limit)
     ).all()
+    settled_rows = db.execute(
+        select(
+            SupplierCreditSettlement.supplier_return_id,
+            func.coalesce(func.sum(SupplierCreditSettlement.amount), 0),
+        )
+        .group_by(SupplierCreditSettlement.supplier_return_id)
+    ).all()
+    settled_by_return = {return_id: money(Decimal(amount or 0)) for return_id, amount in settled_rows}
     log_event(db, request, user, "VIEW_SUPPLIER_RETURNS", "supplier_return")
     db.commit()
-    return [
-        {
+    result = []
+    for document, actor_name in rows:
+        settled = settled_by_return.get(document.id, Decimal("0.00"))
+        outstanding = money(Decimal(document.total_credit) - settled)
+        result.append({
             "id": document.id,
             "return_code": document.return_code,
             "supplier": document.supplier,
             "credit_note_number": document.credit_note_number,
             "reason": document.reason,
             "total_credit": str(document.total_credit),
+            "settled_amount": str(settled),
+            "outstanding_credit": str(outstanding),
             "status": document.status,
             "created_at": document.created_at,
             "created_by_name": actor_name,
-        }
-        for document, actor_name in rows
-    ]
+        })
+    return result
 
 
 @app.post("/api/inventory/supplier-returns")
@@ -2171,10 +2183,146 @@ def create_supplier_return(
         "credit_note_number": document.credit_note_number,
         "reason": document.reason,
         "total_credit": str(total_credit),
+        "settled_amount": "0.00",
+        "outstanding_credit": str(total_credit),
         "currency": CURRENCY,
         "status": document.status,
         "lines": result_lines,
     }
+
+
+@app.post("/api/inventory/supplier-returns/{return_id}/settlements")
+def settle_supplier_credit_note(
+    return_id: int,
+    payload: SupplierCreditSettlementCreate,
+    request: Request,
+    user: User = Depends(require_permission("finance.create")),
+    db: Session = Depends(get_db),
+):
+    document = db.scalar(
+        select(SupplierReturn).where(SupplierReturn.id == return_id).with_for_update()
+    )
+    if not document:
+        raise HTTPException(404, "Supplier credit note not found")
+
+    settled_before = money(
+        Decimal(db.scalar(
+            select(func.coalesce(func.sum(SupplierCreditSettlement.amount), 0))
+            .where(SupplierCreditSettlement.supplier_return_id == document.id)
+        ) or 0)
+    )
+    total_credit = money(Decimal(document.total_credit))
+    outstanding_before = money(total_credit - settled_before)
+    amount = money(payload.amount)
+    if amount <= 0:
+        raise HTTPException(422, "Settlement amount must be at least 0.01 EGP")
+    if outstanding_before <= 0:
+        raise HTTPException(409, "Supplier credit note has already been fully settled")
+    if amount > outstanding_before:
+        raise HTTPException(
+            409,
+            f"Settlement exceeds the remaining supplier credit of {outstanding_before} EGP.",
+        )
+
+    received_at = payload.received_at or utcnow()
+    settlement = SupplierCreditSettlement(
+        supplier_return_id=document.id,
+        amount=amount,
+        method=payload.method,
+        reference=payload.reference,
+        received_at=received_at,
+        created_by=user.id,
+    )
+    db.add(settlement)
+    db.flush()
+
+    settled_after = money(settled_before + amount)
+    outstanding_after = money(total_credit - settled_after)
+    previous_status = document.status
+    document.status = "settled" if outstanding_after == 0 else "partially_settled"
+
+    cashbook_entry = _create_cashbook_entry(
+        db,
+        direction="income",
+        source_type="supplier_credit_settlement",
+        source_id=settlement.id,
+        category="supplier_refund",
+        description=f"Supplier refund {document.return_code} from {document.supplier}",
+        amount=amount,
+        method=payload.method,
+        reference=payload.reference or document.credit_note_number,
+        occurred_at=received_at,
+        created_by=user.id,
+    )
+    log_event(
+        db, request, user, "SUPPLIER_CREDIT_SETTLEMENT", "supplier_return", document.id,
+        old_value={
+            "status": previous_status,
+            "settled_amount": str(settled_before),
+            "outstanding_credit": str(outstanding_before),
+        },
+        new_value={
+            "status": document.status,
+            "settlement_id": settlement.id,
+            "cashbook_entry_code": cashbook_entry.entry_code,
+            "amount_received": str(amount),
+            "settled_amount": str(settled_after),
+            "outstanding_credit": str(outstanding_after),
+            "method": payload.method,
+            "reference": payload.reference,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Supplier credit settlement conflicted with another financial entry") from exc
+
+    return {
+        "id": settlement.id,
+        "supplier_return_id": document.id,
+        "return_code": document.return_code,
+        "amount_received": str(amount),
+        "settled_amount": str(settled_after),
+        "outstanding_credit": str(outstanding_after),
+        "status": document.status,
+        "currency": CURRENCY,
+        "method": settlement.method,
+        "reference": settlement.reference,
+        "received_at": settlement.received_at,
+        "cashbook_entry_code": cashbook_entry.entry_code,
+    }
+
+
+@app.get("/api/inventory/supplier-returns/{return_id}/settlements")
+def list_supplier_credit_settlements(
+    return_id: int,
+    request: Request,
+    user: User = Depends(require_permission("finance.view")),
+    db: Session = Depends(get_db),
+):
+    document = db.get(SupplierReturn, return_id)
+    if not document:
+        raise HTTPException(404, "Supplier credit note not found")
+    rows = db.execute(
+        select(SupplierCreditSettlement, User.full_name)
+        .join(User, User.id == SupplierCreditSettlement.created_by)
+        .where(SupplierCreditSettlement.supplier_return_id == return_id)
+        .order_by(SupplierCreditSettlement.received_at.desc(), SupplierCreditSettlement.id.desc())
+    ).all()
+    log_event(db, request, user, "VIEW_SUPPLIER_CREDIT_SETTLEMENTS", "supplier_return", return_id)
+    db.commit()
+    return [
+        {
+            "id": row.id,
+            "amount": str(row.amount),
+            "method": row.method,
+            "reference": row.reference,
+            "received_at": row.received_at,
+            "created_by_name": actor_name,
+        }
+        for row, actor_name in rows
+    ]
 
 
 @app.put("/api/owners/{owner_id}")
