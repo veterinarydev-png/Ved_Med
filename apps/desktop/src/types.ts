@@ -71,7 +71,7 @@ export type CashbookEntry = {
   id: number;
   entry_code: string;
   direction: 'income' | 'expense';
-  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance';
+  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance' | 'supplier_credit_settlement';
   source_id: number;
   category: string;
   description: string;
@@ -120,7 +120,13 @@ export type InventoryReceipt = {
 
 export type SupplierReturnDocument = {
   id:number; return_code:string; supplier:string; credit_note_number?:string|null;
-  reason:string; total_credit:string; status:'issued'; created_at:string; created_by_name?:string|null;
+  reason:string; total_credit:string; settled_amount:string; outstanding_credit:string;
+  status:'issued'|'partially_settled'|'settled'; created_at:string; created_by_name?:string|null;
+};
+
+export type SupplierCreditSettlement = {
+  id:number; amount:string; method:'cash'|'card'|'bank_transfer'|'wallet';
+  reference?:string|null; received_at:string; created_by_name?:string|null;
 };
 
 export type StockMovement = {
