@@ -1,57 +1,64 @@
 # Vet med — Build & Acceptance Status
 
-Source version: `0.4.19` candidate | Snapshot: 24 November 2026  
+Source version: `0.4.20` candidate | Snapshot: 24 November 2026  
 Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 ## Current Git state
 
-- PR #5 (reproducible desktop npm lockfile) is merged into `main`.
-- PR #8 (PostgreSQL 17 acceptance, encrypted PostgreSQL backup/restore acceptance, inventory item editing/deactivation) is merged into `main`.
-- PR #10 — [physical inventory stocktake](https://github.com/veterinarydev-png/Ved_Med/pull/10) is merged to `main` as `0.4.18`; run #77 passed backend, PostgreSQL 17, encrypted backup/restore, FEFO concurrency and Windows install/launch/uninstall gates.
-- PR #11 — [supplier returns and credit notes](https://github.com/veterinarydev-png/Ved_Med/pull/11) is the current `0.4.19` candidate. Its CI acceptance is pending; no pass is claimed.
-- The older stacked PostgreSQL PR #6 and stocktake PR #9 were superseded and closed; their useful changes are either merged (#8) or carried by the clean PR #10.
-- Latest published release: [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Versions `0.4.18` and `0.4.19` are source candidates and are not published as releases.
+- PR #5 — reproducible desktop npm lockfile: merged.
+- PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
+- PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
+- PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
+- Current development branch: `phase-8/supplier-credit-settlement`; candidate version `0.4.20`. It adds supplier credit-note partial/full settlement into the EGP cashbook and closes two automated-review findings around supplier-return audit visibility and DB-level snapshot immutability. Fresh CI is required before merge.
+- Latest published Windows release remains [Vet med v0.4.17](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.17). Versions `0.4.18`, `0.4.19` and `0.4.20` are source versions, not published releases.
 
-## Implemented capabilities
+## Implemented product scope
 
-- Clinical records: owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia and observations, hospitalization, follow-ups and attachments.
-- Authentication and access control: Argon2id password hashing, expiring/revocable sessions, login throttling, per-user module/action permissions enforced by the API, and append-only audit events.
-- Finance: EGP-only invoices, discounts, payments/refunds, expenses, opening balance and append-only cashbook.
-- Inventory: SKU catalogue with editing/deactivation, supplier batch receipts, lot/expiry tracking, FEFO dispensing, adjustments, physical stocktake with stale-count protection, and (in the pending 0.4.19 candidate) audited supplier returns/credit notes.
-- Backup: encrypted database + attachment backup, listing and integrity verification in-app; destructive restore remains an offline maintenance operation.
-- Desktop: Arabic-first RTL React/TypeScript client packaged with Tauri 2 for Windows NSIS.
+- Clinical: owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia and monitoring, hospitalization, follow-ups and attachments.
+- Identity and permissions: Argon2id password hashing, expiring/revocable sessions, login throttling and per-user module/action permissions enforced by the API.
+- Audit: hash-chained audit events; database triggers reject ordinary mutation of protected event and ledger tables. Audit visibility is also filtered by the source module's view permission.
+- Finance: EGP invoices, discounts, partial payments/refunds, expenses, opening balance and append-only cashbook.
+- Inventory: SKU catalogue editing/deactivation, supplier batch receipts, lot/expiry tracking, FEFO dispensing, adjustments, physical stocktake with stale-count protection, supplier returns and credit notes.
+- Supplier-credit collection in the `0.4.20` candidate: partial/full collections, per-receipt cashbook income, remaining-credit checks and append-only settlement history.
+- Backup: in-app encrypted backup creation/listing/verification; destructive restore remains an offline maintenance operation.
+- Desktop: Arabic-first RTL React/TypeScript application packaged with Tauri 2 for Windows NSIS.
 
 ## Verified CI evidence
 
-### Integrated PostgreSQL/recovery baseline — run #73
+### Version 0.4.18 — workflow run #77
 
-[Workflow run #73](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45348336493) completed successfully on the PR #8 integration branch immediately before merge:
+[Run #77](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45351148876) passed:
+- Backend API tests and SQLite migration smoke test.
+- PostgreSQL 17 migrations and append-only ledger checks.
+- Concurrent FEFO issue: two simultaneous 7-unit requests against 10 units produced one success and one conflict; 3 units remained.
+- Encrypted PostgreSQL database + attachment backup/restore, including wrong-passphrase rejection, byte-for-byte attachment restore, restoration of deleted clinical data, removal of post-snapshot data and audit-chain verification.
+- Windows x64 NSIS build and automated install/launch/uninstall smoke test.
 
-- 82 backend tests passed (one Starlette/httpx TestClient deprecation warning).
-- Fresh PostgreSQL 17 migrations reached Alembic head `0009_inventory_stock`.
-- Eight UPDATE/DELETE attempts against four protected ledgers were rejected.
-- FEFO concurrency acceptance passed: two simultaneous 7-unit requests against 10 units produced one success and one conflict; final stock was 3 units with one dispense.
-- Encrypted PostgreSQL backup/restore passed. The test checks manifest/SHA-256 integrity, wrong-passphrase rejection, restoration of owner/patient/medical history/deleted visit/attachment bytes/audit event, removal of post-snapshot data, and audit-chain integrity after restore.
-- Windows x64 NSIS installer built and automated install/launch/uninstall smoke test passed on a GitHub-hosted Windows runner.
-- Release publishing was skipped for the pull-request run.
+### Version 0.4.19 — workflow run #86
 
-### Physical stocktake — PR #10
+[Run #86](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45355189428) passed the same backend, PostgreSQL 17, FEFO, backup/restore and Windows installer gates after adding supplier returns. This verifies the merged `0.4.19` baseline, not the new `0.4.20` settlement work.
 
-The `0.4.18` stocktake increment is merged and passed run #77, including the Windows installer smoke test. The `0.4.19` supplier-return candidate adds batch-locked returns, immutable credit-note records, append-only stock movements and audit entries; its fresh SQLite/PostgreSQL 17/Windows checks remain pending.
+### Version 0.4.20 — not yet accepted
 
-## Explicitly not production-certified
+The settlement feature and security hardening have been committed on `phase-8/supplier-credit-settlement`. It is not declared complete until a fresh workflow passes:
+- API tests for partial/full supplier-credit collection, overcollection rejection, finance permissions, cashbook accounting and settlement immutability.
+- SQLite migration through `0011_supplier_credit_settlements`.
+- PostgreSQL 17 migration through `0011_supplier_credit_settlements` and 14 rejected UPDATE/DELETE attempts across seven protected ledgers/snapshots.
+- Existing FEFO concurrency and encrypted PostgreSQL backup/restore checks against the new Alembic head.
+- Windows typecheck, NSIS build, and installer install/launch/uninstall smoke test.
 
-CI runs do not replace an on-site staging and clinic pilot. These checks remain:
+## Remaining manual clinic acceptance
 
-- PostgreSQL staging migration and recovery using the clinic's actual database/attachment layout and separate backup media.
-- Multi-device LAN operation, concurrent clinical/finance/inventory writes, FEFO contention under clinic load, and restart/network recovery.
-- Windows server service account, Task Scheduler, TLS certificate trust, firewall scope and filesystem ACLs on clinic hardware.
-- Permission-isolation checks with real role accounts, clinical/finance user acceptance, printer/PDF output and controlled clinic pilot.
-- Backup retention/rotation, off-site copy and tested recovery-point objectives.
-- Code signing/SmartScreen reputation.
+CI runs are not a live clinic pilot. Before real patient or financial data is entered, the clinic must still validate:
+- PostgreSQL staging migration and restore using the actual database and attachment layout, with separate physical backup media.
+- Two or more client PCs over the actual LAN, including concurrent clinical/finance/inventory transactions and restart/network recovery.
+- Windows service account, Task Scheduler, TLS certificate trust, firewall scope and filesystem ACLs on clinic hardware.
+- Role isolation with real staff accounts, clinical/financial acceptance, printer/PDF output and clinic-owner approval.
+- Backup retention/rotation, an off-site copy and recovery-point objectives.
+- Code signing/SmartScreen reputation and legal/privacy/retention obligations.
 
-## Remaining product scope
+## Remaining product features
 
-Not implemented as complete workflows yet: package-unit conversions, automatic invoice-line creation from inventory sale prices, supplier refund settlement into cashbook, Google sign-in, phone OTP and cloud sync. Destructive restore is intentionally offline-only; server installation/configuration and LAN TLS/firewall setup remain operator-script workflows.
+Not implemented as complete workflows: package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore is intentionally offline-only; server installation/configuration and LAN TLS/firewall setup remain operator-script workflows.
 
-**Production decision: not certified. Use dummy data only until the manual acceptance gates above pass.**
+**Production decision: not certified. Use dummy data only until the manual clinic acceptance gates pass.**
