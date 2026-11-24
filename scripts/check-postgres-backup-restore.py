@@ -57,7 +57,7 @@ def main() -> None:
         server_version = int(connection.execute(text("SHOW server_version_num")).scalar_one())
         require(170000 <= server_version < 180000, f"Expected PostgreSQL 17, got {server_version}.")
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-        require(revision == "0010_supplier_returns", f"Unexpected Alembic revision before backup: {revision!r}")
+        require(revision == "0011_supplier_credit_settlements", f"Unexpected Alembic revision before backup: {revision!r}")
 
     dump_major = command_version("pg_dump")
     restore_major = command_version("pg_restore")
