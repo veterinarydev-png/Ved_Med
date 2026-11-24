@@ -2255,7 +2255,7 @@ def settle_supplier_credit_note(
         created_by=user.id,
     )
     log_event(
-        db, request, user, "SUPPLIER_CREDIT_SETTLEMENT", "supplier_return", document.id,
+        db, request, user, "SUPPLIER_CREDIT_SETTLEMENT", "cashbook", cashbook_entry.id,
         old_value={
             "status": previous_status,
             "settled_amount": str(settled_before),
