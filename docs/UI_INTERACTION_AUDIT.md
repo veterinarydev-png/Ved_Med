@@ -1,4 +1,4 @@
-# Vet med — UI Interaction Audit (0.4.19 candidate)
+# Vet med — UI Interaction Audit (0.4.20 candidate)
 
 ## Scope and rule
 
@@ -81,3 +81,11 @@ This is a source/interaction map. It does not replace testing the built applicat
 - Supplier-return action is available to users with `inventory.manage` on each stocked batch with a positive remaining quantity.
 - Return creation verifies the supplier against the original receipt, locks the batch, prevents over-return, reduces on-hand quantity through an adjustment movement, and creates an immutable credit-note document plus audit event.
 - The supplier credit amount is estimated from the original batch unit cost. Issuing a credit note does not create cashbook income; cash is recorded only when a supplier refund is actually received.
+
+
+## 0.4.20 supplier credit settlement
+
+- Inventory users with `inventory.manage` can issue supplier returns against the original supplier receipt and batch. Supplier-return events are visible to users with `audit.view` plus `inventory.view`.
+- Finance users with `finance.create` can record an actual supplier refund against an issued credit note, in one or multiple instalments. The form shows the original credit, collected amount and outstanding balance; it rejects overcollection and prevents paying a fully settled note again.
+- Each received instalment creates an immutable supplier-credit settlement record and a cashbook income row in the same database transaction. Issuing the credit note alone creates no cashbook entry. Settlement history requires `finance.view`.
+- Supplier-return header snapshot fields and return-line snapshots are protected against ordinary UPDATE/DELETE. Settlement status can move only from issued to partially settled/settled, or partially settled to settled; the original supplier, credit-note reference, reason and amount remain fixed.
