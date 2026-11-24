@@ -3271,6 +3271,7 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "inventory_adjustment": "inventory.view",
         "stock_movement": "inventory.view",
         "inventory_dispense": "inventory.view",
+        "supplier_return": "inventory.view",
         "backup": "backups.view",
         "cashbook": "finance.view",
         "clinic": "clinic.view",
