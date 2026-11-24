@@ -296,10 +296,14 @@ def main() -> None:
                 {"total_credit": Decimal("2.00")},
             )
             rejected += expect_append_only_rejection(
+                session, SupplierReturn, supplier_return.id, "supplier_returns",
+                {"status": "invalid"},
+            )
+            rejected += expect_append_only_rejection(
                 session, SupplierReturnLine, supplier_return_line.id, "supplier_return_lines",
                 {"quantity": Decimal("2.000")},
             )
-            require(rejected == 14, f"Expected 14 rejected mutations, received {rejected}.")
+            require(rejected == 15, f"Expected 15 rejected mutations, received {rejected}.")
             session.rollback()
 
         print("PostgreSQL 17 migration: PASS (Alembic head 0011_supplier_credit_settlements)")
