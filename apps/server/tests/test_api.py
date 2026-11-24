@@ -2108,6 +2108,30 @@ def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overco
     assert returned.status_code == 200, returned.text
     document = returned.json()
 
+    # Inventory audit viewers can see the supplier-return source event, but not
+    # a financial settlement entry without finance.view.
+    staff_id = next(
+        row["id"] for row in client.get("/api/users", headers=admin_headers).json()
+        if row["username"] == "staff"
+    )
+    permission_update = client.put(
+        f"/api/users/{staff_id}/permissions",
+        headers=admin_headers,
+        json=[
+            {"permission_key": "audit.view", "allowed": True},
+            {"permission_key": "inventory.view", "allowed": True},
+        ],
+    )
+    assert permission_update.status_code == 200, permission_update.text
+    inventory_audit = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert inventory_audit.status_code == 200, inventory_audit.text
+    assert any(
+        row["entity_type"] == "supplier_return"
+        and row["entity_id"] == str(document["id"])
+        for row in inventory_audit.json()
+    )
+    assert not any(row["entity_type"] == "cashbook" for row in inventory_audit.json())
+
     from sqlalchemy import text
     import pytest
     with app.state.test_session_factory() as db:
