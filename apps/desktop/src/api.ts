@@ -1,4 +1,4 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult, SupplierCreditSettlement } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
@@ -83,6 +83,10 @@ export const api = {
   supplierReturns: () => request<SupplierReturnDocument[]>('/api/inventory/supplier-returns'),
   createSupplierReturn: (body:{supplier:string;credit_note_number?:string;reason:string;lines:Array<{batch_id:number;quantity:string}>}) =>
     request<{id:number;return_code:string;supplier:string;credit_note_number?:string|null;reason:string;total_credit:string;currency:'EGP';status:'issued';lines:Array<{batch_id:number;sku:string;item_name:string;batch_number:string;quantity:string;unit_cost:string;credit_total:string;remaining_quantity:string;movement_code:string}>}>('/api/inventory/supplier-returns',{method:'POST',body:JSON.stringify(body)}),
+  settleSupplierCredit: (id:number,body:{amount:string;method:string;reference?:string;received_at?:string}) =>
+    request<{id:number;supplier_return_id:number;return_code:string;amount_received:string;settled_amount:string;outstanding_credit:string;status:'issued'|'partially_settled'|'settled';currency:'EGP';method:string;reference?:string|null;received_at:string;cashbook_entry_code:string}>(`/api/inventory/supplier-returns/${id}/settlements',{method:'POST',body:JSON.stringify(body)}),
+  supplierCreditSettlements: (id:number) =>
+    request<SupplierCreditSettlement[]>(`/api/inventory/supplier-returns/${id}/settlements`),
   stockMovements: (itemId?:number) => request<StockMovement[]>(`/api/inventory/movements?${itemId ? `item_id=${itemId}` : ''}`),
   createInventoryItem: (body: {sku:string;name:string;category:string;active_ingredient?:string;dosage_form?:string;stock_unit:string;reorder_level:string;default_sale_price?:string}) =>
     request<InventoryItem>('/api/inventory/items',{method:'POST',body:JSON.stringify(body)}),
