@@ -38,7 +38,7 @@ from .models import (
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -1889,6 +1889,117 @@ def adjust_inventory_batch(
     return {
         "id": adjustment.id, "batch_id": batch.id, "direction": payload.direction,
         "quantity": str(quantity), "remaining_quantity": str(batch.remaining_quantity),
+        "movement_code": movement.movement_code,
+    }
+
+
+@app.post("/api/inventory/batches/{batch_id}/stocktake")
+def stocktake_inventory_batch(
+    batch_id: int,
+    payload: InventoryStocktake,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    batch = db.scalar(
+        select(InventoryBatch).where(InventoryBatch.id == batch_id).with_for_update()
+    )
+    if not batch:
+        raise HTTPException(404, "Inventory batch not found")
+
+    expected = stock_quantity(payload.expected_quantity)
+    counted = stock_quantity(payload.counted_quantity)
+    current = stock_quantity(Decimal(batch.remaining_quantity))
+
+    # Fail closed if another user has received, dispensed or adjusted this batch
+    # after the operator opened the stocktake form.
+    if current != expected:
+        raise HTTPException(
+            409,
+            f"Stock changed while the count was being prepared. Current system quantity is {current}; refresh and recount.",
+        )
+
+    delta = stock_quantity(counted - current)
+    old_value = {
+        "batch_id": batch.id,
+        "batch_number": batch.batch_number,
+        "expected_quantity": str(expected),
+        "counted_quantity": str(current),
+    }
+
+    if delta == 0:
+        log_event(
+            db, request, user, "INVENTORY_STOCKTAKE_NO_CHANGE",
+            "inventory_batch", batch.id,
+            old_value=old_value,
+            new_value={**old_value, "difference": "0.000", "reason": payload.reason},
+        )
+        db.commit()
+        return {
+            "batch_id": batch.id,
+            "expected_quantity": str(expected),
+            "counted_quantity": str(counted),
+            "difference": "0.000",
+            "remaining_quantity": str(current),
+            "changed": False,
+            "expired": bool(batch.expiry_date and batch.expiry_date < clinic_today()),
+            "movement_code": None,
+        }
+
+    direction = "in" if delta > 0 else "out"
+    quantity = stock_quantity(abs(delta))
+    adjustment = InventoryAdjustment(
+        batch_id=batch.id,
+        direction=direction,
+        quantity=quantity,
+        reason=f"Stocktake: {payload.reason}",
+        created_by=user.id,
+    )
+    db.add(adjustment)
+    db.flush()
+
+    # Stocktake records what is physically present. An expired batch may be
+    # counted accurately, but the existing FEFO logic still excludes it.
+    batch.remaining_quantity = counted
+    movement = _create_stock_movement(
+        db,
+        item_id=batch.item_id,
+        batch_id=batch.id,
+        source_type="adjustment",
+        source_id=adjustment.id,
+        direction=direction,
+        quantity=quantity,
+        unit_cost=Decimal(batch.unit_cost),
+        reason=f"Stocktake: {payload.reason}",
+        created_by=user.id,
+        occurred_at=adjustment.occurred_at,
+    )
+    log_event(
+        db, request, user, "INVENTORY_STOCKTAKE",
+        "inventory_batch", batch.id,
+        old_value=old_value,
+        new_value={
+            "batch_id": batch.id,
+            "batch_number": batch.batch_number,
+            "expected_quantity": str(expected),
+            "counted_quantity": str(counted),
+            "difference": str(delta),
+            "direction": direction,
+            "reason": payload.reason,
+            "adjustment_id": adjustment.id,
+            "movement_code": movement.movement_code,
+            "expired": bool(batch.expiry_date and batch.expiry_date < clinic_today()),
+        },
+    )
+    db.commit()
+    return {
+        "batch_id": batch.id,
+        "expected_quantity": str(expected),
+        "counted_quantity": str(counted),
+        "difference": str(delta),
+        "remaining_quantity": str(batch.remaining_quantity),
+        "changed": True,
+        "expired": bool(batch.expiry_date and batch.expiry_date < clinic_today()),
         "movement_code": movement.movement_code,
     }
 

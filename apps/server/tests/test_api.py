@@ -1828,3 +1828,154 @@ def test_inventory_item_edit_deactivation_and_historical_unit_safety(client, adm
         ).all()
         assert len(updates) == 2
         assert all(row.old_value and row.new_value for row in updates)
+
+
+def test_inventory_stocktake_is_atomic_audited_and_rejects_stale_counts(client, admin_headers, staff_headers):
+    item = _create_inventory_item(client, admin_headers, sku="MED-STOCKTAKE-001", name="Stocktake Test Drug")
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Stocktake Test Supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "COUNT-LOT-01",
+                "expiry_date": "2027-12-31",
+                "quantity": "5.000",
+                "unit_cost": "2.50",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    batch_id = receipt.json()["batches"][0]["batch_id"]
+
+    denied = client.post(
+        f"/api/inventory/batches/{batch_id}/stocktake",
+        headers=staff_headers,
+        json={"expected_quantity": "5.000", "counted_quantity": "4.000", "reason": "Physical count"},
+    )
+    assert denied.status_code == 403
+
+    decrease = client.post(
+        f"/api/inventory/batches/{batch_id}/stocktake",
+        headers=admin_headers,
+        json={
+            "expected_quantity": "5.000",
+            "counted_quantity": "3.000",
+            "reason": "Physical count found two units missing",
+        },
+    )
+    assert decrease.status_code == 200, decrease.text
+    assert decrease.json()["changed"] is True
+    assert decrease.json()["difference"] == "-2.000"
+    assert decrease.json()["remaining_quantity"] == "3.000"
+
+    # The submitted expected balance is a compare-and-swap guard: a stale
+    # screen must not overwrite a concurrent dispense/receipt/adjustment.
+    stale = client.post(
+        f"/api/inventory/batches/{batch_id}/stocktake",
+        headers=admin_headers,
+        json={
+            "expected_quantity": "5.000",
+            "counted_quantity": "4.000",
+            "reason": "Stale count must be rejected",
+        },
+    )
+    assert stale.status_code == 409
+    assert "Stock changed" in stale.json()["detail"]
+
+    increase = client.post(
+        f"/api/inventory/batches/{batch_id}/stocktake",
+        headers=admin_headers,
+        json={
+            "expected_quantity": "3.000",
+            "counted_quantity": "4.000",
+            "reason": "Second count confirmed one additional unit",
+        },
+    )
+    assert increase.status_code == 200, increase.text
+    assert increase.json()["difference"] == "1.000"
+    assert increase.json()["remaining_quantity"] == "4.000"
+
+    unchanged = client.post(
+        f"/api/inventory/batches/{batch_id}/stocktake",
+        headers=admin_headers,
+        json={
+            "expected_quantity": "4.000",
+            "counted_quantity": "4.000",
+            "reason": "Physical count matches the system",
+        },
+    )
+    assert unchanged.status_code == 200, unchanged.text
+    assert unchanged.json()["changed"] is False
+    assert unchanged.json()["movement_code"] is None
+    assert unchanged.json()["remaining_quantity"] == "4.000"
+
+    # A physical count may correctly record expired stock still on the shelf,
+    # but the inventory availability calculation must continue to exclude it.
+    from datetime import date
+    from app.models import AuditEvent, InventoryAdjustment, InventoryBatch, StockMovement
+    with app.state.test_session_factory() as db:
+        batch = db.get(InventoryBatch, batch_id)
+        assert batch is not None
+        batch.expiry_date = date(2020, 1, 1)
+        db.commit()
+
+    expired_stocktake = client.post(
+        f"/api/inventory/batches/{batch_id}/stocktake",
+        headers=admin_headers,
+        json={
+            "expected_quantity": "4.000",
+            "counted_quantity": "5.000",
+            "reason": "Expired batch physical count only",
+        },
+    )
+    assert expired_stocktake.status_code == 200, expired_stocktake.text
+    assert expired_stocktake.json()["expired"] is True
+    assert expired_stocktake.json()["remaining_quantity"] == "5.000"
+
+    listed_items = client.get("/api/inventory/items", headers=admin_headers)
+    assert listed_items.status_code == 200
+    listed_item = next(row for row in listed_items.json() if row["id"] == item["id"])
+    assert listed_item["available_quantity"] == "0.000"
+    assert listed_item["expired_quantity"] == "5.000"
+
+    with app.state.test_session_factory() as db:
+        batch = db.get(InventoryBatch, batch_id)
+        assert batch is not None
+        assert Decimal(batch.remaining_quantity) == Decimal("5.000")
+
+        adjustments = db.scalars(
+            select(InventoryAdjustment).where(InventoryAdjustment.batch_id == batch_id)
+        ).all()
+        assert len(adjustments) == 3
+        assert {row.direction for row in adjustments} == {"in", "out"}
+        assert [Decimal(row.quantity) for row in adjustments].count(Decimal("1.000")) == 2
+        assert [Decimal(row.quantity) for row in adjustments].count(Decimal("2.000")) == 1
+
+        movements = db.scalars(
+            select(StockMovement).where(
+                StockMovement.batch_id == batch_id,
+                StockMovement.source_type == "adjustment",
+            )
+        ).all()
+        assert len(movements) == 3
+        assert sum(
+            (Decimal(row.quantity) for row in movements if row.direction == "in"),
+            Decimal("0.000"),
+        ) == Decimal("2.000")
+        assert sum(
+            (Decimal(row.quantity) for row in movements if row.direction == "out"),
+            Decimal("0.000"),
+        ) == Decimal("2.000")
+
+        events = db.scalars(
+            select(AuditEvent).where(
+                AuditEvent.entity_type == "inventory_batch",
+                AuditEvent.entity_id == str(batch_id),
+            )
+        ).all()
+        assert sum(row.action == "INVENTORY_STOCKTAKE" for row in events) == 3
+        assert sum(row.action == "INVENTORY_STOCKTAKE_NO_CHANGE" for row in events) == 1
+        assert all(row.old_value is not None and row.new_value is not None for row in events)
