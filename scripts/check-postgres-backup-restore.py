@@ -207,7 +207,7 @@ def main() -> None:
                 select(AuditEvent).where(AuditEvent.action == "POSTGRES_BACKUP_RESTORE_PROBE")
             )
 
-            require(revision == "0010_supplier_returns", f"Restore changed Alembic revision: {revision!r}.")
+            require(revision == "0011_supplier_credit_settlements", f"Restore changed Alembic revision: {revision!r}.")
             require(restored_owner is not None and restored_owner.id == owner_id, "Original owner row was not restored.")
             require(restored_owner.full_name == original_owner_name, "Owner field did not return to its backup value.")
             require(restored_pet is not None and restored_pet.id == pet_id, "Original patient row was not restored.")
