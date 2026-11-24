@@ -26,6 +26,8 @@ def client():
         connection.exec_driver_sql("CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER cashbook_entries_no_delete BEFORE DELETE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER supplier_credit_settlements_no_update BEFORE UPDATE ON supplier_credit_settlements BEGIN SELECT RAISE(ABORT, 'supplier_credit_settlements are append-only'); END")
+        connection.exec_driver_sql("CREATE TRIGGER supplier_credit_settlements_no_delete BEFORE DELETE ON supplier_credit_settlements BEGIN SELECT RAISE(ABORT, 'supplier_credit_settlements are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER stock_movements_no_update BEFORE UPDATE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
         connection.exec_driver_sql("CREATE TRIGGER inventory_dispenses_no_update BEFORE UPDATE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
