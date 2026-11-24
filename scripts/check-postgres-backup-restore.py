@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -20,7 +21,7 @@ from sqlalchemy import select, text
 from app.audit import append_audit, verify_audit_chain
 from app.backup_tool import create_backup, decrypt_backup, restore_backup
 from app.database import SessionLocal, engine
-from app.models import Attachment, Owner, Pet, User, Visit
+from app.models import AuditEvent, Attachment, Owner, Pet, User, Visit
 from app.security import hash_password
 
 
@@ -154,7 +155,7 @@ def main() -> None:
             require("database.dump" in manifest_paths, "PostgreSQL custom-format dump is missing from backup.")
             require(f"uploads/{attachment_name}" in manifest_paths, "Probe attachment is missing from backup.")
             info_path = Path(verify_dir) / "payload" / "backup-info.json"
-            info = __import__("json").loads(info_path.read_text(encoding="utf-8"))
+            info = json.loads(info_path.read_text(encoding="utf-8"))
             require(info.get("database_engine") == "postgresql", "Backup metadata does not identify PostgreSQL.")
 
         with tempfile.TemporaryDirectory(prefix="vetmed-postgres-wrong-passphrase-") as wrong_dir:
@@ -203,10 +204,7 @@ def main() -> None:
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
             valid, first_invalid = verify_audit_chain(db)
             probe_event = db.scalar(
-                select(__import__("app.models", fromlist=["AuditEvent"]).AuditEvent).where(
-                    __import__("app.models", fromlist=["AuditEvent"]).AuditEvent.action
-                    == "POSTGRES_BACKUP_RESTORE_PROBE"
-                )
+                select(AuditEvent).where(AuditEvent.action == "POSTGRES_BACKUP_RESTORE_PROBE")
             )
 
             require(revision == "0009_inventory_stock", f"Restore changed Alembic revision: {revision!r}.")
