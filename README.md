@@ -6,9 +6,9 @@
 
 Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
 
-> **Release status (24 November 2026):** `v0.4.19` is the latest published Windows installer. `0.4.20` is the supplier-credit settlement candidate on PR #12. The current PR head (`95b2fcb2fd3c9a29496af0f988cd4b1d2588ae61`) passed all five CI jobs in workflow run #117, including 86 backend tests, PostgreSQL 17 acceptance, encrypted backup/restore and Windows installer smoke tests. PR #12 is still awaiting merge and `0.4.20` is not yet a published release. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
+> **Release status (25 November 2026):** `v0.4.19` is the latest published Windows installer. The `0.4.20` supplier-credit settlement candidate is PR #12 and remains unmerged. Its application-code commit (`1c5b6a960dede43dfd6ffb9a11eefdfcf6bd5d4f`) passed all five CI jobs in workflow #118, including 86 backend tests, PostgreSQL 17 migration/append-only, concurrent inventory and supplier settlement, encrypted backup/restore, and Windows NSIS install/launch/uninstall smoke tests. Three subsequent commits update documentation only; current PR head `3813bcc67745a085a29d660a6164bb984c01359d` is being revalidated by workflow #121. The `v0.4.20` release is not published yet. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
