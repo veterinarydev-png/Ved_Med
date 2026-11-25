@@ -1,6 +1,6 @@
 # Vet med — Build & Acceptance Status
 
-Source version: `0.4.20` candidate | Snapshot: 24 November 2026  
+Source version: `0.4.20` candidate | Snapshot: 25 November 2026  
 Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 ## Current Git state
@@ -9,7 +9,7 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 - PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
 - PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
 - PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
-- PR #12 — supplier credit settlement (`0.4.20`): current head `95b2fcb2fd3c9a29496af0f988cd4b1d2588ae61` passed all five CI jobs in workflow run #117 (`45382440958`) on 24 November 2026. The run includes 86 passing backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent inventory and supplier-settlement acceptance, encrypted backup/restore, and Windows NSIS build/install/launch/uninstall smoke tests.
+- PR #12 — supplier credit settlement (`0.4.20`): application-code commit `1c5b6a960dede43dfd6ffb9a11eefdfcf6bd5d4f` passed all five CI jobs in workflow #118 (`45401062942`) on 24 November 2026. It includes 86 backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent inventory and supplier-settlement acceptance, encrypted backup/restore, and Windows NSIS build/install/launch/uninstall smoke tests. Later commits changed documentation only; the latest PR head is `12bcefde2a5dad9d482e991cba17775abdb9e49b`, and workflow #121 is validating that updated head.
 - Latest published Windows release is [Vet med v0.4.19](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19). Version `0.4.20` is an unpublished source candidate on PR #12.
 
 ## Implemented product scope
@@ -22,6 +22,13 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 - Supplier-credit collection in the `0.4.20` candidate: partial/full collections, per-receipt cashbook income, remaining-credit checks and append-only settlement history.
 - Backup: in-app encrypted backup creation/listing/verification; destructive restore remains an offline maintenance operation.
 - Desktop: Arabic-first RTL React/TypeScript application packaged with Tauri 2 for Windows NSIS.
+
+## Current documentation and release preparation
+
+- Replaced the obsolete Windows build guide that still described version 0.4.14 and incorrectly said the npm lockfile was missing.
+- Added [Arabic clinic trial deployment guide](docs/CLINIC_TRIAL_AR.md), covering PostgreSQL/API server setup, HTTPS/CA trust, client installation, permissions, clinical/finance/inventory acceptance, and backup/restore rehearsal.
+- Updated the Arabic user guide and README to distinguish successful automated CI from the still-required live clinic acceptance.
+- The desktop EXE is the Windows client only; it does not bundle PostgreSQL or the FastAPI server.
 
 ## Verified CI evidence
 
