@@ -94,7 +94,7 @@ if ($LASTEXITCODE -ne 0) {
 # Create a narrow CSP override for the exact API origin used in this build.
 # The static default only permits vetmed.local and localhost; without this merge
 # a custom LAN hostname/IP would be rejected by the desktop WebView.
-$csp = "default-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:8765 $ApiOrigin; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+$csp = "default-src 'self'; frame-src 'self' blob:; connect-src ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:8765 $ApiOrigin; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
 $Override = @{ app = @{ security = @{ csp = $csp } } }
 $OverrideJson = $Override | ConvertTo-Json -Depth 20 -Compress
 [IO.File]::WriteAllText($TempConfig, $OverrideJson, (New-Object System.Text.UTF8Encoding($false)))
