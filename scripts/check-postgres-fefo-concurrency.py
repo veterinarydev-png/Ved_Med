@@ -17,7 +17,7 @@ from sqlalchemy import func, select, text
 
 from app.database import SessionLocal, engine
 from app.main import app
-from app.models import CashbookEntry, InventoryBatch, InventoryDispense, StockMovement, SupplierCreditSettlement, SupplierReturn, User
+from app.models import CashbookEntry, Invoice, InventoryBatch, InventoryDispense, Payment, StockMovement, SupplierCreditSettlement, SupplierReturn, User
 from app.security import hash_password
 
 
@@ -219,6 +219,54 @@ async def main_async() -> None:
             f"bodies={[response.text[:600] for response in settlement_responses]}",
         )
 
+        # Exercise invoice row locking separately from supplier-credit locking.
+        # Two simultaneous 2.00 EGP payments race against a 3.00 EGP invoice:
+        # exactly one payment may be accepted and posted to the cashbook.
+        invoice_response = await client.post(
+            "/api/finance/invoices",
+            headers=headers,
+            json={
+                "visit_id": visit_ids[0],
+                "items": [{
+                    "description": "Concurrent invoice payment acceptance probe",
+                    "quantity": "1.000",
+                    "unit_price": "3.00",
+                }],
+                "discount": "0.00",
+            },
+        )
+        require_status(invoice_response, 200, "Create three-EGP invoice")
+        invoice_id = invoice_response.json()["id"]
+        require(
+            invoice_response.json()["total"] == "3.00",
+            "Concurrent invoice payment probe must total exactly 3.00 EGP.",
+        )
+
+        invoice_payment_start = asyncio.Event()
+
+        async def pay_invoice() -> httpx.Response:
+            await invoice_payment_start.wait()
+            return await client.post(
+                f"/api/finance/invoices/{invoice_id}/payments",
+                headers=headers,
+                json={"amount": "2.00", "method": "cash"},
+            )
+
+        invoice_payment_requests = [
+            asyncio.create_task(pay_invoice()),
+            asyncio.create_task(pay_invoice()),
+        ]
+        await asyncio.sleep(0)
+        invoice_payment_start.set()
+        invoice_payment_responses = await asyncio.gather(*invoice_payment_requests)
+        invoice_payment_statuses = sorted(response.status_code for response in invoice_payment_responses)
+        require(
+            invoice_payment_statuses == [200, 422],
+            "Two concurrent 2.00 EGP payments against a 3.00 EGP invoice must yield "
+            f"one success and one overpayment rejection; received {invoice_payment_statuses}, "
+            f"bodies={[response.text[:600] for response in invoice_payment_responses]}",
+        )
+
     with SessionLocal() as db:
         batch = db.scalar(
             select(InventoryBatch).where(InventoryBatch.item_id == item_id)
@@ -272,11 +320,41 @@ async def main_async() -> None:
         require(len(cashbook_rows) == 1, f"Expected one cashbook row for successful settlement, found {len(cashbook_rows)}.")
         require(cashbook_rows[0].amount == Decimal("2.00"), "Cashbook amount does not match the successful supplier settlement.")
 
+        invoice = db.get(Invoice, invoice_id)
+        require(invoice is not None, "Concurrent invoice disappeared.")
+        invoice_payments = db.scalars(
+            select(Payment).where(
+                Payment.invoice_id == invoice_id,
+                Payment.kind == "payment",
+            )
+        ).all()
+        require(len(invoice_payments) == 1, f"Expected one accepted invoice payment, found {len(invoice_payments)}.")
+        require(invoice_payments[0].amount == Decimal("2.00"), "Accepted invoice payment is not exactly 2.00 EGP.")
+        invoice_paid = sum((Decimal(row.amount) for row in invoice_payments), Decimal("0.00"))
+        invoice_outstanding = Decimal(invoice.total) - invoice_paid
+        require(invoice.status == "partial", f"Expected invoice status partial, found {invoice.status}.")
+        require(invoice_paid == Decimal("2.00"), f"Expected 2.00 EGP paid, found {invoice_paid}.")
+        require(invoice_outstanding == Decimal("1.00"), f"Expected 1.00 EGP invoice balance, found {invoice_outstanding}.")
+        invoice_cashbook_rows = db.scalars(
+            select(CashbookEntry).where(
+                CashbookEntry.source_type == "payment",
+                CashbookEntry.source_id == invoice_payments[0].id,
+            )
+        ).all()
+        require(len(invoice_cashbook_rows) == 1, f"Expected one cashbook row for accepted invoice payment, found {len(invoice_cashbook_rows)}.")
+        require(
+            invoice_cashbook_rows[0].direction == "income"
+            and invoice_cashbook_rows[0].amount == Decimal("2.00"),
+            "Invoice payment cashbook row does not match the accepted 2.00 EGP receipt.",
+        )
+
     print("PostgreSQL 17 concurrent prescription dispensing: PASS")
     print("HTTP outcomes: one 200 success + one 409 insufficient-stock conflict")
     print("Inventory invariant: 10.000 received = 7.000 dispensed + 3.000 returned; 0.000 remaining")
     print("PostgreSQL 17 concurrent supplier-credit settlement: PASS")
     print("Supplier credit invariant: 3.00 issued = 2.00 settled + 1.00 outstanding")
+    print("PostgreSQL 17 concurrent invoice payment: PASS")
+    print("Invoice payment invariant: 3.00 invoiced = 2.00 paid + 1.00 outstanding; one cashbook receipt")
     print("Concurrency acceptance: PASS")
 
 
