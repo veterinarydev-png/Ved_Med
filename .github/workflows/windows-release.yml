@@ -226,6 +226,16 @@ jobs:
           if (-not $installer) { throw "NSIS installer not found in $bundle." }
           ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName
 
+      - name: Upload Windows installer for pull request testing
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vet-med-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/Vet-med-release-manifest.txt
+          if-no-files-found: error
+          retention-days: 14
 
       # Release assets are separate from Actions artifact storage. This avoids
       # the account/repository Actions artifact quota while keeping a durable
