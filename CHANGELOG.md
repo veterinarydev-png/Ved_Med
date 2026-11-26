@@ -1,3 +1,11 @@
+## 0.4.20 — 2026-11-24 (candidate)
+
+- Added supplier credit-note settlement with partial and full collections. Actual money received is recorded as EGP income in the existing append-only cashbook; merely issuing a supplier credit note does not affect cash.
+- Added batch/credit-note row locking, outstanding-credit calculation, overcollection rejection and settlement history protected by `finance.view` / `finance.create`.
+- Added an immutable supplier-credit settlement ledger and PostgreSQL/SQLite UPDATE/DELETE guards.
+- Hardened supplier-return records: source header fields and line snapshots reject direct database mutation; only valid settlement-state transitions are allowed. Inventory audit viewers can see supplier-return events.
+- Added API, SQLite migration, PostgreSQL 17 schema/append-only and Windows desktop UI coverage; advanced desktop, lockfile, Tauri, Rust and FastAPI metadata to 0.4.20.
+
 ## 0.4.19 — 2026-11-24 (candidate)
 
 - Added permission-gated supplier returns linked to the original supplier and stock batches.

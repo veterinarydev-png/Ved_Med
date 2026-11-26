@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { api, clearToken, getToken, setToken } from './api';
 import type { ClinicProfile, MedicalAttachment, Owner, Pet, User, Visit, PetMedicalReport } from './types';
@@ -38,6 +38,12 @@ export default function App() {
   const [medicalReport, setMedicalReport] = useState<PetMedicalReport | null>(null);
   const [attachmentPreview, setAttachmentPreview] = useState<{url:string;name:string;contentType:string}|null>(null);
   const [attachmentPreviewLoading, setAttachmentPreviewLoading] = useState<number|null>(null);
+  const attachmentPreviewRequestId = useRef(0);
+  const attachmentPreviewContext = useRef<{petId:number|null;userId:number|null}>({
+    petId:selectedPet?.id ?? null,
+    userId:user?.id ?? null,
+  });
+  attachmentPreviewContext.current = {petId:selectedPet?.id ?? null,userId:user?.id ?? null};
   const [reportLoading, setReportLoading] = useState(false);
   const [auditRows, setAuditRows] = useState<Array<Record<string, unknown>>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -57,7 +63,11 @@ export default function App() {
   useEffect(() => { api.publicClinic().then(value => setClinicProfile(current => ({...current, ...value}))).catch(() => undefined); }, []);
   useEffect(() => { if (!user) return; api.clinic().then(setClinicProfile).catch(() => undefined); }, [user?.id]);
 
-  useEffect(() => { setAttachmentPreview(null); }, [selectedPet?.id]);
+  useEffect(() => {
+    attachmentPreviewRequestId.current += 1;
+    setAttachmentPreview(null);
+    setAttachmentPreviewLoading(null);
+  }, [selectedPet?.id, user?.id]);
 
   useEffect(() => {
     const url = attachmentPreview?.url;
@@ -361,17 +371,30 @@ export default function App() {
     const type = attachment.content_type.toLowerCase().split(';')[0].trim();
     const previewableImage = ['image/jpeg','image/png','image/webp','image/gif'].includes(type);
     if (!previewableImage && type !== 'application/pdf') return;
+
+    const petId = selectedPet?.id ?? null;
+    const userId = user?.id ?? null;
+    if (petId === null || userId === null) return;
+    const requestId = ++attachmentPreviewRequestId.current;
+    const isCurrentRequest = () =>
+      attachmentPreviewRequestId.current === requestId &&
+      attachmentPreviewContext.current.petId === petId &&
+      attachmentPreviewContext.current.userId === userId;
+
     setAttachmentPreviewLoading(attachment.id);
     setError('');
     try {
       const blob = await api.downloadAttachment(attachment.id);
+      // A user may switch patients or accounts while the protected download is in flight.
+      // Never display a previous patient's attachment in the newly selected record.
+      if (!isCurrentRequest()) return;
       const previewBlob = blob.type ? blob : new Blob([blob], {type});
       const url = URL.createObjectURL(previewBlob);
       setAttachmentPreview({url,name:attachment.original_name,contentType:type});
     } catch (e) {
-      setError((e as Error).message);
+      if (isCurrentRequest()) setError((e as Error).message);
     } finally {
-      setAttachmentPreviewLoading(null);
+      if (isCurrentRequest()) setAttachmentPreviewLoading(null);
     }
   }
 
@@ -503,8 +526,8 @@ export default function App() {
           </> : <EmptyState label="اختر حيوانًا من القائمة لعرض تاريخه الطبي."/>}</section></div>}
         </>}
         {section === 'users' && <><div className="page-heading"><div><p className="eyebrow">TEAM & PERMISSIONS</p><h1>المستخدمون والصلاحيات</h1><p className="muted">تحكم في كل صلاحية بصورة مستقلة لكل مستخدم.</p></div></div><UsersPage isAdmin={user.is_admin} canViewPermissions={user.is_admin || permissions.includes('permissions.view')}/></>}
-        {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} clinicProfile={clinicProfile}/></>}
-        {section === 'inventory' && <InventoryPage canCreate={can('inventory.create')} canManage={can('inventory.manage')} canPay={can('finance.create')}/>}
+        {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} canViewInventory={can('inventory.view')} clinicProfile={clinicProfile}/></>}
+        {section === 'inventory' && <InventoryPage canCreate={can('inventory.create')} canManage={can('inventory.manage')} canPay={can('finance.create')} canViewFinance={can('finance.view')}/>}
         {section === 'backups' && <BackupPage canCreate={can('backups.create')} canVerify={can('backups.verify')}/>}
         {section === 'settings' && <><div className="page-heading"><div><p className="eyebrow">CLINIC CONFIGURATION</p><h1>إعدادات العيادة</h1><p className="muted">بيانات الهوية التي تظهر في التقارير والإيصالات.</p></div></div><ClinicSettingsPage onSaved={setClinicProfile}/></>}
         {section === 'audit' && <>

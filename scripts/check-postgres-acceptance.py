@@ -27,13 +27,14 @@ from app.models import (
     StockMovement,
     SupplierReturn,
     SupplierReturnLine,
+    SupplierCreditSettlement,
     InventoryAdjustment,
     User,
     Vaccination,
     Visit,
 )
 
-EXPECTED_REVISION = "0010_supplier_returns"
+EXPECTED_REVISION = "0011_supplier_credit_settlements"
 
 
 def require(condition: bool, message: str) -> None:
@@ -98,7 +99,7 @@ def main() -> None:
                 "users", "owners", "pets", "visits", "audit_events",
                 "expenses", "cashbook_entries", "inventory_items",
                 "inventory_receipts", "inventory_batches",
-                "stock_movements", "inventory_dispenses", "supplier_returns", "supplier_return_lines",
+                "stock_movements", "inventory_dispenses", "supplier_returns", "supplier_return_lines", "supplier_credit_settlements",
             }
             existing_tables = set(
                 connection.execute(
@@ -210,7 +211,19 @@ def main() -> None:
                 unit_cost=Decimal("1.00"),
                 credit_total=Decimal("1.00"),
             )
-            session.add(supplier_return_line)
+            settlement = SupplierCreditSettlement(
+                supplier_return_id=supplier_return.id,
+                amount=Decimal("0.50"),
+                method="cash",
+                reference=f"PG-SETTLE-{suffix}",
+                received_at=datetime.now(timezone.utc),
+                created_by=user.id,
+            )
+            session.add_all([supplier_return_line, settlement])
+            session.flush()
+            # Settlement state is mutable, but the source credit-note snapshot and
+            # its itemized return lines must reject ordinary UPDATE/DELETE.
+            supplier_return.status = "partially_settled"
             session.flush()
 
             audit_event = AuditEvent(
@@ -226,10 +239,10 @@ def main() -> None:
             cashbook_entry = CashbookEntry(
                 entry_code=f"PG-CB-{suffix}",
                 direction="income",
-                source_type="opening_balance",
-                source_id=900000000 + int(suffix[:6], 16),
-                category="opening_balance",
-                description="PostgreSQL append-only acceptance probe",
+                source_type="supplier_credit_settlement",
+                source_id=settlement.id,
+                category="supplier_refund",
+                description="PostgreSQL supplier-credit settlement acceptance probe",
                 amount=Decimal("1.00"),
                 currency="EGP",
                 method="cash",
@@ -274,11 +287,27 @@ def main() -> None:
                 session, InventoryDispense, dispense.id, "inventory_dispenses",
                 {"dispensed_quantity": Decimal("2.000")},
             )
-            require(rejected == 8, f"Expected 8 rejected mutations, received {rejected}.")
+            rejected += expect_append_only_rejection(
+                session, SupplierCreditSettlement, settlement.id, "supplier_credit_settlements",
+                {"amount": Decimal("0.75")},
+            )
+            rejected += expect_append_only_rejection(
+                session, SupplierReturn, supplier_return.id, "supplier_returns",
+                {"total_credit": Decimal("2.00")},
+            )
+            rejected += expect_append_only_rejection(
+                session, SupplierReturn, supplier_return.id, "supplier_returns",
+                {"status": "invalid"},
+            )
+            rejected += expect_append_only_rejection(
+                session, SupplierReturnLine, supplier_return_line.id, "supplier_return_lines",
+                {"quantity": Decimal("2.000")},
+            )
+            require(rejected == 16, f"Expected 16 rejected mutations, received {rejected}.")
             session.rollback()
 
-        print("PostgreSQL 17 migration: PASS (Alembic head 0010_supplier_returns)")
-        print("PostgreSQL append-only guards: PASS (8 UPDATE/DELETE attempts rejected across 4 ledgers)")
+        print("PostgreSQL 17 migration: PASS (Alembic head 0011_supplier_credit_settlements)")
+        print("PostgreSQL append-only guards: PASS (16 UPDATE/DELETE attempts rejected across 7 protected tables)")
         print("PostgreSQL acceptance: PASS")
     finally:
         engine.dispose()

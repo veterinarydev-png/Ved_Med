@@ -2074,6 +2074,308 @@ def test_supplier_returns_reduce_stock_and_issue_audited_credit_notes(client, ad
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 
+def test_supplier_credit_note_partial_settlement_updates_cashbook_without_overcollection(client, admin_headers, staff_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="MED-CREDIT-SETTLE-001", name="Supplier Credit Settlement Test Drug"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Credit",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "batch_number": "CREDIT-LOT-01",
+                "expiry_date": "2028-12-31",
+                "quantity": "10.000",
+                "unit_cost": "2.50",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    batch_id = receipt.json()["batches"][0]["batch_id"]
+    returned = client.post(
+        "/api/inventory/supplier-returns",
+        headers=admin_headers,
+        json={
+            "supplier": "Vet Wholesale Credit",
+            "credit_note_number": "CN-CREDIT-SETTLE-001",
+            "reason": "Return unopened excess stock",
+            "lines": [{"batch_id": batch_id, "quantity": "4.000"}],
+        },
+    )
+    assert returned.status_code == 200, returned.text
+    document = returned.json()
+
+    # Inventory audit viewers can see the supplier-return source event, but not
+    # a financial settlement entry without finance.view.
+    staff_id = next(
+        row["id"] for row in client.get("/api/users", headers=admin_headers).json()
+        if row["username"] == "staff"
+    )
+    permission_update = client.put(
+        f"/api/users/{staff_id}/permissions",
+        headers=admin_headers,
+        json=[
+            {"permission_key": "audit.view", "allowed": True},
+            {"permission_key": "inventory.view", "allowed": True},
+            {"permission_key": "finance.view", "allowed": False},
+        ],
+    )
+    assert permission_update.status_code == 200, permission_update.text
+    inventory_audit = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert inventory_audit.status_code == 200, inventory_audit.text
+    supplier_audit_event = next(
+        row for row in inventory_audit.json()
+        if row["entity_type"] == "supplier_return"
+        and row["entity_id"] == str(document["id"])
+    )
+    assert not any(
+        secret in str(supplier_audit_event.get("new_value"))
+        for secret in ("total_credit", "unit_cost", "credit_total")
+    )
+    assert not any(row["entity_type"] == "cashbook" for row in inventory_audit.json())
+
+    # Inventory-only access must not expose purchase/sale valuation through
+    # inventory read APIs or their audit feed.
+    priced_item_response = client.post(
+        "/api/inventory/items",
+        headers=admin_headers,
+        json={
+            "sku": "MED-PRIVATE-PRICE-001",
+            "name": "Private Sale Price Probe",
+            "category": "consumable",
+            "stock_unit": "unit",
+            "default_sale_price": "12.00",
+        },
+    )
+    assert priced_item_response.status_code == 200, priced_item_response.text
+    priced_item_id = priced_item_response.json()["id"]
+
+    staff_items = client.get("/api/inventory/items", headers=staff_headers)
+    staff_receipts = client.get("/api/inventory/receipts", headers=staff_headers)
+    staff_batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=staff_headers,
+    )
+    staff_movements = client.get(
+        f"/api/inventory/movements?item_id={item['id']}",
+        headers=staff_headers,
+    )
+    staff_returns = client.get("/api/inventory/supplier-returns", headers=staff_headers)
+    assert all(response.status_code == 200 for response in (
+        staff_items, staff_receipts, staff_batches, staff_movements, staff_returns
+    ))
+    assert "default_sale_price" not in next(
+        row for row in staff_items.json() if row["id"] == priced_item_id
+    )
+    staff_receipt = next(row for row in staff_receipts.json() if row["id"] == receipt.json()["id"])
+    assert not {"total_cost", "payment_method", "paid_at"} & set(staff_receipt)
+    staff_batch = next(row for row in staff_batches.json() if row["id"] == batch_id)
+    assert "unit_cost" not in staff_batch
+    assert all("unit_cost" not in row for row in staff_movements.json())
+    staff_return = next(row for row in staff_returns.json() if row["id"] == document["id"])
+    assert not {"total_credit", "settled_amount", "outstanding_credit"} & set(staff_return)
+
+    # Admin/finance users retain the values needed for purchasing and reconciliation.
+    admin_items = client.get("/api/inventory/items", headers=admin_headers)
+    admin_receipts = client.get("/api/inventory/receipts", headers=admin_headers)
+    admin_batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    )
+    admin_returns = client.get("/api/inventory/supplier-returns", headers=admin_headers)
+    assert "default_sale_price" in next(
+        row for row in admin_items.json() if row["id"] == priced_item_id
+    )
+    assert "total_cost" in next(row for row in admin_receipts.json() if row["id"] == receipt.json()["id"])
+    assert "unit_cost" in next(row for row in admin_batches.json() if row["id"] == batch_id)
+    assert "total_credit" in next(row for row in admin_returns.json() if row["id"] == document["id"])
+
+    from sqlalchemy import text
+    import pytest
+    with app.state.test_session_factory() as db:
+        line_id = db.execute(
+            text("SELECT id FROM supplier_return_lines WHERE supplier_return_id = :id"),
+            {"id": document["id"]},
+        ).scalar_one()
+    with pytest.raises(Exception, match="supplier_returns are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("UPDATE supplier_returns SET total_credit = 0.01 WHERE id = :id"),
+                {"id": document["id"]},
+            )
+            db.commit()
+    with pytest.raises(Exception, match="supplier_return_lines are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("DELETE FROM supplier_return_lines WHERE id = :id"),
+                {"id": line_id},
+            )
+            db.commit()
+
+    before = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert before.status_code == 200, before.text
+    before_count = before.json()["summary"]["entries_count"]
+    before_income = Decimal(before.json()["summary"]["total_income"])
+
+    payload = {
+        "amount": "4.50",
+        "method": "bank_transfer",
+        "reference": "BANK-REF-001",
+        "received_at": "2026-11-24T10:00:00+02:00",
+    }
+    denied = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=staff_headers,
+        json=payload,
+    )
+    assert denied.status_code == 403
+
+    invalid_method = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={**payload, "method": "crypto"},
+    )
+    assert invalid_method.status_code == 422
+
+    partial = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json=payload,
+    )
+    assert partial.status_code == 200, partial.text
+    partial_result = partial.json()
+    assert partial_result["amount_received"] == "4.50"
+    assert partial_result["settled_amount"] == "4.50"
+    assert partial_result["outstanding_credit"] == "5.50"
+    assert partial_result["status"] == "partially_settled"
+    assert partial_result["cashbook_entry_code"].startswith("CB-")
+
+    # A finance.create-only user may record an amount but must not learn the
+    # outstanding balance from an over-collection error response.
+    grant_settlement_only = client.put(
+        f"/api/users/{staff_id}/permissions",
+        headers=admin_headers,
+        json=[
+            {"permission_key": "audit.view", "allowed": True},
+            {"permission_key": "inventory.view", "allowed": True},
+            {"permission_key": "finance.view", "allowed": False},
+            {"permission_key": "finance.create", "allowed": True},
+        ],
+    )
+    assert grant_settlement_only.status_code == 200, grant_settlement_only.text
+    limited_overpayment = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=staff_headers,
+        json={"amount": "5.51", "method": "cash"},
+    )
+    assert limited_overpayment.status_code == 409
+    assert "5.50" not in limited_overpayment.text
+    assert "outstanding supplier credit" in limited_overpayment.json()["detail"]
+
+    # The header's settlement status can advance, but never regress.
+    with pytest.raises(Exception, match="supplier_returns are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("UPDATE supplier_returns SET status = 'issued' WHERE id = :id"),
+                {"id": document["id"]},
+            )
+            db.commit()
+
+
+    listed = client.get("/api/inventory/supplier-returns", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    listed_document = next(row for row in listed.json() if row["id"] == document["id"])
+    assert listed_document["status"] == "partially_settled"
+    assert listed_document["settled_amount"] == "4.50"
+    assert listed_document["outstanding_credit"] == "5.50"
+
+    overpayment = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={"amount": "5.51", "method": "cash"},
+    )
+    assert overpayment.status_code == 409
+    assert "exceeds the remaining" in overpayment.json()["detail"]
+
+    middle = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert middle.status_code == 200
+    assert middle.json()["summary"]["entries_count"] == before_count + 1
+    assert Decimal(middle.json()["summary"]["total_income"]) == before_income + Decimal("4.50")
+    ledger_entry = next(
+        row for row in middle.json()["entries"]
+        if row["source_type"] == "supplier_credit_settlement"
+        and row["source_id"] == partial_result["id"]
+    )
+    assert ledger_entry["direction"] == "income"
+    assert ledger_entry["category"] == "supplier_refund"
+    assert ledger_entry["amount"] == "4.50"
+    assert ledger_entry["method"] == "bank_transfer"
+
+    final = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={"amount": "5.50", "method": "cash", "reference": "CASH-REF-002"},
+    )
+    assert final.status_code == 200, final.text
+    final_result = final.json()
+    assert final_result["settled_amount"] == "10.00"
+    assert final_result["outstanding_credit"] == "0.00"
+    assert final_result["status"] == "settled"
+
+    after_full = client.post(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+        json={"amount": "0.01", "method": "cash"},
+    )
+    assert after_full.status_code == 409
+
+    final_list = client.get("/api/inventory/supplier-returns", headers=admin_headers).json()
+    final_document = next(row for row in final_list if row["id"] == document["id"])
+    assert final_document["status"] == "settled"
+    assert final_document["settled_amount"] == "10.00"
+    assert final_document["outstanding_credit"] == "0.00"
+
+    denied_history = client.get(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=staff_headers,
+    )
+    assert denied_history.status_code == 403
+    history = client.get(
+        f"/api/inventory/supplier-returns/{document['id']}/settlements",
+        headers=admin_headers,
+    )
+    assert history.status_code == 200, history.text
+    assert len(history.json()) == 2
+    assert sum(Decimal(row["amount"]) for row in history.json()) == Decimal("10.00")
+
+    after = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert after.status_code == 200
+    assert after.json()["summary"]["entries_count"] == before_count + 2
+    assert Decimal(after.json()["summary"]["total_income"]) == before_income + Decimal("10.00")
+
+    from sqlalchemy import text
+    import pytest
+    with pytest.raises(Exception, match="supplier_credit_settlements are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("UPDATE supplier_credit_settlements SET reference = 'tampered' WHERE id = :id"),
+                {"id": partial_result["id"]},
+            )
+            db.commit()
+    with pytest.raises(Exception, match="supplier_credit_settlements are append-only"):
+        with app.state.test_session_factory() as db:
+            db.execute(
+                text("DELETE FROM supplier_credit_settlements WHERE id = :id"),
+                {"id": partial_result["id"]},
+            )
+            db.commit()
+
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
 def test_supplier_return_cannot_return_same_batch_twice_in_one_document(client, admin_headers):
     item = _create_inventory_item(
         client, admin_headers, sku="MED-SUP-RETURN-002", name="Duplicate Return Test Drug"
