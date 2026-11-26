@@ -32,6 +32,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 ### Desktop UI
 
 - Tauri 2 + React + TypeScript source for Windows.
+- The invoice composer can populate a line from an active inventory item and copy its default sale price when the user has inventory visibility. This fills an invoice line only; it does not dispense stock or create a stock movement.
 - Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook; inventory UI for item search, batches, expiry, receipts, movements, adjustments and one-time receipt settlement; backup workspace for encrypted backup creation, listing and verification; audit view and administrator-managed clinic identity settings.
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
@@ -48,7 +49,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - The latest published Windows installer remains v0.4.14. A PR build does not publish a release asset.
 - PostgreSQL deployment, TLS, firewall, Windows ACLs, simultaneous multi-device writes and server recovery need real environment testing.
 - A physical encrypted PostgreSQL + attachments backup/restore drill is still required.
-- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, automatic invoice lines from stock sale prices, Google sign-in, phone OTP and cloud sync are not implemented. Destructive restore remains an offline operator procedure; in-app backup listing, creation and verification are implemented.
+- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, Google sign-in, phone OTP and cloud sync are not implemented. Destructive restore remains an offline operator procedure; in-app backup listing, creation and verification are implemented.
 - In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows and species-specific clinical decision support remain incomplete.
 - English/LTR localization, branded PDF/receipt templates, printer acceptance and release signing are pending.
 
