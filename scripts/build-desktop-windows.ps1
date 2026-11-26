@@ -13,6 +13,8 @@ Set-StrictMode -Version Latest
 $Root = Split-Path -Parent $PSScriptRoot
 $Desktop = Join-Path $Root 'apps\desktop'
 $TauriConfig = Join-Path $Desktop 'src-tauri\tauri.conf.json'
+$CargoManifest = Join-Path $Desktop 'src-tauri\Cargo.toml'
+$CargoLock = Join-Path $Desktop 'src-tauri\Cargo.lock'
 $Output = Join-Path $Desktop 'src-tauri\target\release\bundle\nsis'
 $PackageJson = Join-Path $Desktop 'package.json'
 if (!(Test-Path $PackageJson)) { throw "Desktop package metadata not found: $PackageJson" }
@@ -50,6 +52,8 @@ function Import-VsDevEnvironment {
 
 if ($env:OS -ne 'Windows_NT') { throw 'This installer must be built on Windows 10/11 x64.' }
 if (!(Test-Path $TauriConfig)) { throw "Tauri configuration not found: $TauriConfig" }
+if (!(Test-Path $CargoManifest)) { throw "Rust dependency manifest not found: $CargoManifest" }
+if (!(Test-Path $CargoLock)) { throw "Cargo.lock is missing. Run the 'Generate desktop Rust lockfile' workflow for this branch before building a release installer." }
 Require-Command 'node' 'Install Node.js 22.x.'
 Require-Command 'npm' 'Install npm 10.x with Node.js 22.'
 Require-Command 'cargo' 'Install Rust stable with the x86_64-pc-windows-msvc target.'
@@ -79,6 +83,12 @@ if (!$RustHost -or $RustHost -notmatch 'x86_64-pc-windows-msvc') {
 if (!(Get-Command 'cl' -ErrorAction SilentlyContinue)) { [void](Import-VsDevEnvironment) }
 if (!(Get-Command 'cl' -ErrorAction SilentlyContinue)) {
     throw 'MSVC cl.exe is unavailable. Install Microsoft C++ Build Tools with the C++ build-tools workload, then open a Visual Studio Developer PowerShell.'
+}
+
+Write-Host 'Validating the committed Rust dependency lockfile...' -ForegroundColor Cyan
+& cargo metadata --locked --manifest-path $CargoManifest --format-version 1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw 'Cargo dependency metadata does not match the committed Cargo.lock. Regenerate and review the Rust lockfile before building.'
 }
 
 # Create a narrow CSP override for the exact API origin used in this build.

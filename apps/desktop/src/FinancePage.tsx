@@ -173,7 +173,7 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
   const categoryLabel = (category:string) => ({
     rent:'إيجار',utilities:'مرافق',salaries:'رواتب',medicines:'أدوية ومستلزمات',equipment:'أجهزة ومعدات',
     maintenance:'صيانة',marketing:'تسويق',transport:'نقل ومواصلات',taxes:'ضرائب ورسوم',other:'أخرى',
-    invoice_payment:'تحصيل فاتورة',invoice_refund:'استرداد فاتورة',opening_balance:'رصيد افتتاحي'
+    invoice_payment:'تحصيل فاتورة',invoice_refund:'استرداد فاتورة',supplier_refund:'استرداد من مورد',opening_balance:'رصيد افتتاحي'
   }[category] || category);
   return <>
     <section className="panel cashbook-panel">
@@ -188,7 +188,7 @@ export default function FinancePage({ canCreate, canPay, canRefund, canPrint, ca
       {!cashbook && cashbookLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل دفتر الخزينة…</div> : !cashbook ? <div className="notice error" role="alert">تعذر تحميل دفتر الخزينة. تحقق من اتصال الخادم ثم أعد المحاولة. <button type="button" className="text-button" onClick={()=>void loadCashbook()} disabled={cashbookLoading}>إعادة المحاولة</button></div> : <>
         <div className="stats-grid cashbook-summary">
           <div className="stat-card"><span>الرصيد الافتتاحي</span><strong>{moneyLabel(cashbook.summary.opening_balance)}</strong><small>يُسجل مرة واحدة ولا يُحسب كإيراد</small></div>
-          <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>دفعات الفواتير فقط</small></div>
+          <div className="stat-card"><span>إجمالي المقبوضات</span><strong className="online-text">{moneyLabel(cashbook.summary.total_income)}</strong><small>كل الإيرادات المسجلة في الدفتر، بما فيها تحصيلات الموردين</small></div>
           <div className="stat-card"><span>إجمالي المصروفات</span><strong>{moneyLabel(cashbook.summary.total_expenses)}</strong><small>يشمل المصروفات والاستردادات</small></div>
           <div className="stat-card"><span>صافي الحركة</span><strong>{moneyLabel(cashbook.summary.net_movement)}</strong><small>الحركة التشغيلية دون الرصيد الافتتاحي</small></div>
           <div className="stat-card"><span>رصيد النقدية الحالي</span><strong>{moneyLabel(cashbook.summary.cash_balance)}</strong><small>الرصيد الافتتاحي + صافي حركات النقد</small></div>

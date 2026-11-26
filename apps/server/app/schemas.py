@@ -840,6 +840,33 @@ class SupplierReturnCreate(BaseModel):
         return self
 
 
+class SupplierCreditSettlementCreate(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    method: str = Field(default="cash", min_length=1, max_length=40)
+    reference: str | None = Field(default=None, max_length=120)
+    received_at: datetime | None = None
+
+    @field_validator("method")
+    @classmethod
+    def valid_supplier_credit_method(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in PAYMENT_METHODS:
+            raise ValueError("Unsupported payment method")
+        return value
+
+    @field_validator("reference", mode="before")
+    @classmethod
+    def trim_supplier_credit_reference(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("received_at")
+    @classmethod
+    def supplier_credit_timestamp_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("received_at must include a timezone")
+        return value
+
+
 class FollowUpIn(BaseModel):
     due_at: datetime
     description: str = Field(min_length=1, max_length=10000)

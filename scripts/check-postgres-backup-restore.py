@@ -10,6 +10,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from decimal import Decimal
 from datetime import datetime, timezone
 
 SERVER_SOURCE = Path(__file__).resolve().parents[1] / "apps" / "server"
@@ -21,7 +22,7 @@ from sqlalchemy import select, text
 from app.audit import append_audit, verify_audit_chain
 from app.backup_tool import create_backup, decrypt_backup, restore_backup
 from app.database import SessionLocal, engine
-from app.models import AuditEvent, Attachment, Owner, Pet, User, Visit
+from app.models import (AuditEvent, Attachment, CashbookEntry, InventoryAdjustment, InventoryBatch, InventoryItem, InventoryReceipt, Owner, Pet, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, User, Visit)
 from app.security import hash_password
 
 
@@ -57,7 +58,7 @@ def main() -> None:
         server_version = int(connection.execute(text("SHOW server_version_num")).scalar_one())
         require(170000 <= server_version < 180000, f"Expected PostgreSQL 17, got {server_version}.")
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-        require(revision == "0010_supplier_returns", f"Unexpected Alembic revision before backup: {revision!r}")
+        require(revision == "0011_supplier_credit_settlements", f"Unexpected Alembic revision before backup: {revision!r}")
 
     dump_major = command_version("pg_dump")
     restore_major = command_version("pg_restore")
@@ -128,6 +129,95 @@ def main() -> None:
                     uploaded_by=user.id,
                 )
             )
+
+            inventory_item = InventoryItem(
+                sku=f"PGB-SKU-{suffix}",
+                name="PostgreSQL Backup Restore Inventory Probe",
+                category="consumable",
+                stock_unit="unit",
+                created_by=user.id,
+            )
+            receipt = InventoryReceipt(
+                receipt_code=f"PGB-RCV-{suffix}",
+                supplier=f"PostgreSQL Backup Supplier {suffix}",
+                status="unpaid",
+                total_cost=Decimal("0.00"),
+                created_by=user.id,
+            )
+            db.add_all([inventory_item, receipt])
+            db.flush()
+
+            batch = InventoryBatch(
+                item_id=inventory_item.id,
+                receipt_id=receipt.id,
+                batch_number=f"PGB-LOT-{suffix}",
+                received_quantity=Decimal("5.000"),
+                remaining_quantity=Decimal("4.000"),
+                unit_cost=Decimal("2.00"),
+                created_by=user.id,
+            )
+            db.add(batch)
+            db.flush()
+
+            adjustment = InventoryAdjustment(
+                batch_id=batch.id,
+                direction="out",
+                quantity=Decimal("1.000"),
+                reason="Backup restore probe supplier return",
+                created_by=user.id,
+            )
+            db.add(adjustment)
+            db.flush()
+
+            supplier_return = SupplierReturn(
+                return_code=f"PGB-SRT-{suffix}",
+                supplier=receipt.supplier,
+                credit_note_number=f"PGB-CN-{suffix}",
+                reason="Backup restore probe return",
+                total_credit=Decimal("2.00"),
+                status="partially_settled",
+                created_by=user.id,
+            )
+            db.add(supplier_return)
+            db.flush()
+
+            return_line = SupplierReturnLine(
+                supplier_return_id=supplier_return.id,
+                batch_id=batch.id,
+                adjustment_id=adjustment.id,
+                sku=inventory_item.sku,
+                item_name=inventory_item.name,
+                batch_number=batch.batch_number,
+                quantity=Decimal("1.000"),
+                unit_cost=Decimal("2.00"),
+                credit_total=Decimal("2.00"),
+            )
+            settlement = SupplierCreditSettlement(
+                supplier_return_id=supplier_return.id,
+                amount=Decimal("0.50"),
+                method="bank_transfer",
+                reference=f"PGB-SETTLE-{suffix}",
+                received_at=datetime.now(timezone.utc),
+                created_by=user.id,
+            )
+            db.add_all([return_line, settlement])
+            db.flush()
+            cashbook_settlement = CashbookEntry(
+                entry_code=f"PGB-CB-{suffix}",
+                direction="income",
+                source_type="supplier_credit_settlement",
+                source_id=settlement.id,
+                category="supplier_refund",
+                description=f"Supplier refund {supplier_return.return_code}",
+                amount=Decimal("0.50"),
+                currency="EGP",
+                method="bank_transfer",
+                reference=settlement.reference,
+                occurred_at=settlement.received_at,
+                created_by=user.id,
+            )
+            db.add(cashbook_settlement)
+
             append_audit(
                 db,
                 actor=user,
@@ -143,6 +233,9 @@ def main() -> None:
             pet_id = pet.id
             visit_id = visit.id
             user_id = user.id
+            supplier_return_id = supplier_return.id
+            initial_settlement_id = settlement.id
+            initial_cashbook_id = cashbook_settlement.id
             valid, first_invalid = verify_audit_chain(db)
             require(valid, f"Audit chain was invalid before backup at event {first_invalid}.")
 
@@ -172,9 +265,37 @@ def main() -> None:
         with SessionLocal() as db:
             owner = db.get(Owner, owner_id)
             visit = db.get(Visit, visit_id)
+            supplier_return = db.get(SupplierReturn, supplier_return_id)
             require(owner is not None and visit is not None, "Probe rows disappeared before mutation.")
+            require(supplier_return is not None, "Supplier credit note disappeared before mutation.")
             owner.full_name = "Changed After Backup"
             db.delete(visit)
+            supplier_return.status = "settled"
+            late_settlement = SupplierCreditSettlement(
+                supplier_return_id=supplier_return.id,
+                amount=Decimal("1.50"),
+                method="cash",
+                reference=f"PGB-LATE-SETTLE-{suffix}",
+                received_at=datetime.now(timezone.utc),
+                created_by=user_id,
+            )
+            db.add(late_settlement)
+            db.flush()
+            late_cashbook_entry = CashbookEntry(
+                entry_code=f"PGB-LATE-CB-{suffix}",
+                direction="income",
+                source_type="supplier_credit_settlement",
+                source_id=late_settlement.id,
+                category="supplier_refund",
+                description=f"Late supplier refund {supplier_return.return_code}",
+                amount=Decimal("1.50"),
+                currency="EGP",
+                method="cash",
+                reference=late_settlement.reference,
+                occurred_at=late_settlement.received_at,
+                created_by=user_id,
+            )
+            db.add(late_cashbook_entry)
             db.add(
                 Owner(
                     owner_code=after_snapshot_owner_code,
@@ -183,6 +304,8 @@ def main() -> None:
                 )
             )
             db.commit()
+            late_settlement_id = late_settlement.id
+            late_cashbook_id = late_cashbook_entry.id
 
         attachment_path.write_bytes(b"corrupted after backup")
         (uploads / f"late-{suffix}.txt").write_text("must not survive restore", encoding="utf-8")
@@ -206,8 +329,20 @@ def main() -> None:
             probe_event = db.scalar(
                 select(AuditEvent).where(AuditEvent.action == "POSTGRES_BACKUP_RESTORE_PROBE")
             )
+            restored_return = db.get(SupplierReturn, supplier_return_id)
+            restored_return_line = db.scalar(
+                select(SupplierReturnLine).where(SupplierReturnLine.supplier_return_id == supplier_return_id)
+            )
+            restored_settlements = db.scalars(
+                select(SupplierCreditSettlement)
+                .where(SupplierCreditSettlement.supplier_return_id == supplier_return_id)
+                .order_by(SupplierCreditSettlement.id)
+            ).all()
+            restored_initial_cashbook = db.get(CashbookEntry, initial_cashbook_id)
+            missing_late_settlement = db.get(SupplierCreditSettlement, late_settlement_id)
+            missing_late_cashbook = db.get(CashbookEntry, late_cashbook_id)
 
-            require(revision == "0010_supplier_returns", f"Restore changed Alembic revision: {revision!r}.")
+            require(revision == "0011_supplier_credit_settlements", f"Restore changed Alembic revision: {revision!r}.")
             require(restored_owner is not None and restored_owner.id == owner_id, "Original owner row was not restored.")
             require(restored_owner.full_name == original_owner_name, "Owner field did not return to its backup value.")
             require(restored_pet is not None and restored_pet.id == pet_id, "Original patient row was not restored.")
@@ -219,6 +354,15 @@ def main() -> None:
             require(restored_attachment is not None, "Attachment metadata row was not restored.")
             require(late_owner is None, "A row created after the snapshot incorrectly survived restore.")
             require(probe_event is not None and probe_event.actor_user_id == user_id, "Audit event was not restored.")
+            require(restored_return is not None, "Supplier credit note was not restored.")
+            require(restored_return.status == "partially_settled", "Supplier credit status did not revert to the backup snapshot.")
+            require(restored_return.total_credit == Decimal("2.00"), "Supplier credit-note total did not restore.")
+            require(restored_return_line is not None and restored_return_line.quantity == Decimal("1.000"), "Supplier return line snapshot was not restored.")
+            require(len(restored_settlements) == 1, "Supplier settlement history does not match the backup snapshot.")
+            require(restored_settlements[0].id == initial_settlement_id and restored_settlements[0].amount == Decimal("0.50"), "Original partial settlement did not restore.")
+            require(restored_initial_cashbook is not None and restored_initial_cashbook.amount == Decimal("0.50"), "Original supplier refund cashbook row did not restore.")
+            require(missing_late_settlement is None, "A post-snapshot supplier settlement incorrectly survived restore.")
+            require(missing_late_cashbook is None, "A post-snapshot supplier cashbook entry incorrectly survived restore.")
             require(valid, f"Audit hash chain failed after restore at event {first_invalid}.")
 
         restored_bytes = attachment_path.read_bytes()

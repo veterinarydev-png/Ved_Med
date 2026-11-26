@@ -71,7 +71,7 @@ export type CashbookEntry = {
   id: number;
   entry_code: string;
   direction: 'income' | 'expense';
-  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance';
+  source_type: 'payment' | 'refund' | 'expense' | 'opening_balance' | 'supplier_credit_settlement';
   source_id: number;
   category: string;
   description: string;
@@ -109,24 +109,30 @@ export type InventoryBatch = {
   id:number; item_id:number; sku:string; item_name:string; category:string; stock_unit:string; expiry_missing:boolean;
   receipt_id:number; receipt_code:string; supplier:string; batch_number:string;
   expiry_date?:string|null; received_quantity:string; remaining_quantity:string;
-  unit_cost:string; received_at:string; expired:boolean;
+  unit_cost?:string; received_at:string; expired:boolean;
 };
 
 export type InventoryReceipt = {
   id:number; receipt_code:string; supplier:string; reference?:string|null;
-  status:'unpaid'|'paid'; total_cost:string; payment_method?:string|null;
+  status:'unpaid'|'paid'; total_cost?:string; payment_method?:string|null;
   received_at:string; paid_at?:string|null; created_by_name?:string|null;
 };
 
 export type SupplierReturnDocument = {
   id:number; return_code:string; supplier:string; credit_note_number?:string|null;
-  reason:string; total_credit:string; status:'issued'; created_at:string; created_by_name?:string|null;
+  reason:string; total_credit?:string; settled_amount?:string; outstanding_credit?:string;
+  status:'issued'|'partially_settled'|'settled'; created_at:string; created_by_name?:string|null;
+};
+
+export type SupplierCreditSettlement = {
+  id:number; amount:string; method:'cash'|'card'|'bank_transfer'|'wallet';
+  reference?:string|null; received_at:string; created_by_name?:string|null;
 };
 
 export type StockMovement = {
   id:number; movement_code:string; item_id:number; item_name:string; sku:string;
   batch_id:number; batch_number:string; source_type:'receipt'|'prescription'|'vaccination'|'adjustment';
-  source_id:number; direction:'in'|'out'; quantity:string; unit_cost:string;
+  source_id:number; direction:'in'|'out'; quantity:string; unit_cost?:string;
   reason:string; occurred_at:string; created_by_name:string;
 };
 
