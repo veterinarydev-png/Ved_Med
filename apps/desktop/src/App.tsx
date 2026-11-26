@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { api, clearToken, getToken, setToken } from './api';
-import type { ClinicProfile, Owner, Pet, User, Visit, PetMedicalReport } from './types';
+import type { ClinicProfile, MedicalAttachment, Owner, Pet, User, Visit, PetMedicalReport } from './types';
 import UsersPage from './UsersPage';
 import FinancePage from './FinancePage';
 import InventoryPage from './InventoryPage';
@@ -36,6 +36,8 @@ export default function App() {
   const [ownerPets, setOwnerPets] = useState<Pet[]>([]);
   const [visits, setVisits] = useState<Visit[]>([]);
   const [medicalReport, setMedicalReport] = useState<PetMedicalReport | null>(null);
+  const [attachmentPreview, setAttachmentPreview] = useState<{url:string;name:string;contentType:string}|null>(null);
+  const [attachmentPreviewLoading, setAttachmentPreviewLoading] = useState<number|null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [auditRows, setAuditRows] = useState<Array<Record<string, unknown>>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -54,6 +56,12 @@ export default function App() {
 
   useEffect(() => { api.publicClinic().then(value => setClinicProfile(current => ({...current, ...value}))).catch(() => undefined); }, []);
   useEffect(() => { if (!user) return; api.clinic().then(setClinicProfile).catch(() => undefined); }, [user?.id]);
+
+  useEffect(() => {
+    const url = attachmentPreview?.url;
+    if (!url) return;
+    return () => URL.revokeObjectURL(url);
+  }, [attachmentPreview?.url]);
 
   useEffect(() => {
     let cancelled = false;
@@ -347,6 +355,24 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function previewMedicalAttachment(attachment:MedicalAttachment) {
+    const type = attachment.content_type.toLowerCase().split(';')[0].trim();
+    const previewableImage = ['image/jpeg','image/png','image/webp','image/gif'].includes(type);
+    if (!previewableImage && type !== 'application/pdf') return;
+    setAttachmentPreviewLoading(attachment.id);
+    setError('');
+    try {
+      const blob = await api.downloadAttachment(attachment.id);
+      const previewBlob = blob.type ? blob : new Blob([blob], {type});
+      const url = URL.createObjectURL(previewBlob);
+      setAttachmentPreview({url,name:attachment.original_name,contentType:type});
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAttachmentPreviewLoading(null);
+    }
+  }
+
   async function downloadMedicalAttachment(id:number, fileName:string) {
     setError('');
     try {
@@ -464,7 +490,10 @@ export default function App() {
             {medicalReport?.vaccinations && <DataSection title="سجل التطعيمات" subtitle={`${medicalReport.vaccinations.length} تطعيم`}><RecordRows rows={medicalReport.vaccinations.map(x => `${x.vaccine_name} · ${new Date(x.administered_at).toLocaleDateString('ar-EG')} · الجرعة: ${x.dose_value ?? '—'} ${x.dose_unit || ''} · الحجم: ${x.volume_ml ?? '—'} ml · الجرعة التالية: ${x.booster_at ? new Date(x.booster_at).toLocaleDateString('ar-EG') : 'غير محدد'}`)}/></DataSection>}
             {medicalReport?.hospitalizations && <DataSection title="الإقامة بالمستشفى" subtitle={`${medicalReport.hospitalizations.length} سجل`}><div className="record-rows">{medicalReport.hospitalizations.length ? medicalReport.hospitalizations.map(x => <div className="record-action-row" key={x.id}><p>{x.reason} · {x.status} · دخول {new Date(x.admitted_at).toLocaleString('ar-EG')}{x.discharged_at ? ` · خروج ${new Date(x.discharged_at).toLocaleString('ar-EG')}` : ''}{x.ward_or_cage ? ` · ${x.ward_or_cage}` : ''}</p>{x.status === 'admitted' && can('hospitalization.edit') && <button type="button" className="text-button" disabled={busy} onClick={() => void dischargeHospitalization(x.id)}>تسجيل الخروج</button>}</div>) : <small>لا توجد سجلات.</small>}</div></DataSection>}
             {medicalReport?.followups && <DataSection title="المتابعات" subtitle={`${medicalReport.followups.length} متابعة`}><RecordRows rows={medicalReport.followups.map(x => `${x.description} · ${new Date(x.due_at).toLocaleString('ar-EG')} · ${x.status}`)}/></DataSection>}
-            {medicalReport?.attachments && <DataSection title="المرفقات الطبية" subtitle={`${medicalReport.attachments.length} ملف`}><div className="record-rows">{medicalReport.attachments.length ? medicalReport.attachments.map(x => <div className="record-action-row" key={x.id}><p>{x.original_name} · {x.content_type} · {(x.size_bytes/1024).toFixed(1)} KB · {new Date(x.uploaded_at).toLocaleDateString('ar-EG')}</p><div className="heading-actions"><button type="button" className="text-button" onClick={() => void downloadMedicalAttachment(x.id,x.original_name)}>تحميل الملف ↧</button>{can('attachments.delete') && <button type="button" className="text-button danger-text" onClick={() => void deleteMedicalAttachment(x.id)} disabled={busy}>حذف المرفق</button>}</div></div>) : <small>لا توجد مرفقات.</small>}</div></DataSection>}
+            {medicalReport?.attachments && <DataSection title="المرفقات الطبية" subtitle={`${medicalReport.attachments.length} ملف`}><div className="record-rows">{medicalReport.attachments.length ? medicalReport.attachments.map(x => {
+              const previewable = ['image/jpeg','image/png','image/webp','image/gif','application/pdf'].includes(x.content_type.toLowerCase().split(';')[0].trim());
+              return <div className="record-action-row" key={x.id}><p>{x.original_name} · {x.content_type} · {(x.size_bytes/1024).toFixed(1)} KB · {new Date(x.uploaded_at).toLocaleDateString('ar-EG')}</p><div className="heading-actions">{can('attachments.view') && previewable && <button type="button" className="text-button" onClick={() => void previewMedicalAttachment(x)} disabled={attachmentPreviewLoading === x.id}>{attachmentPreviewLoading === x.id ? 'جارٍ التحميل…' : 'معاينة'}</button>}<button type="button" className="text-button" onClick={() => void downloadMedicalAttachment(x.id,x.original_name)}>تحميل الملف ↧</button>{can('attachments.delete') && <button type="button" className="text-button danger-text" onClick={() => void deleteMedicalAttachment(x.id)} disabled={busy}>حذف المرفق</button>}</div></div>;
+            }) : <small>لا توجد مرفقات.</small>}</div></DataSection>}
             {!medicalReport && visits.length > 0 && <DataSection title="الزيارات الطبية"><RecordRows rows={visits.map(v => `${v.chief_complaint} · ${new Date(v.visited_at).toLocaleString('ar-EG')}`)}/></DataSection>}
           </>}
           {medicalReport && <ClinicalRecordsPanel report={medicalReport} permissions={permissions} isAdmin={user.is_admin} onChanged={async () => { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); setTimelineRefresh(v => v + 1); }}/>} 
@@ -501,6 +530,7 @@ export default function App() {
     {showOwnerEdit && selectedOwner && <Modal title={`تعديل بيانات المالك — ${selectedOwner.owner_code}`} onClose={() => setShowOwnerEdit(false)}><form className="form-stack" onSubmit={editOwner}><label>اسم المالك<input name="full_name" required minLength={2} defaultValue={selectedOwner.full_name}/></label><label>رقم الهاتف<input name="phone" required minLength={5} defaultValue={selectedOwner.phone}/></label><label>البريد الإلكتروني<input name="email" type="email" defaultValue={selectedOwner.email || ''}/></label><label>العنوان<textarea name="address" rows={2} defaultValue={selectedOwner.address || ''}/></label><label>ملاحظات<textarea name="notes" rows={2} defaultValue={selectedOwner.notes || ''}/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}</button></form></Modal>}
     {showPetForm && <Modal title="إضافة حيوان" onClose={() => setShowPetForm(false)}><form className="form-stack" onSubmit={addPet}><label>اسم الحيوان<input name="name" required/></label><label>النوع / Species<input name="species" required minLength={2} placeholder="Dog / Cat / Bird / Horse…"/></label><label>السلالة<input name="breed"/></label><label>الجنس<select name="sex"><option value="">غير محدد</option><option value="Male">ذكر</option><option value="Female">أنثى</option><option value="Unknown">غير معروف</option></select></label><label>تاريخ الميلاد<input name="date_of_birth" type="date"/></label><label>اللون<input name="color"/></label><label>العلامات المميزة<textarea name="distinguishing_marks" rows={2}/></label><label>رقم الشريحة الإلكترونية<input name="microchip_id"/></label><label>الحالة التناسلية<input name="reproductive_status" placeholder="سليم / مخصي / معقم / غير معروف"/></label><button className="primary full" disabled={busy}>حفظ الحيوان</button></form></Modal>}
     {showPetEdit && selectedPet && <Modal title={`تعديل ملف الحيوان — ${selectedPet.pet_code}`} onClose={() => setShowPetEdit(false)}><form className="form-stack" onSubmit={editPet}><label>اسم الحيوان<input name="name" required defaultValue={selectedPet.name}/></label><label>النوع / Species<input name="species" required minLength={2} defaultValue={selectedPet.species}/></label><label>السلالة<input name="breed" defaultValue={selectedPet.breed || ''}/></label><label>الجنس<select name="sex" defaultValue={selectedPet.sex || ''}><option value="">غير محدد</option><option value="Male">ذكر</option><option value="Female">أنثى</option><option value="Unknown">غير معروف</option></select></label><label>تاريخ الميلاد<input name="date_of_birth" type="date" defaultValue={selectedPet.date_of_birth || ''}/></label><label>اللون<input name="color" defaultValue={selectedPet.color || ''}/></label><label>العلامات المميزة<textarea name="distinguishing_marks" rows={2} defaultValue={selectedPet.distinguishing_marks || ''}/></label><label>رقم الشريحة الإلكترونية<input name="microchip_id" defaultValue={selectedPet.microchip_id || ''}/></label><label>الحالة التناسلية<input name="reproductive_status" defaultValue={selectedPet.reproductive_status || ''} placeholder="سليم / مخصي / معقم / غير معروف"/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}</button></form></Modal>}
+    {attachmentPreview && <Modal title={`معاينة المرفق — ${attachmentPreview.name}`} onClose={() => setAttachmentPreview(null)}><div className="attachment-preview">{attachmentPreview.contentType === 'application/pdf' ? <iframe src={attachmentPreview.url} title={`معاينة ${attachmentPreview.name}`} /> : <img src={attachmentPreview.url} alt={attachmentPreview.name}/>}</div></Modal>}
     {showVisitForm && <Modal title={`زيارة جديدة — ${selectedPet?.name || ''}`} onClose={() => setShowVisitForm(false)}><form className="form-stack" onSubmit={addVisit}><label>الشكوى الرئيسية<input name="chief_complaint" required autoFocus/></label><label>التاريخ المرضي<textarea name="history" rows={3}/></label><label>Subjective — التاريخ من وجهة نظر المالك<textarea name="subjective" rows={2}/></label><label>Objective — الملاحظات والفحص الموضوعي<textarea name="objective" rows={2}/></label><label>Assessment — التقييم السريري<textarea name="assessment" rows={2}/></label><label>Plan — الخطة<textarea name="plan" rows={2}/></label><button className="primary full" disabled={busy}>{busy ? 'جارٍ حفظ الزيارة…' : 'حفظ الزيارة'}</button></form></Modal>}
   </div>;
 }
