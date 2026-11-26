@@ -1,6 +1,6 @@
 # Vet med — Build & Acceptance Status
 
-Source version: `0.4.20` candidate | Snapshot: 25 November 2026  
+Source version: `0.4.20` candidate | Snapshot: 26 November 2026  
 Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 ## Current Git state
@@ -9,7 +9,8 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 - PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
 - PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
 - PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
-- PR #12 — supplier credit settlement (`0.4.20`): application-code commit `1c5b6a960dede43dfd6ffb9a11eefdfcf6bd5d4f` passed all five CI jobs in workflow #118 (`45401062942`) on 24 November 2026. It includes 86 backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent inventory and supplier-settlement acceptance, encrypted backup/restore, and Windows NSIS build/install/launch/uninstall smoke tests. Later commits changed documentation only; the latest PR head is `12bcefde2a5dad9d482e991cba17775abdb9e49b`, and workflow #121 is validating that updated head.
+- PR #12 — supplier credit settlement (`0.4.20`): latest PR head `bc8f022ad72e0d6db6f0f9dd58d92cea341a15f2` passed all five CI jobs in workflow #125 (run `45559094733`) on 25 November 2026. Evidence: 86 backend tests; PostgreSQL 17 migration through `0011_supplier_credit_settlements`; 16 rejected UPDATE/DELETE attempts across seven protected tables; concurrent FEFO and supplier-credit settlement test; encrypted PostgreSQL backup/restore; and Windows NSIS build/install/launch/uninstall. The settlement race test issued a 3.00 EGP credit note, sent two concurrent 2.00 EGP collection requests, and verified one HTTP 200, one HTTP 409, one 2.00 EGP settlement/cashbook row, and 1.00 EGP outstanding. PR #12 remains open and unmerged.
+
 - Latest published Windows release is [Vet med v0.4.19](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19). Version `0.4.20` is an unpublished source candidate on PR #12.
 
 ## Implemented product scope
@@ -45,16 +46,17 @@ Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
 
 [Run #86](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45355189428) passed the same backend, PostgreSQL 17, FEFO, backup/restore and Windows installer gates after adding supplier returns. This verifies the merged `0.4.19` baseline, not the new `0.4.20` settlement work.
 
-### Version 0.4.20 — current PR head passed on workflow run #117
+### Version 0.4.20 — latest PR head accepted by CI
 
-[Workflow run #117](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45382440958) passed all five gates on the current supplier-settlement PR head (`95b2fcb2fd3c9a29496af0f988cd4b1d2588ae61`):
-- **86 backend tests passed** (one Starlette/httpx TestClient deprecation warning).
-- PostgreSQL 17 migration through `0011_supplier_credit_settlements` passed; 16 UPDATE/DELETE attempts against seven protected record tables were rejected.
-- FEFO concurrency acceptance passed.
-- Encrypted PostgreSQL backup/restore passed with supplier credit note, return-line snapshot, partial settlement and cashbook row restored; post-snapshot settlement/cashbook entries were removed.
-- Windows NSIS build and install/launch/uninstall smoke test passed.
+[Workflow run #125](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45559094733) completed successfully on PR head `bc8f022ad72e0d6db6f0f9dd58d92cea341a15f2`:
+- **86 backend tests passed**, with one Starlette/httpx TestClient deprecation warning.
+- Fresh SQLite migration and PostgreSQL 17 migrations passed through Alembic head `0011_supplier_credit_settlements`.
+- PostgreSQL append-only probe rejected all **16 UPDATE/DELETE attempts** across seven protected record tables.
+- Concurrent PostgreSQL acceptance passed for FEFO dispensing and supplier-credit settlement. Two simultaneous 2.00 EGP collections against a 3.00 EGP credit note produced one success and one HTTP 409 conflict; exactly 2.00 EGP was posted once to the settlement ledger and cashbook, leaving 1.00 EGP outstanding.
+- Encrypted PostgreSQL 17 backup/restore passed, including wrong-passphrase rejection, attachment byte restoration, removal of post-snapshot records and post-snapshot settlement/cashbook entries, and audit-chain verification.
+- Windows x64 NSIS installer built; automated install, launch and uninstall smoke test passed.
+- Release asset publishing was correctly skipped because this was a pull-request run. The latest published Windows installer remains `v0.4.19`; PR #12 must be merged before `v0.4.20` can be published by the main-branch workflow.
 
-The NSIS installer was built and passed automated install/launch/uninstall smoke testing. Release publishing was correctly skipped because this was a `pull_request` workflow event; the `main` push workflow is configured to publish the versioned installer and checksum manifest after merge.
 
 ## Remaining manual clinic acceptance
 
