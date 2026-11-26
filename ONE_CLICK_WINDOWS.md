@@ -3,9 +3,10 @@
 ## Current source and release status
 
 - Candidate: `0.4.20`, PR #12.
-- Latest source commit validated by GitHub Actions: `1c5b6a960dede43dfd6ffb9a11eefdfcf6bd5d4f`.
-- Workflow #118 passed all five jobs: 86 backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent inventory and supplier-credit settlement acceptance, encrypted backup/restore acceptance, and Windows NSIS build plus install/launch/uninstall smoke test.
-- PR #12 is still open. The `v0.4.20` GitHub Release has not yet been published.
+- Latest PR head validated by GitHub Actions: `bc8f022ad72e0d6db6f0f9dd58d92cea341a15f2`.
+- [Workflow #125](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45559094733) passed all five jobs: 86 backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent FEFO and supplier-credit settlement acceptance, encrypted backup/restore, and Windows NSIS build plus install/launch/uninstall smoke test.
+- The concurrent settlement check allowed one 2.00 EGP collection against a 3.00 EGP credit note and rejected the simultaneous second request with HTTP 409; 1.00 EGP remained outstanding.
+- PR #12 is still open and unmerged. The `v0.4.20` GitHub Release has not yet been published.
 - Latest published installer remains `v0.4.19`: https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19
 
 Do not describe the older `v0.4.19` installer as the new `0.4.20` candidate.
