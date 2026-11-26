@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api';
-import type { InventoryBatch, InventoryItem, InventoryReceipt, SupplierReturnDocument, StockMovement } from './types';
+import type { InventoryBatch, InventoryItem, InventoryReceipt, SupplierCreditSettlement, SupplierReturnDocument, StockMovement } from './types';
 
 const emptyItem = {
   sku:'', name:'', category:'medication', active_ingredient:'', dosage_form:'',
@@ -25,7 +25,7 @@ function statusForBatch(batch:InventoryBatch) {
   return {label:'ساري',className:'active-pill'};
 }
 
-export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:boolean;canManage:boolean;canPay:boolean}) {
+export default function InventoryPage({canCreate,canManage,canPay,canViewFinance}:{canCreate:boolean;canManage:boolean;canPay:boolean;canViewFinance:boolean}) {
   const [items,setItems] = useState<InventoryItem[]>([]);
   const [batches,setBatches] = useState<InventoryBatch[]>([]);
   const [receipts,setReceipts] = useState<InventoryReceipt[]>([]);
@@ -46,6 +46,10 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   const [stocktakeDraft,setStocktakeDraft] = useState({expected_quantity:'',counted_quantity:'',reason:''});
   const [supplierReturnBatch,setSupplierReturnBatch] = useState<InventoryBatch|null>(null);
   const [supplierReturnDraft,setSupplierReturnDraft] = useState({supplier:'',credit_note_number:'',quantity:'',reason:''});
+  const [settlementReturn,setSettlementReturn] = useState<SupplierReturnDocument|null>(null);
+  const [settlementDraft,setSettlementDraft] = useState({amount:'',method:'cash',reference:''});
+  const [settlementHistory,setSettlementHistory] = useState<SupplierCreditSettlement[]>([]);
+  const [settlementHistoryLoading,setSettlementHistoryLoading] = useState(false);
   const [payReceipt,setPayReceipt] = useState<InventoryReceipt|null>(null);
   const [itemDraft,setItemDraft] = useState(emptyItem);
   const [receiptDraft,setReceiptDraft] = useState({...emptyReceipt,paid:canPay});
@@ -104,7 +108,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       active_ingredient:itemDraft.active_ingredient.trim()||undefined,
       dosage_form:itemDraft.dosage_form.trim()||undefined,
       stock_unit:itemDraft.stock_unit.trim(), reorder_level:itemDraft.reorder_level,
-      default_sale_price:itemDraft.default_sale_price||undefined,
+      ...(canViewFinance ? {default_sale_price:itemDraft.default_sale_price||undefined} : {}),
     };
     try {
       if (editingItem !== null) {
@@ -202,12 +206,56 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       });
       setSupplierReturnBatch(null);
       setSupplierReturnDraft({supplier:'',credit_note_number:'',quantity:'',reason:''});
-      setMessage(`تم إصدار إشعار إرجاع ${result.return_code} بقيمة ائتمان ${result.total_credit} ج.م. وخُصمت الكمية من الدفعة. لا تُسجل القيمة كإيراد نقدي قبل استلام المبلغ فعليًا.`);
+      setMessage(`تم إصدار إشعار إرجاع ${result.return_code}${canViewFinance && result.total_credit ? ` بقيمة ائتمان ${result.total_credit} ج.م.` : ''} وخُصمت الكمية من الدفعة. لا تُسجل القيمة كإيراد نقدي قبل استلام المبلغ فعليًا.`);
       await load();
     } catch(e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
 
+
+  async function beginSupplierCreditSettlement(document:SupplierReturnDocument) {
+    setSettlementReturn(document);
+    setSettlementDraft({
+      amount:document.outstanding_credit||'',
+      method:'cash',
+      reference:document.credit_note_number||'',
+    });
+    setSettlementHistory([]);
+    if (canViewFinance) {
+      setSettlementHistoryLoading(true);
+      try {
+        setSettlementHistory(await api.supplierCreditSettlements(document.id));
+      } catch(e) {
+        setError((e as Error).message);
+      } finally {
+        setSettlementHistoryLoading(false);
+      }
+    }
+  }
+
+  async function saveSupplierCreditSettlement(event:FormEvent) {
+    event.preventDefault();
+    if(!settlementReturn) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const result=await api.settleSupplierCredit(settlementReturn.id,{
+        amount:settlementDraft.amount,
+        method:settlementDraft.method,
+        reference:settlementDraft.reference.trim()||undefined,
+      });
+      setSettlementReturn(null);
+      setSettlementDraft({amount:'',method:'cash',reference:''});
+      setMessage(
+        canViewFinance
+          ? (result.outstanding_credit==='0.00'
+              ? `تم تحصيل إشعار الدائن بالكامل. إجمالي التحصيل ${result.settled_amount} ج.م.`
+              : `تم تسجيل تحصيل جزئي ${result.amount_received} ج.م.؛ المتبقي ${result.outstanding_credit} ج.م.`)
+          : 'تم تسجيل التحصيل بنجاح.'
+      );
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
 
   async function settleReceipt(event:FormEvent) {
     event.preventDefault(); if(!payReceipt) return; setBusy(true); setError(''); setMessage('');
@@ -221,11 +269,11 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
   }
 
   useEffect(()=>{
-    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!supplierReturnBatch&&!payReceipt) return;
-    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setPayReceipt(null);}};
+    if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!supplierReturnBatch&&!settlementReturn&&!payReceipt) return;
+    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setSettlementReturn(null);setPayReceipt(null);}};
     window.addEventListener('keydown',handle);
     return ()=>window.removeEventListener('keydown',handle);
-  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,supplierReturnBatch,payReceipt,busy]);
+  },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,supplierReturnBatch,settlementReturn,payReceipt,busy]);
 
   const categoryLabel=(value:string)=>({
     medication:'دواء',vaccine:'لقاح',consumable:'مستهلك طبي',equipment:'معدات',
@@ -270,24 +318,38 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
     <section className="panel">
       <div className="panel-heading"><div><h2>دفعات المخزون والصلاحية</h2><p className="muted">الدفعات المنتهية لا تُستخدم في الصرف التلقائي.</p></div></div>
       {batches.length===0 ? <div className="empty-state compact"><p>لا توجد دفعات مستلمة حتى الآن.</p></div> :
-      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th><th>تكلفة الوحدة</th><th>المورد</th><th>إجراء</th></tr></thead><tbody>
-        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td><td>{batch.unit_cost} ج.م.</td><td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button><button type="button" className="text-button" onClick={()=>beginSupplierReturn(batch)} disabled={Number(batch.remaining_quantity)<=0}>إرجاع للمورد</button></>}</td></tr>})}
+      <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th>{canViewFinance && <th>تكلفة الوحدة</th>}<th>المورد</th><th>إجراء</th></tr></thead><tbody>
+        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td>{canViewFinance && <td>{batch.unit_cost} ج.م.</td>}<td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button><button type="button" className="text-button" onClick={()=>beginSupplierReturn(batch)} disabled={Number(batch.remaining_quantity)<=0}>إرجاع للمورد</button></>}</td></tr>})}
       </tbody></table></div>}
     </section>
 
     <section className="panel">
       <div className="panel-heading"><div><h2>فواتير استلام المخزون</h2><p className="muted">المشتريات غير المسددة لا تظهر كخروج نقدي حتى تسجيل السداد.</p></div></div>
       {receipts.length===0 ? <div className="empty-state compact"><p>لا توجد فواتير استلام.</p></div> :
-      <div className="table-wrap"><table><thead><tr><th>رقم الاستلام</th><th>المورد</th><th>المرجع</th><th>التاريخ</th><th>القيمة</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
-        {receipts.map(receipt=><tr key={receipt.id}><td><span className="code-pill">{receipt.receipt_code}</span></td><td>{receipt.supplier}</td><td>{receipt.reference||'—'}</td><td>{dateLabel(receipt.received_at)}</td><td>{receipt.total_cost} ج.م.</td><td>{receipt.status==='paid'?<span className="active-pill">مسدد</span>:<span className="status-pill">غير مسدد</span>}</td><td>{receipt.status==='unpaid'&&canPay&&<button type="button" className="text-button" onClick={()=>setPayReceipt(receipt)}>تسجيل السداد</button>}</td></tr>)}
+      <div className="table-wrap"><table><thead><tr><th>رقم الاستلام</th><th>المورد</th><th>المرجع</th><th>التاريخ</th>{canViewFinance && <th>القيمة</th>}<th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
+        {receipts.map(receipt=><tr key={receipt.id}><td><span className="code-pill">{receipt.receipt_code}</span></td><td>{receipt.supplier}</td><td>{receipt.reference||'—'}</td><td>{dateLabel(receipt.received_at)}</td>{canViewFinance && <td>{receipt.total_cost} ج.م.</td>}<td>{receipt.status==='paid'?<span className="active-pill">مسدد</span>:<span className="status-pill">غير مسدد</span>}</td><td>{receipt.status==='unpaid'&&canPay&&<button type="button" className="text-button" onClick={()=>setPayReceipt(receipt)}>تسجيل السداد</button>}</td></tr>)}
       </tbody></table></div>}
     </section>
 
     <section className="panel">
       <div className="panel-heading"><div><h2>مرتجعات الموردين وإشعارات الدائن</h2><p className="muted">كل مرتجع يخصم رصيد الدفعة ويُسجل حركة مخزون وإشعار ائتمان تقديري حسب تكلفة الشراء.</p></div></div>
       {supplierReturns.length===0 ? <div className="empty-state compact"><p>لا توجد مرتجعات للموردين.</p></div> :
-      <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>المورد</th><th>إشعار الدائن</th><th>السبب</th><th>قيمة الائتمان</th><th>التاريخ</th><th>الحالة</th></tr></thead><tbody>
-        {supplierReturns.map(document=><tr key={document.id}><td><span className="code-pill">{document.return_code}</span></td><td>{document.supplier}</td><td>{document.credit_note_number||'—'}</td><td>{document.reason}</td><td>{document.total_credit} ج.م.</td><td>{dateLabel(document.created_at)}</td><td><span className="status-pill">صدر إشعار دائن</span></td></tr>)}
+      <div className="table-wrap"><table><thead><tr><th>رقم المرتجع</th><th>المورد</th><th>إشعار الدائن</th><th>السبب</th>{canViewFinance && <><th>قيمة الائتمان</th><th>تم تحصيله</th><th>المتبقي</th></>}<th>التاريخ</th><th>الحالة</th><th>إجراء مالي</th></tr></thead><tbody>
+        {supplierReturns.map(document=><tr key={document.id}>
+          <td><span className="code-pill">{document.return_code}</span></td>
+          <td>{document.supplier}</td>
+          <td>{document.credit_note_number||'—'}</td>
+          <td>{document.reason}</td>
+          {canViewFinance && <><td>{document.total_credit} ج.م.</td><td className="online-text">{document.settled_amount} ج.م.</td><td>{document.outstanding_credit} ج.م.</td></>}
+          <td>{dateLabel(document.created_at)}</td>
+          <td><span className={document.status==='settled'?'active-pill':'status-pill'}>{document.status==='settled'?'تم التحصيل بالكامل':document.status==='partially_settled'?'تحصيل جزئي':'بانتظار التحصيل'}</span></td>
+          <td className="heading-actions">
+            {canPay && (canViewFinance ? Number(document.outstanding_credit)>0 : document.status!=='settled') && <button type="button" className="text-button" onClick={()=>{void beginSupplierCreditSettlement(document)}}>تسجيل تحصيل</button>}
+            {canViewFinance && <button type="button" className="text-button" onClick={()=>{void beginSupplierCreditSettlement(document)}}>سجل التحصيل</button>}
+            {!canPay&&!canViewFinance ? '—' : null}
+            {canPay&&!canViewFinance&&document.status==='settled' ? 'مكتمل' : null}
+          </td>
+        </tr>)}
       </tbody></table></div>}
       <small className="muted">قيمة الائتمان تقديرية وفق تكلفة الدفعة المسجلة. إصدار الإشعار لا يضيف مبلغًا إلى الخزينة؛ يُسجل التحصيل النقدي فقط عند استلامه فعليًا.</small>
     </section>
@@ -307,7 +369,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
         <div className="form-row"><label>التصنيف<select disabled={editingItem!==null&&batches.some(batch=>batch.item_id===editingItem)} value={itemDraft.category} onChange={e=>setItemDraft(v=>({...v,category:e.target.value}))}><option value="medication">دواء</option><option value="vaccine">لقاح</option><option value="consumable">مستهلك طبي</option><option value="equipment">معدات</option></select></label><label>وحدة المخزون<input required maxLength={40} readOnly={editingItem!==null&&batches.some(batch=>batch.item_id===editingItem)} value={itemDraft.stock_unit} onChange={e=>setItemDraft(v=>({...v,stock_unit:e.target.value}))} placeholder="قرص / كبسولة / زجاجة"/></label></div>
         <label>المادة الفعالة (اختياري)<input value={itemDraft.active_ingredient} onChange={e=>setItemDraft(v=>({...v,active_ingredient:e.target.value}))}/></label>
         <div className="form-row"><label>الشكل الدوائي<input value={itemDraft.dosage_form} onChange={e=>setItemDraft(v=>({...v,dosage_form:e.target.value}))} placeholder="قرص / شراب / حقن"/></label><label>حد إعادة الطلب<input type="number" min="0" step="0.001" value={itemDraft.reorder_level} onChange={e=>setItemDraft(v=>({...v,reorder_level:e.target.value}))}/></label></div>
-        <label>سعر البيع الافتراضي (ج.م. - اختياري)<input type="number" min="0" step="0.01" value={itemDraft.default_sale_price} onChange={e=>setItemDraft(v=>({...v,default_sale_price:e.target.value}))}/><small className="muted">للعرض المرجعي فقط حاليًا؛ لن يضاف تلقائيًا إلى الفاتورة.</small></label>
+        {canViewFinance && <label>سعر البيع الافتراضي (ج.م. - اختياري)<input type="number" min="0" step="0.01" value={itemDraft.default_sale_price} onChange={e=>setItemDraft(v=>({...v,default_sale_price:e.target.value}))}/><small className="muted">للعرض المرجعي فقط حاليًا؛ لن يضاف تلقائيًا إلى الفاتورة.</small></label>}
         {editingItem!==null && <label className="inventory-checkbox"><input type="checkbox" checked={itemActive} onChange={e=>setItemActive(e.target.checked)}/> الصنف نشط ومتاح لاستلام وصرف دفعات جديدة</label>}
         {editingItem!==null && batches.some(batch=>batch.item_id===editingItem) && <small className="muted">لا يمكن تغيير التصنيف أو وحدة القياس بعد وجود سجل دفعات؛ للحفاظ على صحة كميات وحركات المخزون التاريخية.</small>}
         <button type="submit" className="primary full" disabled={busy}>{busy?'جارٍ الحفظ…':editingItem!==null?'حفظ التعديلات':'حفظ الصنف'}</button>
@@ -357,7 +419,7 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
 
     {supplierReturnBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSupplierReturnBatch(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إرجاع مخزون إلى المورد">
       <div className="modal-heading"><h2>إرجاع دفعة إلى المورد</h2><button type="button" onClick={()=>setSupplierReturnBatch(null)} disabled={busy}>×</button></div>
-      <p className="muted">{supplierReturnBatch.item_name} · {supplierReturnBatch.batch_number} · المتاح للإرجاع {supplierReturnBatch.remaining_quantity} {supplierReturnBatch.stock_unit} · تكلفة الوحدة {supplierReturnBatch.unit_cost} ج.م.</p>
+      <p className="muted">{supplierReturnBatch.item_name} · {supplierReturnBatch.batch_number} · المتاح للإرجاع {supplierReturnBatch.remaining_quantity} {supplierReturnBatch.stock_unit}{canViewFinance && supplierReturnBatch.unit_cost ? ` · تكلفة الوحدة ${supplierReturnBatch.unit_cost} ج.م.` : ''}</p>
       <form className="form-stack" onSubmit={saveSupplierReturn}>
         <label>المورد<input required minLength={2} maxLength={180} value={supplierReturnDraft.supplier} onChange={e=>setSupplierReturnDraft(v=>({...v,supplier:e.target.value}))}/><small className="muted">يجب أن يطابق المورد الذي استُلمت منه هذه الدفعة.</small></label>
         <label>رقم إشعار الدائن من المورد (اختياري)<input maxLength={120} value={supplierReturnDraft.credit_note_number} onChange={e=>setSupplierReturnDraft(v=>({...v,credit_note_number:e.target.value}))}/></label>
@@ -368,9 +430,37 @@ export default function InventoryPage({canCreate,canManage,canPay}:{canCreate:bo
       </form>
     </section></div>}
 
+    {settlementReturn && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSettlementReturn(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={canPay ? "تحصيل إشعار دائن من مورد" : "سجل تحصيلات إشعار المورد"}>
+      <div className="modal-heading"><h2>{canPay ? "تحصيل إشعار دائن من المورد" : "سجل تحصيلات إشعار المورد"}</h2><button type="button" onClick={()=>setSettlementReturn(null)} disabled={busy}>×</button></div>
+      <p className="muted">{settlementReturn.return_code} · {settlementReturn.supplier}</p>
+      {canViewFinance && <div className="notice warning">قيمة الإشعار: {settlementReturn.total_credit} ج.م. · المحصّل سابقًا: {settlementReturn.settled_amount} ج.م. · الرصيد المتبقي: {settlementReturn.outstanding_credit} ج.م.</div>}
+      {canViewFinance && <section className="panel compact-panel supplier-settlement-history">
+        <div className="panel-heading"><div><h3>سجل التحصيلات</h3><p className="muted">كل دفعة مستلمة ومثبتة في دفتر الخزينة.</p></div></div>
+        {settlementHistoryLoading ? <div className="timeline-loading">جارٍ تحميل سجل التحصيل…</div> :
+          settlementHistory.length===0 ? <div className="empty-state compact"><p>لم يُسجل تحصيل سابق لهذا الإشعار.</p></div> :
+          <div className="table-wrap"><table><thead><tr><th>تاريخ الاستلام</th><th>المبلغ</th><th>طريقة الاستلام</th><th>المرجع</th><th>المستخدم</th></tr></thead><tbody>
+            {settlementHistory.map(row=><tr key={row.id}>
+              <td>{new Date(row.received_at).toLocaleString('ar-EG')}</td>
+              <td className="online-text">{row.amount} ج.م.</td>
+              <td>{{cash:'نقدي',card:'بطاقة',bank_transfer:'تحويل بنكي',wallet:'محفظة إلكترونية'}[row.method]||row.method}</td>
+              <td>{row.reference||'—'}</td>
+              <td>{row.created_by_name||'—'}</td>
+            </tr>)}
+          </tbody></table></div>
+        }
+      </section>}
+      {canPay && (canViewFinance ? Number(settlementReturn.outstanding_credit)>0 : settlementReturn.status!=='settled') ? <form className="form-stack" onSubmit={saveSupplierCreditSettlement}>
+        <label>المبلغ المستلم الآن (ج.م.)<input required type="number" min="0.01" max={canViewFinance ? settlementReturn.outstanding_credit : undefined} step="0.01" value={settlementDraft.amount} onChange={e=>setSettlementDraft(v=>({...v,amount:e.target.value}))}/></label>
+        <label>طريقة الاستلام<select value={settlementDraft.method} onChange={e=>setSettlementDraft(v=>({...v,method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>
+        <label>مرجع التحصيل / رقم التحويل<input maxLength={120} value={settlementDraft.reference} onChange={e=>setSettlementDraft(v=>({...v,reference:e.target.value}))}/></label>
+        <small className="muted">يُسجل المبلغ كإيراد في دفتر الخزينة عند تأكيد الاستلام فقط. يدعم النظام التحصيل الجزئي، ويرفض تجاوز قيمة إشعار الدائن.</small>
+        <button type="submit" className="primary full" disabled={busy||!settlementDraft.amount||Number(settlementDraft.amount)<=0||(canViewFinance && Number(settlementDraft.amount)>Number(settlementReturn.outstanding_credit))}>{busy?'جارٍ تسجيل التحصيل…':'تأكيد استلام المبلغ وإضافته للخزينة'}</button>
+      </form> : <p className="muted">عرض فقط. لا تملك صلاحية تسجيل تحصيل مالي لهذا الإشعار.</p>}
+    </section></div>}
+
     {payReceipt && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setPayReceipt(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="سداد فاتورة المورد">
       <div className="modal-heading"><h2>سداد فاتورة استلام</h2><button type="button" onClick={()=>setPayReceipt(null)} disabled={busy}>×</button></div>
-      <p className="muted">{payReceipt.receipt_code} · {payReceipt.supplier} · {payReceipt.total_cost} ج.م.</p>
+      <p className="muted">{payReceipt.receipt_code} · {payReceipt.supplier}{canViewFinance && payReceipt.total_cost ? ` · ${payReceipt.total_cost} ج.م.` : ''}</p>
       <form className="form-stack" onSubmit={settleReceipt}>
         <label>طريقة الدفع<select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>
         <label>رقم التحويل / المرجع (اختياري)<input maxLength={120} value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/></label>

@@ -3,7 +3,9 @@ name: Generate desktop npm lockfile
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+      - phase-8/supplier-credit-settlement
     paths:
       - '.github/workflows/generate-desktop-lockfile.yml'
       - 'apps/desktop/package.json'
@@ -11,18 +13,22 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: vetmed-npm-lock-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   generate-lockfile:
     name: Generate and validate package-lock.json
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
+      - name: Checkout selected branch
         uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 22 and pin npm 10.9.2
         uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
@@ -38,18 +44,17 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
-          node -e "const p=require('./package.json'); const l=require('./package-lock.json'); if(l.lockfileVersion!==3 || l.version!==p.version || l.packages[''].version!==p.version) throw new Error('package-lock.json metadata mismatch'); console.log('Verified lockfile for desktop version '+p.version)"
+          node -e "const p=require('./package.json'); const l=require('./package-lock.json'); if(l.lockfileVersion!==3 || l.version!==p.version || l.packages[''].version!==p.version) throw new Error('package-lock.json metadata mismatch'); if(l.packages['node_modules/@tauri-apps/api'].version.split('.')[1]!==l.packages['node_modules/@tauri-apps/cli'].version.split('.')[1]) throw new Error('Tauri npm package minor versions do not match'); console.log('Verified npm lockfile for desktop version '+p.version)"
 
-      - name: Push lockfile branch
+      - name: Commit package-lock.json when it changes
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -C automation/desktop-lockfile
           git add apps/desktop/package-lock.json
           if git diff --cached --quiet; then
-            echo "No lockfile changes to publish."
+            echo "package-lock.json is already current."
             exit 0
           fi
-          git commit -m "build: lock desktop npm dependencies"
-          git push --force origin HEAD:refs/heads/automation/desktop-lockfile
+          git commit -m "build: align Tauri npm dependencies and lock desktop packages"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"

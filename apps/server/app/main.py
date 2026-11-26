@@ -32,13 +32,13 @@ from .database import Base, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryDispense, InventoryReceipt, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierReturnCreate,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -120,7 +120,7 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(
-    title="Vet med API", version="0.4.19", description="LAN-first veterinary clinic management API", lifespan=lifespan,
+    title="Vet med API", version="0.4.20", description="LAN-first veterinary clinic management API", lifespan=lifespan,
     docs_url=None if APP_ENV == "production" else "/docs",
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
@@ -702,6 +702,10 @@ def owner_detail(owner_id: int, request: Request, user: User = Depends(require_p
 def _has_permission(db: Session, user_id: int, key: str) -> bool:
     row = db.scalar(select(UserPermission).where(UserPermission.user_id == user_id, UserPermission.permission_key == key))
     return bool(row and row.allowed)
+
+
+def _can_view_finance(db: Session, user: User) -> bool:
+    return bool(user.is_admin or _has_permission(db, user.id, "finance.view"))
 
 
 @app.post("/api/owners/{owner_id}/pets", response_model=PetOut)
@@ -1440,16 +1444,20 @@ def list_inventory_items(
         on_hand, available, expired, unverified = by_item.get(
             item.id, (Decimal("0.000"), Decimal("0.000"), Decimal("0.000"), Decimal("0.000"))
         )
-        result.append({
+        item_payload = {
             "id": item.id, "sku": item.sku, "name": item.name, "category": item.category,
             "active_ingredient": item.active_ingredient, "dosage_form": item.dosage_form,
             "stock_unit": item.stock_unit, "reorder_level": str(item.reorder_level),
-            "default_sale_price": str(item.default_sale_price) if item.default_sale_price is not None else None,
             "is_active": item.is_active, "on_hand": str(on_hand),
             "available_quantity": str(available), "expired_quantity": str(expired),
             "unverified_quantity": str(unverified),
             "low_stock": Decimal(item.reorder_level) > 0 and available <= Decimal(item.reorder_level),
-        })
+        }
+        if _can_view_finance(db, user):
+            item_payload["default_sale_price"] = (
+                str(money(Decimal(item.default_sale_price))) if item.default_sale_price is not None else None
+            )
+        result.append(item_payload)
     return result
 
 
@@ -1460,6 +1468,9 @@ def create_inventory_item(
     user: User = Depends(require_permission("inventory.create")),
     db: Session = Depends(get_db),
 ):
+    can_view_finance = _can_view_finance(db, user)
+    if not can_view_finance and payload.default_sale_price is not None:
+        raise HTTPException(403, "Finance view permission is required to set an inventory sale price")
     item = InventoryItem(
         sku=payload.sku, name=payload.name, category=payload.category,
         active_ingredient=payload.active_ingredient, dosage_form=payload.dosage_form,
@@ -1477,15 +1488,19 @@ def create_inventory_item(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "SKU already exists or inventory item conflicts with a database constraint") from exc
-    return {
+    response = {
         "id": item.id, "sku": item.sku, "name": item.name, "category": item.category,
         "active_ingredient": item.active_ingredient, "dosage_form": item.dosage_form,
         "stock_unit": item.stock_unit, "reorder_level": str(stock_quantity(Decimal(item.reorder_level))),
-        "default_sale_price": str(money(Decimal(item.default_sale_price))) if item.default_sale_price is not None else None,
         "is_active": item.is_active, "on_hand": "0.000", "available_quantity": "0.000",
         "expired_quantity": "0.000", "unverified_quantity": "0.000",
         "low_stock": Decimal(item.reorder_level) > 0,
     }
+    if can_view_finance:
+        response["default_sale_price"] = (
+            str(money(Decimal(item.default_sale_price))) if item.default_sale_price is not None else None
+        )
+    return response
 
 
 @app.put("/api/inventory/items/{item_id}")
@@ -1516,7 +1531,12 @@ def update_inventory_item(
             "An inventory item's stock unit cannot change after batch history exists; use a new SKU and controlled stock migration",
         )
 
+    can_view_finance = _can_view_finance(db, user)
+    if not can_view_finance and "default_sale_price" in payload.model_fields_set:
+        raise HTTPException(403, "Finance view permission is required to change an inventory sale price")
     changes = payload.model_dump()
+    if not can_view_finance:
+        changes.pop("default_sale_price", None)
     old_value = {
         "sku": item.sku,
         "name": item.name,
@@ -1552,7 +1572,10 @@ def update_inventory_item(
         db.rollback()
         raise HTTPException(409, "SKU already exists or inventory item conflicts with a database constraint") from exc
 
-    return {"id": item.id, **new_value}
+    response = {"id": item.id, **new_value}
+    if not can_view_finance:
+        response.pop("default_sale_price", None)
+    return response
 
 
 @app.get("/api/inventory/receipts")
@@ -1570,15 +1593,25 @@ def list_inventory_receipts(
         .order_by(InventoryReceipt.received_at.desc(), InventoryReceipt.id.desc())
         .limit(limit)
     ).all()
+    can_view_finance = _can_view_finance(db, user)
     log_event(db, request, user, "VIEW_INVENTORY_RECEIPTS", "inventory_receipt")
     db.commit()
-    return [{
-        "id": receipt.id, "receipt_code": receipt.receipt_code,
-        "supplier": receipt.supplier, "reference": receipt.reference,
-        "status": receipt.status, "total_cost": str(receipt.total_cost),
-        "payment_method": receipt.payment_method, "received_at": receipt.received_at,
-        "paid_at": receipt.paid_at, "created_by_name": actor_name,
-    } for receipt, actor_name in rows]
+    result = []
+    for receipt, actor_name in rows:
+        receipt_payload = {
+            "id": receipt.id, "receipt_code": receipt.receipt_code,
+            "supplier": receipt.supplier, "reference": receipt.reference,
+            "status": receipt.status, "received_at": receipt.received_at,
+            "created_by_name": actor_name,
+        }
+        if can_view_finance:
+            receipt_payload.update({
+                "total_cost": str(receipt.total_cost),
+                "payment_method": receipt.payment_method,
+                "paid_at": receipt.paid_at,
+            })
+        result.append(receipt_payload)
+    return result
 
 
 @app.post("/api/inventory/receipts")
@@ -1689,13 +1722,17 @@ def create_inventory_receipt(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Stock receipt conflicts with an existing batch or financial entry") from exc
-    return {
+    response = {
         "id": receipt.id, "receipt_code": receipt.receipt_code, "supplier": receipt.supplier,
-        "status": receipt.status, "total_cost": str(total_cost), "currency": CURRENCY,
-        "batches": created_batches,
-        "cashbook_entry_code": cashbook_entry.entry_code if cashbook_entry else None,
-        "expense_code": cash_expense.expense_code if cash_expense else None,
+        "status": receipt.status, "batches": created_batches,
     }
+    if _can_view_finance(db, user):
+        response.update({
+            "total_cost": str(total_cost), "currency": CURRENCY,
+            "cashbook_entry_code": cashbook_entry.entry_code if cashbook_entry else None,
+            "expense_code": cash_expense.expense_code if cash_expense else None,
+        })
+    return response
 
 
 @app.post("/api/inventory/receipts/{receipt_id}/pay")
@@ -1791,19 +1828,26 @@ def list_inventory_batches(
             InventoryBatch.id.asc(),
         ).limit(limit)
     ).all()
+    can_view_finance = _can_view_finance(db, user)
     log_event(db, request, user, "VIEW_INVENTORY_BATCHES", "inventory_batch")
     db.commit()
-    return [{
-        "id": batch.id, "item_id": item.id, "sku": item.sku, "item_name": item.name,
-        "category": item.category, "stock_unit": item.stock_unit,
-        "expiry_missing": bool(item.category in {"medication", "vaccine"} and batch.expiry_date is None),
-        "receipt_id": receipt.id, "receipt_code": receipt.receipt_code,
-        "supplier": receipt.supplier, "batch_number": batch.batch_number,
-        "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
-        "received_quantity": str(batch.received_quantity), "remaining_quantity": str(batch.remaining_quantity),
-        "unit_cost": str(batch.unit_cost), "received_at": batch.received_at,
-        "expired": bool(batch.expiry_date and batch.expiry_date < today),
-    } for batch, item, receipt in rows]
+    result = []
+    for batch, item, receipt in rows:
+        batch_payload = {
+            "id": batch.id, "item_id": item.id, "sku": item.sku, "item_name": item.name,
+            "category": item.category, "stock_unit": item.stock_unit,
+            "expiry_missing": bool(item.category in {"medication", "vaccine"} and batch.expiry_date is None),
+            "receipt_id": receipt.id, "receipt_code": receipt.receipt_code,
+            "supplier": receipt.supplier, "batch_number": batch.batch_number,
+            "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
+            "received_quantity": str(batch.received_quantity), "remaining_quantity": str(batch.remaining_quantity),
+            "received_at": batch.received_at,
+            "expired": bool(batch.expiry_date and batch.expiry_date < today),
+        }
+        if can_view_finance:
+            batch_payload["unit_cost"] = str(batch.unit_cost)
+        result.append(batch_payload)
+    return result
 
 
 @app.get("/api/inventory/movements")
@@ -1826,17 +1870,24 @@ def list_stock_movements(
         .order_by(StockMovement.occurred_at.desc(), StockMovement.id.desc())
         .limit(limit)
     ).all()
+    can_view_finance = _can_view_finance(db, user)
     log_event(db, request, user, "VIEW_STOCK_MOVEMENTS", "stock_movement")
     db.commit()
-    return [{
-        "id": movement.id, "movement_code": movement.movement_code,
-        "item_id": item.id, "item_name": item.name, "sku": item.sku,
-        "batch_id": batch.id, "batch_number": batch.batch_number,
-        "source_type": movement.source_type, "source_id": movement.source_id,
-        "direction": movement.direction, "quantity": str(movement.quantity),
-        "unit_cost": str(movement.unit_cost), "reason": movement.reason,
-        "occurred_at": movement.occurred_at, "created_by_name": actor_name,
-    } for movement, item, batch, actor_name in rows]
+    result = []
+    for movement, item, batch, actor_name in rows:
+        movement_payload = {
+            "id": movement.id, "movement_code": movement.movement_code,
+            "item_id": item.id, "item_name": item.name, "sku": item.sku,
+            "batch_id": batch.id, "batch_number": batch.batch_number,
+            "source_type": movement.source_type, "source_id": movement.source_id,
+            "direction": movement.direction, "quantity": str(movement.quantity),
+            "reason": movement.reason, "occurred_at": movement.occurred_at,
+            "created_by_name": actor_name,
+        }
+        if can_view_finance:
+            movement_payload["unit_cost"] = str(movement.unit_cost)
+        result.append(movement_payload)
+    return result
 
 
 @app.post("/api/inventory/batches/{batch_id}/adjustments")
@@ -2019,22 +2070,43 @@ def list_supplier_returns(
         .order_by(SupplierReturn.created_at.desc(), SupplierReturn.id.desc())
         .limit(limit)
     ).all()
+    can_view_finance = _can_view_finance(db, user)
+    settled_by_return = {}
+    if can_view_finance:
+        settled_rows = db.execute(
+            select(
+                SupplierCreditSettlement.supplier_return_id,
+                func.coalesce(func.sum(SupplierCreditSettlement.amount), 0),
+            )
+            .group_by(SupplierCreditSettlement.supplier_return_id)
+        ).all()
+        settled_by_return = {
+            return_id: money(Decimal(amount or 0)) for return_id, amount in settled_rows
+        }
     log_event(db, request, user, "VIEW_SUPPLIER_RETURNS", "supplier_return")
     db.commit()
-    return [
-        {
+    result = []
+    for document, actor_name in rows:
+        return_payload = {
             "id": document.id,
             "return_code": document.return_code,
             "supplier": document.supplier,
             "credit_note_number": document.credit_note_number,
             "reason": document.reason,
-            "total_credit": str(document.total_credit),
             "status": document.status,
             "created_at": document.created_at,
             "created_by_name": actor_name,
         }
-        for document, actor_name in rows
-    ]
+        if can_view_finance:
+            settled = settled_by_return.get(document.id, Decimal("0.00"))
+            outstanding = money(Decimal(document.total_credit) - settled)
+            return_payload.update({
+                "total_credit": str(document.total_credit),
+                "settled_amount": str(settled),
+                "outstanding_credit": str(outstanding),
+            })
+        result.append(return_payload)
+    return result
 
 
 @app.post("/api/inventory/supplier-returns")
@@ -2134,17 +2206,21 @@ def create_supplier_return(
             credit_total=line_credit,
         )
         db.add(detail)
-        result_lines.append({
+        line_payload = {
             "batch_id": batch.id,
             "sku": item.sku,
             "item_name": item.name,
             "batch_number": batch.batch_number,
             "quantity": str(quantity),
-            "unit_cost": str(unit_cost),
-            "credit_total": str(line_credit),
             "remaining_quantity": str(batch.remaining_quantity),
             "movement_code": movement.movement_code,
-        })
+        }
+        if _can_view_finance(db, user):
+            line_payload.update({
+                "unit_cost": str(unit_cost),
+                "credit_total": str(line_credit),
+            })
+        result_lines.append(line_payload)
 
     log_event(
         db, request, user, "INVENTORY_SUPPLIER_RETURN_CREATE",
@@ -2164,17 +2240,163 @@ def create_supplier_return(
         db.rollback()
         raise HTTPException(409, "Supplier return conflicts with an existing stock or credit-note record") from exc
 
-    return {
+    response = {
         "id": document.id,
         "return_code": document.return_code,
         "supplier": document.supplier,
         "credit_note_number": document.credit_note_number,
         "reason": document.reason,
-        "total_credit": str(total_credit),
-        "currency": CURRENCY,
         "status": document.status,
         "lines": result_lines,
     }
+    if _can_view_finance(db, user):
+        response.update({
+            "total_credit": str(total_credit),
+            "settled_amount": "0.00",
+            "outstanding_credit": str(total_credit),
+            "currency": CURRENCY,
+        })
+    return response
+
+
+@app.post("/api/inventory/supplier-returns/{return_id}/settlements")
+def settle_supplier_credit_note(
+    return_id: int,
+    payload: SupplierCreditSettlementCreate,
+    request: Request,
+    user: User = Depends(require_permission("finance.create")),
+    db: Session = Depends(get_db),
+):
+    document = db.scalar(
+        select(SupplierReturn).where(SupplierReturn.id == return_id).with_for_update()
+    )
+    if not document:
+        raise HTTPException(404, "Supplier credit note not found")
+
+    settled_before = money(
+        Decimal(db.scalar(
+            select(func.coalesce(func.sum(SupplierCreditSettlement.amount), 0))
+            .where(SupplierCreditSettlement.supplier_return_id == document.id)
+        ) or 0)
+    )
+    total_credit = money(Decimal(document.total_credit))
+    outstanding_before = money(total_credit - settled_before)
+    amount = money(payload.amount)
+    if amount <= 0:
+        raise HTTPException(422, "Settlement amount must be at least 0.01 EGP")
+    if outstanding_before <= 0:
+        raise HTTPException(409, "Supplier credit note has already been fully settled")
+    if amount > outstanding_before:
+        detail = (
+            f"Settlement exceeds the remaining supplier credit of {outstanding_before} EGP."
+            if _can_view_finance(db, user)
+            else "Settlement exceeds the outstanding supplier credit."
+        )
+        raise HTTPException(409, detail)
+
+    received_at = payload.received_at or utcnow()
+    settlement = SupplierCreditSettlement(
+        supplier_return_id=document.id,
+        amount=amount,
+        method=payload.method,
+        reference=payload.reference,
+        received_at=received_at,
+        created_by=user.id,
+    )
+    db.add(settlement)
+    db.flush()
+
+    settled_after = money(settled_before + amount)
+    outstanding_after = money(total_credit - settled_after)
+    previous_status = document.status
+    document.status = "settled" if outstanding_after == 0 else "partially_settled"
+
+    cashbook_entry = _create_cashbook_entry(
+        db,
+        direction="income",
+        source_type="supplier_credit_settlement",
+        source_id=settlement.id,
+        category="supplier_refund",
+        description=f"Supplier refund {document.return_code} from {document.supplier}",
+        amount=amount,
+        method=payload.method,
+        reference=payload.reference or document.credit_note_number,
+        occurred_at=received_at,
+        created_by=user.id,
+    )
+    log_event(
+        db, request, user, "SUPPLIER_CREDIT_SETTLEMENT", "cashbook", cashbook_entry.id,
+        old_value={
+            "status": previous_status,
+            "settled_amount": str(settled_before),
+            "outstanding_credit": str(outstanding_before),
+        },
+        new_value={
+            "status": document.status,
+            "settlement_id": settlement.id,
+            "cashbook_entry_code": cashbook_entry.entry_code,
+            "amount_received": str(amount),
+            "settled_amount": str(settled_after),
+            "outstanding_credit": str(outstanding_after),
+            "method": payload.method,
+            "reference": payload.reference,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Supplier credit settlement conflicted with another financial entry") from exc
+
+    response = {
+        "id": settlement.id,
+        "supplier_return_id": document.id,
+        "return_code": document.return_code,
+        "status": document.status,
+        "received_at": settlement.received_at,
+    }
+    if _can_view_finance(db, user):
+        response.update({
+            "amount_received": str(amount),
+            "settled_amount": str(settled_after),
+            "outstanding_credit": str(outstanding_after),
+            "currency": CURRENCY,
+            "method": settlement.method,
+            "reference": settlement.reference,
+            "cashbook_entry_code": cashbook_entry.entry_code,
+        })
+    return response
+
+
+@app.get("/api/inventory/supplier-returns/{return_id}/settlements")
+def list_supplier_credit_settlements(
+    return_id: int,
+    request: Request,
+    user: User = Depends(require_permission("finance.view")),
+    db: Session = Depends(get_db),
+):
+    document = db.get(SupplierReturn, return_id)
+    if not document:
+        raise HTTPException(404, "Supplier credit note not found")
+    rows = db.execute(
+        select(SupplierCreditSettlement, User.full_name)
+        .join(User, User.id == SupplierCreditSettlement.created_by)
+        .where(SupplierCreditSettlement.supplier_return_id == return_id)
+        .order_by(SupplierCreditSettlement.received_at.desc(), SupplierCreditSettlement.id.desc())
+    ).all()
+    log_event(db, request, user, "VIEW_SUPPLIER_CREDIT_SETTLEMENTS", "supplier_return", return_id)
+    db.commit()
+    return [
+        {
+            "id": row.id,
+            "amount": str(row.amount),
+            "method": row.method,
+            "reference": row.reference,
+            "received_at": row.received_at,
+            "created_by_name": actor_name,
+        }
+        for row, actor_name in rows
+    ]
 
 
 @app.put("/api/owners/{owner_id}")
@@ -3092,6 +3314,46 @@ def audit_verify(user: User = Depends(require_permission("audit.view")), db: Ses
     return {"valid": ok, "first_invalid_event_id": first_bad_id}
 
 
+_AUDIT_FINANCIAL_KEYS = frozenset({
+    "amount", "credit_total", "default_sale_price", "expense_code",
+    "expense_id", "cashbook_entry_code", "paid_at", "payment_method",
+    "settled_amount", "total_cost", "total_credit", "unit_cost",
+    "outstanding_credit",
+})
+_AUDIT_INVENTORY_ENTITIES = frozenset({
+    "inventory_item", "inventory_receipt", "inventory_batch",
+    "inventory_adjustment", "stock_movement", "inventory_dispense",
+    "supplier_return",
+})
+
+
+def _redact_inventory_audit_value(value):
+    # AuditEvent stores stable JSON snapshots as strings so the hash chain is
+    # deterministic. Decode those snapshots before filtering sensitive keys.
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            return value
+        if isinstance(decoded, (dict, list)):
+            return json.dumps(
+                _redact_inventory_audit_value(decoded),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        return value
+    if isinstance(value, dict):
+        return {
+            key: _redact_inventory_audit_value(nested)
+            for key, nested in value.items()
+            if str(key).casefold() not in _AUDIT_FINANCIAL_KEYS
+        }
+    if isinstance(value, list):
+        return [_redact_inventory_audit_value(nested) for nested in value]
+    return value
+
+
 def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
     """Apply the source module's view permission before exposing audit diffs.
 
@@ -3123,6 +3385,7 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "inventory_adjustment": "inventory.view",
         "stock_movement": "inventory.view",
         "inventory_dispense": "inventory.view",
+        "supplier_return": "inventory.view",
         "backup": "backups.view",
         "cashbook": "finance.view",
         "clinic": "clinic.view",
@@ -3151,6 +3414,7 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
 def audit_events(limit: int = 100, user: User = Depends(require_permission("audit.view")), db: Session = Depends(get_db)):
     requested = min(max(limit, 1), 500)
     rows = db.scalars(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(min(max(requested * 10, 500), 5000))).all()
+    permissions = set()
     if not user.is_admin:
         permissions = set(db.scalars(
             select(UserPermission.permission_key).where(
@@ -3158,15 +3422,27 @@ def audit_events(limit: int = 100, user: User = Depends(require_permission("audi
             )
         ).all())
         rows = [row for row in rows if _audit_event_visible_to(row, permissions)]
+    can_view_finance = user.is_admin or "finance.view" in permissions
     rows = rows[:requested]
-    return [
-        {
+    result = []
+    for row in rows:
+        field_name = row.field_name
+        old_value = row.old_value
+        new_value = row.new_value
+        if not can_view_finance and row.entity_type in _AUDIT_INVENTORY_ENTITIES:
+            if field_name and field_name.casefold() in _AUDIT_FINANCIAL_KEYS:
+                field_name = None
+                old_value = None
+                new_value = None
+            else:
+                old_value = _redact_inventory_audit_value(old_value)
+                new_value = _redact_inventory_audit_value(new_value)
+        result.append({
             "id": row.id, "actor_user_id": row.actor_user_id, "action": row.action,
             "entity_type": row.entity_type, "entity_id": row.entity_id,
-            "field_name": row.field_name, "old_value": row.old_value, "new_value": row.new_value,
+            "field_name": field_name, "old_value": old_value, "new_value": new_value,
             "device_id": row.device_id, "ip_address": row.ip_address,
             "occurred_at": row.occurred_at, "previous_hash": row.previous_hash,
             "event_hash": row.event_hash,
-        }
-        for row in rows
-    ]
+        })
+    return result

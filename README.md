@@ -1,21 +1,21 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.19` candidate  
+**Source version:** `0.4.20` candidate  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
 Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams and [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions, permission gates and remaining script-led operations.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
 
-> **Release status (24 November 2026):** `0.4.17` remains the latest published Windows package. `main` includes the `0.4.18` candidate: PostgreSQL 17 migration/ledger, FEFO concurrency, encrypted backup/restore and physical stocktake acceptance. PR #11 adds supplier returns and supplier credit-note records as a `0.4.19` candidate; it has not yet passed CI or merged. Windows runner acceptance does not replace a clinic-PC/LAN pilot. This system is not production-certified; use dummy data until local PostgreSQL/LAN, physical backup media/restore, role isolation, printer and clinic-pilot checks pass.
+> **Release status (26 November 2026):** `v0.4.19` is the latest published Windows installer. The `0.4.20` supplier-credit settlement candidate is PR #12 and remains open/unmerged. The supplier-credit baseline passed workflow #125. Additional PostgreSQL 17 acceptance now covers FEFO, supplier-credit settlement, and concurrent customer-invoice payments; all four Linux/PostgreSQL jobs passed in workflow #131. Its Windows build caught a real Tauri mismatch (`tauri 2.12.7` vs `@tauri-apps/api 2.8.0`), which has now been corrected by aligning the JavaScript API/CLI packages to the 2.12 line and regenerating the npm lockfile. Latest PR head is `d7589624e0c21fa8e8d1bafb13ba181d7868eaa3`; a fresh full CI pass on this head is still required. The `v0.4.20` release is not published yet. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
 ### Backend and data
 
 - FastAPI + SQLAlchemy + Alembic; PostgreSQL is mandatory in production mode. SQLite is development/test only.
-- Thirty-three application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, hospitalization, follow-ups, attachments, clinic identity, invoices (including a currency snapshot), invoice items, payments, expenses, cashbook entries, inventory items, receipts, batches, adjustments, stock movements, dispense records and audit events.
+- Thirty-six application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records/observations, hospitalization, follow-ups, attachments/photos, clinic identity, invoices/items/payments, expenses, the EGP cashbook, inventory items/receipts/batches/adjustments, supplier returns/lines/credit settlements, stock movements/dispenses and audit events.
 - Initial administrator bootstrap restricted to loopback and protected by a one-time token.
 - Argon2id password hashing, hashed opaque bearer sessions, session expiry/logout/revocation, login throttling and admin password reset.
 - Per-user `module.action` permissions checked on the API. Finance is a separate protected module. Medical report fields are omitted unless the matching view permission is present.
@@ -24,7 +24,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Clinical record update/delete routes (including anesthesia records) with field-level old/new audit entries. Attachments can be uploaded, downloaded and deleted with independent permissions and backup coordination. Search can resolve owners by pet name, patient code or microchip only when the user has pet-view permission. Anesthesia monitoring can be recorded atomically with its parent record. Procedure-to-visit links are validated. Visit deletion is refused while linked clinical items remain. Timeline events and attachment upload/download enforce each module and parent-patient permission separately.
 - Editable singleton clinic identity (name, phone, email, address and license) protected by `clinic.manage`, with per-field old/new audit entries. Financial currency is fixed to Egyptian Pound (EGP / ج.م.) at the API, desktop and database layers. Legacy foreign-currency invoice snapshots are never relabeled; migration `0007_egyptian_pound_only` stops for a documented reconciliation.
 - Invoices, invoice items, discounts, partial payments and refunds with server-side balance checks and PostgreSQL invoice row locking. EGP-only expenses and an append-only cashbook ledger capture payments, refunds, expenses and a one-time opening balance; historical payments/refunds are backfilled by migration 0008. Inventory purchasing uses batch receipts with supplier, lot, expiry, quantity and unit cost; paid receipts create an ordinary medicines expense and cashbook outflow, while unpaid receipts can be settled once later.
-- Inventory tracks medications, vaccines, consumables and equipment by SKU and unit, with batch-level quantity, supplier, cost, lot and expiry. Stock receipts, FEFO issues, adjustments, physical stocktake reconciliation and supplier returns create auditable quantity movements. Items can be edited or deactivated while historical batch units/categories are protected. Medication prescriptions and vaccine administrations can optionally dispense from stock; paid purchases post to the existing expense/cashbook ledger.
+- Inventory tracks medications, vaccines, consumables and equipment by SKU and unit, with batch-level quantity, supplier, cost, lot and expiry. Stock receipts, FEFO issues, adjustments, physical stocktake reconciliation and supplier returns create auditable quantity movements. Items can be edited or deactivated while historical batch units/categories are protected. Supplier credit notes support partial/full collection; each actual instalment posts to the same EGP cashbook, with remaining-credit and overcollection controls. Medication prescriptions and vaccine administrations can optionally dispense from stock; paid purchases post to the existing expense/cashbook ledger.
 - Append-only audit events with hash chaining and application/DB protection against ordinary edits/deletes.
 - Private clinic CA / HTTPS certificate generator, LocalSubnet firewall helper, database-backed readiness probe (`/health/ready`) and Windows Task Scheduler scripts for automatic API startup/restart.
 - Encrypted backup using chunked AES-256-GCM streaming (VMBK02), Scrypt key derivation, SHA-256 manifests, path-safe extraction, verification, PostgreSQL dump/restore support and rollback preparation for failed restores. Older VMBK01 backups remain readable within a size cap. Local file writes coordinate with PostgreSQL backup locking. Version 0.4.17 adds in-app backup listing, encrypted backup creation and integrity verification against an explicit server-configured destination; destructive restore remains an offline operator procedure.
@@ -42,15 +42,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 
 ## Not finished / not accepted for production
 
-- The 0.4.17 source candidate has passed 81 backend tests, Python compilation, release-version consistency, fresh SQLite migration through `0009_inventory_stock`, TypeScript/Vite, Windows NSIS packaging and automated install/launch/uninstall smoke testing on PR #5. This is CI-runner evidence, not a physical clinic-PC acceptance test.
-- `apps/desktop/package-lock.json` is proposed in PR #5 but is not yet merged to `main`; the PR remains Draft.
-- PostgreSQL 17 migration and database-trigger acceptance are not yet verified. PR #6 adds a dedicated PostgreSQL 17 CI service and fixes invalid PL/pgSQL dollar-quote delimiters in migrations 0008 and 0009; the new acceptance workflow must pass before those fixes are accepted.
-- The latest published Windows installer remains v0.4.14. A PR build does not publish a release asset.
-- PostgreSQL deployment, TLS, firewall, Windows ACLs, simultaneous multi-device writes and server recovery need real environment testing.
-- A physical encrypted PostgreSQL + attachments backup/restore drill is still required.
-- Inventory item editing/deactivation, supplier returns/credit notes, package/unit conversions, multi-batch vaccine doses, automatic invoice lines from stock sale prices, Google sign-in, phone OTP and cloud sync are not implemented. Destructive restore remains an offline operator procedure; in-app backup listing, creation and verification are implemented.
-- In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows and species-specific clinical decision support remain incomplete.
-- English/LTR localization, branded PDF/receipt templates, printer acceptance and release signing are pending.
+- Latest published Windows installer: `v0.4.19`. The `0.4.20` source candidate is PR #12 and is not a published release.
+- PR #12 adds supplier-credit partial/full settlement, immutable settlement history and return snapshots. Its earlier CI run passed 86 backend tests, PostgreSQL 17 acceptance, FEFO concurrency, encrypted backup/restore and Windows installer smoke tests. The current permission-hardening changes and supplier-settlement concurrency test must pass the new PR checks before merge.
+- The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
+- Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
+- Not implemented as complete workflows: package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
 ## Repository layout

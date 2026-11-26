@@ -251,7 +251,7 @@ class CashbookEntry(Base):
         UniqueConstraint("entry_code", name="uq_cashbook_entries_entry_code"),
         UniqueConstraint("source_type", "source_id", name="uq_cashbook_source"),
         CheckConstraint("direction IN ('income', 'expense')", name="ck_cashbook_direction"),
-        CheckConstraint("source_type IN ('payment', 'refund', 'expense', 'opening_balance')", name="ck_cashbook_source_type"),
+        CheckConstraint("source_type IN ('payment', 'refund', 'expense', 'opening_balance', 'supplier_credit_settlement')", name="ck_cashbook_source_type"),
         CheckConstraint("amount > 0", name="ck_cashbook_amount_positive"),
         CheckConstraint("currency = 'EGP'", name="ck_cashbook_currency_egp"),
         CheckConstraint("method IN ('cash', 'card', 'bank_transfer', 'wallet')", name="ck_cashbook_method"),
@@ -373,7 +373,7 @@ class SupplierReturn(Base):
     credit_note_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reason: Mapped[str] = mapped_column(String(480), nullable=False)
     total_credit: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
-    status: Mapped[str] = mapped_column(String(16), default="issued", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="issued", nullable=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -397,6 +397,28 @@ class SupplierReturnLine(Base):
     quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
     unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     credit_total: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+
+
+class SupplierCreditSettlement(Base):
+    """Immutable record of money actually received against a supplier credit note."""
+    __tablename__ = "supplier_credit_settlements"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_supplier_credit_settlement_amount"),
+        CheckConstraint(
+            "method IN ('cash', 'card', 'bank_transfer', 'wallet')",
+            name="ck_supplier_credit_settlement_method",
+        ),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    supplier_return_id: Mapped[int] = mapped_column(
+        ForeignKey("supplier_returns.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    method: Mapped[str] = mapped_column(String(40), nullable=False)
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class StockMovement(Base):
