@@ -2,14 +2,13 @@
 
 ## Current source and release status
 
-- Candidate: `0.4.20`, PR #12.
-- Latest PR head validated by GitHub Actions: `bc8f022ad72e0d6db6f0f9dd58d92cea341a15f2`.
-- [Workflow #125](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45559094733) passed all five jobs: 86 backend tests, PostgreSQL 17 migration/append-only acceptance, concurrent FEFO and supplier-credit settlement acceptance, encrypted backup/restore, and Windows NSIS build plus install/launch/uninstall smoke test.
-- The concurrent settlement check allowed one 2.00 EGP collection against a 3.00 EGP credit note and rejected the simultaneous second request with HTTP 409; 1.00 EGP remained outstanding.
-- PR #12 is still open and unmerged. The `v0.4.20` GitHub Release has not yet been published.
-- Latest published installer remains `v0.4.19`: https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19
+- Candidate: `0.4.20`, PR #12 (open and not merged).
+- Latest published installer: `v0.4.19`.
+- The supplier-credit settlement baseline passed all five gates in [Workflow #125](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45559094733).
+- The latest hardening commit `50c528c55f53dca135823a4174f996e62d26bebd` adds concurrent customer-invoice payment acceptance and a committed Rust `Cargo.lock`. A complete CI run on this head is required before merge.
+- Rust lockfile generation and validation completed in workflow run `45831571900`; Windows builds now require `cargo metadata --locked`.
+- Do not distribute a `0.4.20` installer until PR #12 is merged and the main-branch release workflow publishes it.
 
-Do not describe the older `v0.4.19` installer as the new `0.4.20` candidate.
 
 ## Important: what the EXE contains
 
