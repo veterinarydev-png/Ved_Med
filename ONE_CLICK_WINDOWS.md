@@ -4,10 +4,10 @@
 
 - Candidate: `0.4.20`, PR #12 (open and not merged).
 - Latest published installer: `v0.4.19`.
-- The supplier-credit settlement baseline passed all five gates in [Workflow #125](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45559094733).
-- The latest hardening commit `50c528c55f53dca135823a4174f996e62d26bebd` adds concurrent customer-invoice payment acceptance and a committed Rust `Cargo.lock`. A complete CI run on this head is required before merge.
-- Rust lockfile generation and validation completed in workflow run `45831571900`; Windows builds now require `cargo metadata --locked`.
-- Do not distribute a `0.4.20` installer until PR #12 is merged and the main-branch release workflow publishes it.
+- Workflow #131 passed all four Linux/PostgreSQL jobs, including 86 backend tests, protected-ledger checks, concurrent FEFO dispensing, concurrent supplier-credit collection, concurrent customer-invoice payment, and encrypted backup/restore.
+- The first Windows build on that head caught a Tauri version mismatch: Rust `tauri 2.12.7` vs JavaScript `@tauri-apps/api 2.8.0`. The candidate has now been aligned to `@tauri-apps/api 2.12.5` and `@tauri-apps/cli 2.12.6`, and the npm lockfile was regenerated successfully.
+- Latest PR head: `d7589624e0c21fa8e8d1bafb13ba181d7868eaa3`. A fresh full CI run, including Windows NSIS installation, launch and uninstall, is required before merge.
+- Rust dependencies are locked in `apps/desktop/src-tauri/Cargo.lock` and validated with `cargo metadata --locked`.
 
 
 ## Important: what the EXE contains
