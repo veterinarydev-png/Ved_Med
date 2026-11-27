@@ -6,6 +6,8 @@
 - Added a separate Linux frontend typecheck/build gate and changed production release publishing to run only from a matching version tag.
 - Bumped desktop, Tauri, Rust and FastAPI version metadata to 0.4.21.
 
+- **In progress, not merged or published:** package-unit conversion work on `feat/inventory-package-units-0.4.21`. It adds versioned base-unit factors, historical batch snapshots, server-side receipt conversion and cumulative supplier-return rounding; it remains pending full CI/review.
+
 ## 0.4.20 — 2026-11-26 (released)
 
 - Added supplier credit-note settlement with partial and full collections. Actual money received is recorded as EGP income in the existing append-only cashbook; merely issuing a supplier credit note does not affect cash.
