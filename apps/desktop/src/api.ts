@@ -166,6 +166,7 @@ export const api = {
   deleteFollowUp: (id:number) => request<{ok:boolean}>(`/api/followups/${id}`, {method:'DELETE'}),
   uploadAttachment: (petId:number, file:File, visitId?:number) => { const form = new FormData(); form.append('file',file); if (visitId) form.append('visit_id',String(visitId)); return request<{id:number;original_name:string;size_bytes:number;sha256:string}>(`/api/pets/${petId}/attachments`,{method:'POST',body:form}); },
   audit: () => request<Array<Record<string, unknown>>>('/api/audit/events?limit=100'),
+  auditSince: (afterId:number) => request<Array<Record<string, unknown>>>(`/api/audit/events?after_id=${encodeURIComponent(String(afterId))}&limit=100`),
   verifyAudit: () => request<{valid:boolean;first_invalid_event_id:number|null}>('/api/audit/verify'),
   backups: () => request<BackupsSnapshot>('/api/backups'),
   createBackup: (passphrase:string) => request<{filename:string;size_bytes:number;sha256:string;modified_at:string}>('/api/backups',{method:'POST',body:JSON.stringify({passphrase})}),
