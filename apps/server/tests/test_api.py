@@ -2660,18 +2660,28 @@ def test_package_price_snapshot_prevents_supplier_credit_rounding_drift(client, 
     ).json()[0]
     assert batch["unit_cost"] == "33.33333333"
 
-    returned = client.post(
-        "/api/inventory/supplier-returns",
-        headers=admin_headers,
-        json={
-            "supplier": "Rounding Supplier",
-            "reason": "Return the complete purchased package quantity",
-            "lines": [{"batch_id": batch["id"], "quantity": "6.000"}],
-        },
-    )
-    assert returned.status_code == 200, returned.text
-    assert returned.json()["total_credit"] == "200.00"
-    assert returned.json()["lines"][0]["credit_total"] == "200.00"
+    partial_credits = []
+    for index in range(6):
+        returned = client.post(
+            "/api/inventory/supplier-returns",
+            headers=admin_headers,
+            json={
+                "supplier": "Rounding Supplier",
+                "reason": f"Return base unit {index + 1} from package-priced stock",
+                "lines": [{"batch_id": batch["id"], "quantity": "1.000"}],
+            },
+        )
+        assert returned.status_code == 200, returned.text
+        partial_credits.append(Decimal(returned.json()["total_credit"]))
+        assert Decimal(returned.json()["lines"][0]["credit_total"]) == Decimal(returned.json()["total_credit"])
+
+    # Returning all six base units in six separate transactions must still
+    # reconcile exactly to the original two package purchases (200.00 EGP).
+    assert sum(partial_credits, Decimal("0.00")) == Decimal("200.00")
+    assert partial_credits == [
+        Decimal("33.33"), Decimal("33.34"), Decimal("33.33"),
+        Decimal("33.33"), Decimal("33.34"), Decimal("33.33"),
+    ]
 
 
 
