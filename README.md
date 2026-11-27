@@ -1,6 +1,7 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.20` candidate  
+**Published installer:** `v0.4.20`  
+**Current source branch:** `feat/inventory-package-unit-conversions` — next-release work, not yet published  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
@@ -8,7 +9,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
 
-> **Release status (26 November 2026):** `v0.4.20` is the latest published Windows installer. PR #12 supplier-credit settlement is merged and included in this release. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
+> **Release status (27 November 2026):** `v0.4.20` is the latest published Windows installer. PR #12 is included in it. PR #14 (invoice-line catalogue selection) and PR #15 (image/PDF attachment preview) were merged into `main` after the `v0.4.20` installer was published; they need a new installer before users receive them. Package-unit conversion is being implemented separately and is not part of the current release. The next production installer must use a new version (`0.4.21`) after the feature PR and full CI pass. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
@@ -17,6 +18,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - FastAPI + SQLAlchemy + Alembic; PostgreSQL is mandatory in production mode. SQLite is development/test only.
 - Thirty-six application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records/observations, hospitalization, follow-ups, attachments/photos, clinic identity, invoices/items/payments, expenses, the EGP cashbook, inventory items/receipts/batches/adjustments, supplier returns/lines/credit settlements, stock movements/dispenses and audit events.
 - Initial administrator bootstrap restricted to loopback and protected by a one-time token.
+- **Account authentication policy:** the clinic administrator creates each user account. Sign-in uses username + password only. There is no public self-registration and no email, phone-number, SMS/phone OTP or Google authentication. Owner and clinic email/phone fields remain contact information, not login identifiers.
 - Argon2id password hashing, hashed opaque bearer sessions, session expiry/logout/revocation, login throttling and admin password reset.
 - Per-user `module.action` permissions checked on the API. Finance is a separate protected module. Medical report fields are omitted unless the matching view permission is present.
 - Owner/pet create, search, view, update and archive routes. Owner, pet and staff profile photos support permission-checked upload, download and deletion. Photo upload validates decoded image bytes, enforces size/dimension limits, re-encodes to strip unnecessary metadata, stores SHA-256, and supports audited replacement/deletion.
@@ -34,6 +36,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Tauri 2 + React + TypeScript source for Windows.
 - Invoice composer: users with `inventory.view` can choose an active catalogue item to copy its description into an invoice draft line; the default sale price is copied only when the API exposes it under the user's finance-view permission. Manual entry remains available; selecting an item does not dispense stock or create a stock movement.
 - Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook; inventory UI for item search, batches, expiry, receipts, movements, adjustments and one-time receipt settlement; backup workspace for encrypted backup creation, listing and verification; audit view and administrator-managed clinic identity settings.
+- Merged after the published `v0.4.20` installer: invoice draft lines can select an active inventory catalogue item and copy its description/authorized default sale price; medical attachments support in-app JPEG, PNG, WebP, GIF and PDF previews. These changes require a later installer to reach clinic PCs.
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; permission-checked attachment downloads and in-app previews for JPEG, PNG, WebP, GIF and PDF; audit old/new value display; A4-oriented browser print layout.
 - Clinical entry panel provides forms for medical history, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia and an initial monitoring observation, vaccinations, follow-ups, hospitalization and attachments when the user has create/edit permissions. With inventory permissions, medication prescriptions may dispense using FEFO, and vaccine administrations may dispense one complete dose from a single FEFO batch; the actual lot and expiry are copied into the vaccination record. Clinical record management also supports anesthesia record edit/archive deletion under granular permissions.
@@ -47,7 +50,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - PR #12 supplier-credit settlement is merged and included in the published `v0.4.20` release.
 - The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
 - Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
-- Not implemented as complete workflows: package-unit conversions, automatic stock dispensing from invoice draft lines, Google sign-in, phone OTP and cloud sync. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- Package-unit conversion (box/strip/single) is being implemented on the feature branch with immutable batch snapshots and expanded migration/restore tests; it is not included in `v0.4.20` or yet merged into `main`.
+- Automatic stock dispensing from invoice draft lines remains a separate feature. Selecting a catalogue item in an invoice only fills the draft; it must not reduce stock until a separately designed, explicitly confirmed and transaction-safe workflow is implemented.
+- Live cloud sync and local-to-cloud failover are not implemented. There is no completed Supabase or Cloudflare R2 integration in the current source. Encrypted local backup/restore is implemented; cloud backup, sync, retention and failover require separate architecture and acceptance work.
+- Username/password accounts created by the clinic administrator are the only authentication method by design; email/phone registration, OTP and Google sign-in are not planned features.
+- Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
 - Duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
