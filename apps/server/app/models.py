@@ -360,7 +360,7 @@ class InventoryBatch(Base):
     receipt_unit_label: Mapped[str] = mapped_column(String(80), nullable=False)
     receipt_quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
     base_units_per_receipt_unit: Mapped[float] = mapped_column(Numeric(12, 6), nullable=False)
-    receipt_unit_cost: Mapped[float] = mapped_column(Numeric(18, 8), nullable=False)
+    receipt_unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     batch_number: Mapped[str] = mapped_column(String(100))
     expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     received_quantity: Mapped[float] = mapped_column(Numeric(12, 3))
