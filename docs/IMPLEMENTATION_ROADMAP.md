@@ -14,6 +14,10 @@ Acceptance: release-version consistency check, authentication-policy tests, back
 
 ## Phase 1 — Inventory units and package conversions
 
+**Status:** implemented on an unreleased feature branch; final acceptance/merge still pending.
+
+The active branch is `feat/inventory-package-units-0.4.21`. It introduces versioned conversion definitions, server-side receipt conversion, immutable batch snapshots, base-unit cost precision and a manager UI. Do not treat Phase 1 as complete until all CI and restore checks pass and the feature is merged.
+
 Design and implement:
 - A canonical base stock unit for every inventory item.
 - Explicit sale/purchase units and conversion factors (for example, one box = N tablets).
