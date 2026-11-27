@@ -1,4 +1,4 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult, SupplierCreditSettlement } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryUnitConversion, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult, SupplierCreditSettlement } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
