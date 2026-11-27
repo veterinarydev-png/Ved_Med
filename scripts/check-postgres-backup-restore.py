@@ -22,7 +22,7 @@ from sqlalchemy import select, text
 from app.audit import append_audit, verify_audit_chain
 from app.backup_tool import create_backup, decrypt_backup, restore_backup
 from app.database import SessionLocal, engine
-from app.models import (AuditEvent, Attachment, CashbookEntry, InventoryAdjustment, InventoryBatch, InventoryItem, InventoryReceipt, Owner, Pet, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, User, Visit)
+from app.models import (AuditEvent, Attachment, CashbookEntry, InventoryAdjustment, InventoryBatch, InventoryItem, InventoryReceipt, InventoryUnitConversion, Owner, Pet, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, User, Visit)
 from app.security import hash_password
 
 
@@ -58,7 +58,7 @@ def main() -> None:
         server_version = int(connection.execute(text("SHOW server_version_num")).scalar_one())
         require(170000 <= server_version < 180000, f"Expected PostgreSQL 17, got {server_version}.")
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-        require(revision == "0011_supplier_credit_settlements", f"Unexpected Alembic revision before backup: {revision!r}")
+        require(revision == "0012_inventory_unit_conversions", f"Unexpected Alembic revision before backup: {revision!r}")
 
     dump_major = command_version("pg_dump")
     restore_major = command_version("pg_restore")
@@ -147,13 +147,29 @@ def main() -> None:
             db.add_all([inventory_item, receipt])
             db.flush()
 
+            package_conversion = InventoryUnitConversion(
+                inventory_item_id=inventory_item.id,
+                unit_label=f"box-{suffix}",
+                base_units_per_package=Decimal("5.000000"),
+                version=1,
+                is_active=True,
+                created_by=user.id,
+            )
+            db.add(package_conversion)
+            db.flush()
+
             batch = InventoryBatch(
                 item_id=inventory_item.id,
                 receipt_id=receipt.id,
+                unit_conversion_id=package_conversion.id,
+                receipt_unit_label=package_conversion.unit_label,
+                receipt_quantity=Decimal("1.000"),
+                base_units_per_receipt_unit=Decimal("5.000000"),
+                receipt_unit_cost=Decimal("10.00"),
                 batch_number=f"PGB-LOT-{suffix}",
                 received_quantity=Decimal("5.000"),
                 remaining_quantity=Decimal("4.000"),
-                unit_cost=Decimal("2.00"),
+                unit_cost=Decimal("2.00000000"),
                 created_by=user.id,
             )
             db.add(batch)
@@ -236,6 +252,8 @@ def main() -> None:
             supplier_return_id = supplier_return.id
             initial_settlement_id = settlement.id
             initial_cashbook_id = cashbook_settlement.id
+            inventory_batch_id = batch.id
+            package_conversion_id = package_conversion.id
             valid, first_invalid = verify_audit_chain(db)
             require(valid, f"Audit chain was invalid before backup at event {first_invalid}.")
 
@@ -330,6 +348,8 @@ def main() -> None:
                 select(AuditEvent).where(AuditEvent.action == "POSTGRES_BACKUP_RESTORE_PROBE")
             )
             restored_return = db.get(SupplierReturn, supplier_return_id)
+            restored_batch = db.get(InventoryBatch, inventory_batch_id)
+            restored_package_conversion = db.get(InventoryUnitConversion, package_conversion_id)
             restored_return_line = db.scalar(
                 select(SupplierReturnLine).where(SupplierReturnLine.supplier_return_id == supplier_return_id)
             )
@@ -342,7 +362,7 @@ def main() -> None:
             missing_late_settlement = db.get(SupplierCreditSettlement, late_settlement_id)
             missing_late_cashbook = db.get(CashbookEntry, late_cashbook_id)
 
-            require(revision == "0011_supplier_credit_settlements", f"Restore changed Alembic revision: {revision!r}.")
+            require(revision == "0012_inventory_unit_conversions", f"Restore changed Alembic revision: {revision!r}.")
             require(restored_owner is not None and restored_owner.id == owner_id, "Original owner row was not restored.")
             require(restored_owner.full_name == original_owner_name, "Owner field did not return to its backup value.")
             require(restored_pet is not None and restored_pet.id == pet_id, "Original patient row was not restored.")
@@ -354,6 +374,14 @@ def main() -> None:
             require(restored_attachment is not None, "Attachment metadata row was not restored.")
             require(late_owner is None, "A row created after the snapshot incorrectly survived restore.")
             require(probe_event is not None and probe_event.actor_user_id == user_id, "Audit event was not restored.")
+            require(restored_batch is not None, "Inventory batch was not restored.")
+            require(restored_package_conversion is not None, "Package-unit conversion was not restored.")
+            require(restored_batch.unit_conversion_id == package_conversion_id, "Batch package-unit reference was not restored.")
+            require(restored_batch.receipt_unit_label == f"box-{suffix}", "Batch package-unit label snapshot was not restored.")
+            require(restored_batch.receipt_quantity == Decimal("1.000"), "Batch package quantity snapshot was not restored.")
+            require(restored_batch.base_units_per_receipt_unit == Decimal("5.000000"), "Batch conversion factor snapshot was not restored.")
+            require(restored_batch.receipt_unit_cost == Decimal("10.00"), "Batch package cost snapshot was not restored.")
+            require(restored_package_conversion.base_units_per_package == Decimal("5.000000"), "Package conversion definition factor was not restored.")
             require(restored_return is not None, "Supplier credit note was not restored.")
             require(restored_return.status == "partially_settled", "Supplier credit status did not revert to the backup snapshot.")
             require(restored_return.total_credit == Decimal("2.00"), "Supplier credit-note total did not restore.")

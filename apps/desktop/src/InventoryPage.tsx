@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api';
-import type { InventoryBatch, InventoryItem, InventoryReceipt, SupplierCreditSettlement, SupplierReturnDocument, StockMovement } from './types';
+import type { InventoryBatch, InventoryItem, InventoryReceipt, InventoryUnitConversion, SupplierCreditSettlement, SupplierReturnDocument, StockMovement } from './types';
 
 const emptyItem = {
   sku:'', name:'', category:'medication', active_ingredient:'', dosage_form:'',
   stock_unit:'علبة', reorder_level:'0', default_sale_price:'',
 };
 const emptyReceipt = {
-  supplier:'', reference:'', item_id:'', batch_number:'', expiry_date:'',
+  supplier:'', reference:'', item_id:'', unit_conversion_id:'', batch_number:'', expiry_date:'',
   quantity:'', unit_cost:'', paid:true, payment_method:'cash',
 };
 
@@ -41,6 +41,10 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
   const [itemActive,setItemActive] = useState(true);
   const [showInactive,setShowInactive] = useState(false);
   const [receiptOpen,setReceiptOpen] = useState(false);
+  const [receiptUnitConversions,setReceiptUnitConversions] = useState<InventoryUnitConversion[]>([]);
+  const [conversionItem,setConversionItem] = useState<InventoryItem|null>(null);
+  const [unitConversions,setUnitConversions] = useState<InventoryUnitConversion[]>([]);
+  const [conversionDraft,setConversionDraft] = useState({unit_label:'',base_units_per_package:''});
   const [adjustmentBatch,setAdjustmentBatch] = useState<InventoryBatch|null>(null);
   const [stocktakeBatch,setStocktakeBatch] = useState<InventoryBatch|null>(null);
   const [stocktakeDraft,setStocktakeDraft] = useState({expected_quantity:'',counted_quantity:'',reason:''});
@@ -68,6 +72,15 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
     finally { setLoading(false); }
   }
   useEffect(()=>{ void load(); },[showInactive]);
+  useEffect(()=>{
+    const itemId=Number(receiptDraft.item_id);
+    if(!itemId){setReceiptUnitConversions([]);return;}
+    let active=true;
+    api.inventoryUnitConversions(itemId,false)
+      .then(rows=>{if(active)setReceiptUnitConversions(rows.filter(row=>row.is_active));})
+      .catch(e=>{if(active){setReceiptUnitConversions([]);setError((e as Error).message);}});
+    return ()=>{active=false;};
+  },[receiptDraft.item_id]);
 
   const visibleItems = useMemo(()=>{
     const q=query.trim().toLocaleLowerCase();
@@ -83,6 +96,12 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
   const expired = batches.filter(batch=>batch.expired && Number(batch.remaining_quantity)>0);
   const itemsWithAvailableStock = items.filter(item=>Number(item.available_quantity)>0).length;
   const selectedReceiptItem = items.find(item=>String(item.id)===receiptDraft.item_id);
+  const selectedReceiptConversion = receiptUnitConversions.find(row=>String(row.id)===receiptDraft.unit_conversion_id);
+  const receiptBaseFactor = Number(selectedReceiptConversion?.base_units_per_package ?? '1');
+  const receiptBaseQuantityPreview = Number(receiptDraft.quantity||0) * receiptBaseFactor;
+  const receiptBaseUnitCostPreview = Number(receiptDraft.unit_cost||0) / receiptBaseFactor;
+  const receiptBaseQuantityValid = Number.isFinite(receiptBaseQuantityPreview)
+    && Math.abs(receiptBaseQuantityPreview*1000-Math.round(receiptBaseQuantityPreview*1000))<0.000001;
   const expiryRequired = selectedReceiptItem?.category === 'medication' || selectedReceiptItem?.category === 'vaccine';
 
   function beginEditItem(item:InventoryItem) {
@@ -124,6 +143,43 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
     finally { setBusy(false); }
   }
 
+  async function openUnitConversions(item:InventoryItem) {
+    setConversionItem(item);
+    setConversionDraft({unit_label:'',base_units_per_package:''});
+    setBusy(true); setError(''); setMessage('');
+    try { setUnitConversions(await api.inventoryUnitConversions(item.id,true)); }
+    catch(e) { setUnitConversions([]); setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function saveUnitConversion(event:FormEvent) {
+    event.preventDefault();
+    if(!conversionItem) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const created=await api.createInventoryUnitConversion(conversionItem.id,{
+        unit_label:conversionDraft.unit_label.trim(),
+        base_units_per_package:conversionDraft.base_units_per_package,
+      });
+      setUnitConversions(current=>[...current,created].sort((a,b)=>a.unit_label.localeCompare(b.unit_label,'ar')));
+      setConversionDraft({unit_label:'',base_units_per_package:''});
+      setMessage('تمت إضافة وحدة العبوة بإصدار جديد. لا تتغير الدفعات القديمة.');
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function deactivateUnitConversion(id:number) {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const updated=await api.deactivateInventoryUnitConversion(id);
+      setUnitConversions(current=>current.map(row=>row.id===id?updated:row));
+      setMessage('تم إيقاف وحدة الاستلام الجديدة فقط؛ سجلات الدفعات السابقة لم تتغير.');
+      await load();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function receiveBatch(event:FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
     try {
@@ -131,7 +187,9 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
         supplier:receiptDraft.supplier.trim(), reference:receiptDraft.reference.trim()||undefined,
         paid:receiptDraft.paid, payment_method:receiptDraft.paid?receiptDraft.payment_method:undefined,
         items:[{
-          inventory_item_id:Number(receiptDraft.item_id), batch_number:receiptDraft.batch_number.trim(),
+          inventory_item_id:Number(receiptDraft.item_id),
+          ...(receiptDraft.unit_conversion_id?{unit_conversion_id:Number(receiptDraft.unit_conversion_id)}:{}),
+          batch_number:receiptDraft.batch_number.trim(),
           expiry_date:receiptDraft.expiry_date||undefined, quantity:receiptDraft.quantity, unit_cost:receiptDraft.unit_cost,
         }],
       });
@@ -311,7 +369,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المخزون…</div> :
       visibleItems.length===0 ? <div className="empty-state compact"><p>لا توجد أصناف مطابقة. أضف صنفًا جديدًا أو غيّر البحث.</p></div> :
       <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>التصنيف</th><th>الوحدة</th><th>إجمالي المخزون</th><th>المتاح للصرف</th><th>منتهي</th><th>صلاحية غير مسجلة</th><th>حد الطلب</th><th>الحالة</th>{canManage && <th>إدارة</th>}</tr></thead><tbody>
-        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td className={Number(item.unverified_quantity)>0?'danger-text':''}>{item.unverified_quantity}</td><td>{item.reorder_level}</td><td>{!item.is_active?<span className="inactive-pill">موقوف</span>:item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td>{canManage && <td><button type="button" className="text-button" onClick={()=>beginEditItem(item)}>تعديل</button></td>}</tr>)}
+        {visibleItems.map(item=><tr key={item.id}><td><b>{item.name}</b><small className="block-sub">{item.sku}{item.active_ingredient?' · '+item.active_ingredient:''}</small></td><td>{categoryLabel(item.category)}</td><td>{item.stock_unit}</td><td>{item.on_hand}</td><td className="online-text">{item.available_quantity}</td><td className={Number(item.expired_quantity)>0?'danger-text':''}>{item.expired_quantity}</td><td className={Number(item.unverified_quantity)>0?'danger-text':''}>{item.unverified_quantity}</td><td>{item.reorder_level}</td><td>{!item.is_active?<span className="inactive-pill">موقوف</span>:item.low_stock?<span className="inactive-pill">أقل من الحد</span>:<span className="active-pill">مستقر</span>}</td>{canManage && <td><button type="button" className="text-button" onClick={()=>beginEditItem(item)}>تعديل</button><button type="button" className="text-button" onClick={()=>void openUnitConversions(item)}>وحدات العبوة</button></td>}</tr>)}
       </tbody></table></div>}
     </section>
 
@@ -319,7 +377,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       <div className="panel-heading"><div><h2>دفعات المخزون والصلاحية</h2><p className="muted">الدفعات المنتهية لا تُستخدم في الصرف التلقائي.</p></div></div>
       {batches.length===0 ? <div className="empty-state compact"><p>لا توجد دفعات مستلمة حتى الآن.</p></div> :
       <div className="table-wrap"><table><thead><tr><th>الصنف</th><th>رقم الدفعة</th><th>الصلاحية</th><th>المستلم</th><th>المتبقي</th>{canViewFinance && <th>تكلفة الوحدة</th>}<th>المورد</th><th>إجراء</th></tr></thead><tbody>
-        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td>{canViewFinance && <td>{batch.unit_cost} ج.م.</td>}<td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button><button type="button" className="text-button" onClick={()=>beginSupplierReturn(batch)} disabled={Number(batch.remaining_quantity)<=0}>إرجاع للمورد</button></>}</td></tr>})}
+        {batches.map(batch=>{const state=statusForBatch(batch);return <tr key={batch.id}><td>{batch.item_name}<small className="block-sub">{batch.sku}</small><small className="block-sub">استلام: {batch.receipt_quantity} {batch.receipt_unit_label} × {batch.base_units_per_receipt_unit} = {batch.received_quantity} {batch.stock_unit}</small></td><td><span className="code-pill">{batch.batch_number}</span></td><td><span className={state.className}>{state.label}</span><small className="block-sub">{dateLabel(batch.expiry_date)}</small></td><td>{batch.received_quantity}</td><td>{batch.remaining_quantity} {batch.stock_unit}</td>{canViewFinance && <td>{Number(batch.unit_cost||0).toLocaleString('ar-EG',{minimumFractionDigits:2,maximumFractionDigits:8})} ج.م.</td>}<td>{batch.supplier}</td><td>{canManage && <><button type="button" className="text-button" onClick={()=>{setAdjustmentBatch(batch);setAdjustmentDraft({direction:'out',quantity:'',reason:''});}}>تسوية الكمية</button><button type="button" className="text-button" onClick={()=>beginStocktake(batch)}>جرد فعلي</button><button type="button" className="text-button" onClick={()=>beginSupplierReturn(batch)} disabled={Number(batch.remaining_quantity)<=0}>إرجاع للمورد</button></>}</td></tr>})}
       </tbody></table></div>}
     </section>
 
@@ -376,19 +434,36 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
+    {conversionItem && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setConversionItem(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إدارة وحدات العبوة">
+      <div className="modal-heading"><div><h2>وحدات استلام {conversionItem.name}</h2><p className="muted">وحدة الرصيد الأساسية: {conversionItem.stock_unit}</p></div><button type="button" onClick={()=>setConversionItem(null)} disabled={busy}>×</button></div>
+      <p className="muted">كل وحدة هنا تُحوّل كمية الشراء إلى وحدة المخزون الأساسية. مثال: علبة = 10 كبسولات. لا يمكن تعديل معامل تحويل استُخدم؛ أوقفه وأنشئ إصدارًا جديدًا.</p>
+      {unitConversions.length>0 && <div className="table-wrap"><table><thead><tr><th>اسم وحدة الشراء</th><th>المعامل</th><th>الإصدار</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
+        {unitConversions.map(row=><tr key={row.id}><td>{row.unit_label}</td><td>1 = {row.base_units_per_package} {conversionItem.stock_unit}</td><td>v{row.version}</td><td>{row.is_active?<span className="active-pill">نشطة</span>:<span className="inactive-pill">موقوفة</span>}</td><td>{row.is_active&&<button type="button" className="text-button" disabled={busy} onClick={()=>void deactivateUnitConversion(row.id)}>إيقاف</button>}</td></tr>)}
+      </tbody></table></div>}
+      <form className="form-stack" onSubmit={saveUnitConversion}>
+        <h3>إضافة وحدة شراء</h3>
+        <label>اسم الوحدة (مثال: علبة / شريط)<input required minLength={1} maxLength={80} value={conversionDraft.unit_label} onChange={e=>setConversionDraft(v=>({...v,unit_label:e.target.value}))}/></label>
+        <label>عدد وحدات المخزون الأساسية داخل الوحدة<input required type="number" min="0.000001" step="0.000001" max="999999" value={conversionDraft.base_units_per_package} onChange={e=>setConversionDraft(v=>({...v,base_units_per_package:e.target.value}))}/><small className="muted">مثال: إذا كانت العلبة تحتوي 10 كبسولات، اكتب 10.000000.</small></label>
+        <button type="submit" className="primary full" disabled={busy||!conversionDraft.unit_label.trim()||Number(conversionDraft.base_units_per_package)<=0}>{busy?'جارٍ الحفظ…':'حفظ وحدة الشراء'}</button>
+      </form>
+    </section></div>}
+
     {receiptOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setReceiptOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="استلام دفعة مخزون">
       <div className="modal-heading"><h2>استلام دفعة مخزون</h2><button type="button" onClick={()=>setReceiptOpen(false)} disabled={busy}>×</button></div>
       <form className="form-stack" onSubmit={receiveBatch}>
         <label>المورد<input required minLength={2} maxLength={180} value={receiptDraft.supplier} onChange={e=>setReceiptDraft(v=>({...v,supplier:e.target.value}))}/></label>
-        <label>الصنف<select required value={receiptDraft.item_id} onChange={e=>setReceiptDraft(v=>({...v,item_id:e.target.value}))}><option value="">اختر صنفًا</option>{items.filter(x=>x.is_active).map(item=><option key={item.id} value={item.id}>{item.sku} — {item.name} ({item.stock_unit})</option>)}</select></label>
+        <label>الصنف<select required value={receiptDraft.item_id} onChange={e=>setReceiptDraft(v=>({...v,item_id:e.target.value,unit_conversion_id:''}))}><option value="">اختر صنفًا</option>{items.filter(x=>x.is_active).map(item=><option key={item.id} value={item.id}>{item.sku} — {item.name} ({item.stock_unit})</option>)}</select></label>
+        <label>وحدة الشراء<select disabled={!receiptDraft.item_id} value={receiptDraft.unit_conversion_id} onChange={e=>setReceiptDraft(v=>({...v,unit_conversion_id:e.target.value}))}><option value="">الوحدة الأساسية: {selectedReceiptItem?.stock_unit||'اختر الصنف'}</option>{receiptUnitConversions.map(row=><option key={row.id} value={row.id}>{row.unit_label} — كل 1 = {row.base_units_per_package} {selectedReceiptItem?.stock_unit}</option>)}</select><small className="muted">الرصيد والحركات تظل دائمًا بوحدة المخزون الأساسية.</small></label>
         <div className="form-row"><label>رقم التشغيلة / الدفعة<input required maxLength={100} value={receiptDraft.batch_number} onChange={e=>setReceiptDraft(v=>({...v,batch_number:e.target.value}))}/></label><label>تاريخ الانتهاء<input type="date" required={Boolean(expiryRequired)} value={receiptDraft.expiry_date} onChange={e=>setReceiptDraft(v=>({...v,expiry_date:e.target.value}))}/><small className="muted">{expiryRequired?'إلزامي للأدوية واللقاحات.':'اختياري لهذا التصنيف.'}</small></label></div>
-        <div className="form-row"><label>الكمية المستلمة<input required type="number" min="0.001" step="0.001" value={receiptDraft.quantity} onChange={e=>setReceiptDraft(v=>({...v,quantity:e.target.value}))}/></label><label>تكلفة الوحدة (ج.م.)<input required type="number" min="0" step="0.01" value={receiptDraft.unit_cost} onChange={e=>setReceiptDraft(v=>({...v,unit_cost:e.target.value}))}/></label></div>
+        <div className="form-row"><label>{selectedReceiptConversion?'عدد وحدات الشراء':'الكمية المستلمة'}<input required type="number" min="0.001" step="0.001" value={receiptDraft.quantity} onChange={e=>setReceiptDraft(v=>({...v,quantity:e.target.value}))}/></label><label>تكلفة {selectedReceiptConversion?selectedReceiptConversion.unit_label:'الوحدة'} (ج.م.)<input required type="number" min="0" step="0.01" value={receiptDraft.unit_cost} onChange={e=>setReceiptDraft(v=>({...v,unit_cost:e.target.value}))}/></label></div>
+        {selectedReceiptItem && receiptDraft.quantity && <small className={receiptBaseQuantityValid?'muted':'danger-text'}>معاينة التحويل: {receiptDraft.quantity} {selectedReceiptConversion?.unit_label||selectedReceiptItem.stock_unit} = {Number.isFinite(receiptBaseQuantityPreview)?receiptBaseQuantityPreview.toFixed(6):'—'} {selectedReceiptItem.stock_unit}. تكلفة الوحدة الأساسية التقريبية: {Number.isFinite(receiptBaseUnitCostPreview)?receiptBaseUnitCostPreview.toFixed(8):'—'} ج.م. الحساب النهائي يتم بدقة داخل الخادم.</small>}
+        {selectedReceiptItem && !receiptBaseQuantityValid && receiptDraft.quantity && <small className="danger-text">الناتج لا يطابق دقة المخزون 0.001؛ غيّر الكمية أو معامل التحويل قبل الحفظ.</small>}
         <label>رقم فاتورة المورد / المرجع<input maxLength={120} value={receiptDraft.reference} onChange={e=>setReceiptDraft(v=>({...v,reference:e.target.value}))}/></label>
         <label className="inventory-checkbox"><input type="checkbox" checked={receiptDraft.paid} disabled={!canPay} onChange={e=>setReceiptDraft(v=>({...v,paid:e.target.checked}))}/> تم سداد قيمة الاستلام الآن</label>
         {receiptDraft.paid && <label>طريقة الدفع<select value={receiptDraft.payment_method} onChange={e=>setReceiptDraft(v=>({...v,payment_method:e.target.value}))}><option value="cash">نقدي</option><option value="card">بطاقة</option><option value="bank_transfer">تحويل بنكي</option><option value="wallet">محفظة إلكترونية</option></select></label>}
         {!canPay && <small className="muted">لا تملك صلاحية finance.create؛ سيتم تسجيل الاستلام كفاتورة غير مسددة.</small>}
         <small className="muted">يسمح النموذج الحالي باستلام دفعة واحدة في كل عملية. يمكن استلام الكمية على دفعات متكررة لنفس رقم التشغيلة. يلزم تاريخ الانتهاء للأدوية واللقاحات.</small>
-        <button type="submit" className="primary full" disabled={busy||!receiptDraft.item_id}>{busy?'جارٍ التسجيل…':'تأكيد الاستلام وإضافة الكمية'}</button>
+        <button type="submit" className="primary full" disabled={busy||!receiptDraft.item_id||!receiptBaseQuantityValid}>{busy?'جارٍ التسجيل…':'تأكيد الاستلام وإضافة الكمية'}</button>
       </form>
     </section></div>}
 
