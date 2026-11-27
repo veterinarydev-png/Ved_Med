@@ -157,5 +157,25 @@ def downgrade():
         batch.drop_column("base_units_per_receipt_unit")
         batch.drop_column("receipt_unit_cost")
         batch.drop_column("unit_conversion_id")
+    # Rebuilding these tables on SQLite also removes the guards established
+    # by earlier migrations; restore those guards before returning to 0011.
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql(
+            "CREATE TRIGGER stock_movements_no_update BEFORE UPDATE ON stock_movements "
+            "BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements "
+            "BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_no_update BEFORE UPDATE ON supplier_return_lines "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_return_lines are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_no_delete BEFORE DELETE ON supplier_return_lines "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_return_lines are append-only'); END"
+        )
+
     op.drop_index("ix_inventory_unit_conversions_inventory_item_id", table_name="inventory_unit_conversions")
     op.drop_table("inventory_unit_conversions")
