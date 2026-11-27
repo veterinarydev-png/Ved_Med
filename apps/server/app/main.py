@@ -2374,7 +2374,13 @@ def create_supplier_return(
         if not item:
             raise HTTPException(409, f"Inventory item for batch {batch.batch_number} is unavailable.")
         unit_cost = stock_unit_cost(Decimal(batch.unit_cost))
-        line_credit = money(quantity * unit_cost)
+        package_factor = Decimal(batch.base_units_per_receipt_unit)
+        if package_factor <= 0:
+            raise HTTPException(409, f"Batch {batch.batch_number} has an invalid historical package conversion snapshot.")
+        # Calculate a supplier credit from the immutable package-price snapshot,
+        # not from a rounded base-unit price. This prevents fractional-cost drift.
+        returned_package_quantity = quantity / package_factor
+        line_credit = money(returned_package_quantity * Decimal(batch.receipt_unit_cost))
         prepared_lines.append((line, batch, item, quantity, unit_cost, line_credit))
         total_credit += line_credit
 
