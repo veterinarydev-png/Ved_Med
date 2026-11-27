@@ -227,7 +227,7 @@ jobs:
           ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName
 
       - name: Publish pull request installer as a draft release
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
