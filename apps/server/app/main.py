@@ -32,13 +32,13 @@ from .database import Base, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryDispense, InventoryReceipt, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, InventoryUnitConversion, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryUnitConversionCreate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -228,6 +228,11 @@ def stock_quantity(value: Decimal) -> Decimal:
     return Decimal(value).quantize(Decimal("0.001"))
 
 
+def stock_unit_cost(value: Decimal) -> Decimal:
+    """Keep fractional per-base-unit costs without prematurely rounding to cents."""
+    return Decimal(value).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+
+
 def _create_stock_movement(
     db: Session, *, item_id: int, batch_id: int, source_type: str,
     source_id: int, direction: str, quantity: Decimal, unit_cost: Decimal,
@@ -236,7 +241,7 @@ def _create_stock_movement(
     movement = StockMovement(
         movement_code=f"SM-{uuid.uuid4().hex[:16].upper()}",
         item_id=item_id, batch_id=batch_id, source_type=source_type, source_id=source_id,
-        direction=direction, quantity=stock_quantity(quantity), unit_cost=money(unit_cost),
+        direction=direction, quantity=stock_quantity(quantity), unit_cost=stock_unit_cost(unit_cost),
         reason=reason[:500], occurred_at=occurred_at or utcnow(), created_by=created_by,
     )
     db.add(movement)
