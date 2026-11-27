@@ -420,7 +420,7 @@ class SupplierReturnLine(Base):
     item_name: Mapped[str] = mapped_column(String(180), nullable=False)
     batch_number: Mapped[str] = mapped_column(String(100), nullable=False)
     quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
-    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    unit_cost: Mapped[float] = mapped_column(Numeric(18, 8), nullable=False)
     credit_total: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
 
 
