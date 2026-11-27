@@ -114,7 +114,7 @@ def main() -> None:
                 "users", "owners", "pets", "visits", "audit_events",
                 "expenses", "cashbook_entries", "inventory_items",
                 "inventory_receipts", "inventory_batches",
-                "stock_movements", "inventory_dispenses", "supplier_returns", "supplier_return_lines", "supplier_credit_settlements",
+                "stock_movements", "inventory_dispenses", "supplier_returns", "supplier_return_lines", "supplier_credit_settlements", "inventory_unit_conversions",
             }
             existing_tables = set(
                 connection.execute(
