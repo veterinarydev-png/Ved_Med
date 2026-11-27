@@ -681,8 +681,22 @@ class InventoryItemUpdate(InventoryItemCreate):
     is_active: bool = True
 
 
+class InventoryUnitConversionCreate(BaseModel):
+    unit_label: str = Field(min_length=1, max_length=80)
+    base_units_per_package: Decimal = Field(gt=0, max_digits=12, decimal_places=6)
+
+    @field_validator("unit_label")
+    @classmethod
+    def clean_unit_label(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Package unit label cannot be blank")
+        return value
+
+
 class InventoryReceiptLine(BaseModel):
     inventory_item_id: int = Field(ge=1)
+    unit_conversion_id: int | None = Field(default=None, ge=1)
     batch_number: str = Field(min_length=1, max_length=100)
     expiry_date: date | None = None
     quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
