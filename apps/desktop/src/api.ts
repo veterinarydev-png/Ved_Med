@@ -78,6 +78,9 @@ export const api = {
   invoices: () => request<Invoice[]>('/api/finance/invoices'),
   cashbook: () => request<CashbookSnapshot>('/api/finance/cashbook'),
   inventoryItems: (q = '', includeInactive = false) => request<InventoryItem[]>(`/api/inventory/items?q=${encodeURIComponent(q)}&include_inactive=${includeInactive}`),
+  inventoryUnitConversions: (itemId:number, includeInactive = false) => request<InventoryUnitConversion[]>(`/api/inventory/items/${itemId}/unit-conversions?include_inactive=${includeInactive}`),
+  createInventoryUnitConversion: (itemId:number,body:{unit_label:string;base_units_per_package:string}) => request<InventoryUnitConversion>(`/api/inventory/items/${itemId}/unit-conversions`,{method:'POST',body:JSON.stringify(body)}),
+  deactivateInventoryUnitConversion: (id:number) => request<InventoryUnitConversion>(`/api/inventory/unit-conversions/${id}/deactivate`,{method:'POST'}),
   inventoryBatches: (itemId?:number, includeDepleted = false) => request<InventoryBatch[]>(`/api/inventory/batches?${itemId ? `item_id=${itemId}&` : ''}include_depleted=${includeDepleted}`),
   inventoryReceipts: () => request<InventoryReceipt[]>('/api/inventory/receipts'),
   supplierReturns: () => request<SupplierReturnDocument[]>('/api/inventory/supplier-returns'),
@@ -92,7 +95,7 @@ export const api = {
     request<InventoryItem>('/api/inventory/items',{method:'POST',body:JSON.stringify(body)}),
   updateInventoryItem: (id:number, body:{sku:string;name:string;category:string;active_ingredient?:string;dosage_form?:string;stock_unit:string;reorder_level:string;default_sale_price?:string;is_active:boolean}) =>
     request<{id:number;sku:string;name:string;category:string;is_active:boolean}>(`/api/inventory/items/${id}`,{method:'PUT',body:JSON.stringify(body)}),
-  createInventoryReceipt: (body: {supplier:string;reference?:string;paid:boolean;payment_method?:string;items:Array<{inventory_item_id:number;batch_number:string;expiry_date?:string;quantity:string;unit_cost:string}>}) =>
+  createInventoryReceipt: (body: {supplier:string;reference?:string;paid:boolean;payment_method?:string;items:Array<{inventory_item_id:number;unit_conversion_id?:number;batch_number:string;expiry_date?:string;quantity:string;unit_cost:string}>}) =>
     request<{id:number;receipt_code:string;status:string;total_cost:string;expense_code?:string|null;cashbook_entry_code?:string|null;batches:Array<{batch_id:number;item_id:number;batch_number:string;quantity:string}>}>('/api/inventory/receipts',{method:'POST',body:JSON.stringify(body)}),
   payInventoryReceipt: (id:number,payment_method:string,reference?:string) =>
     request<{ok:boolean;receipt_id:number;status:string;expense_code:string;cashbook_entry_code:string}>(`/api/inventory/receipts/${id}/pay`,{method:'POST',body:JSON.stringify({payment_method,reference})}),
