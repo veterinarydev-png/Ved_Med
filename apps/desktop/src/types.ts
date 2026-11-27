@@ -105,9 +105,15 @@ export type InventoryItem = {
   on_hand:string; available_quantity:string; expired_quantity:string; unverified_quantity:string; low_stock:boolean;
 };
 
+export type InventoryUnitConversion = {
+  id:number; inventory_item_id:number; unit_label:string; base_units_per_package:string;
+  version:number; is_active:boolean; created_at?:string;
+};
+
 export type InventoryBatch = {
   id:number; item_id:number; sku:string; item_name:string; category:string; stock_unit:string; expiry_missing:boolean;
   receipt_id:number; receipt_code:string; supplier:string; batch_number:string;
+  receipt_unit_label:string; receipt_quantity:string; base_units_per_receipt_unit:string;
   expiry_date?:string|null; received_quantity:string; remaining_quantity:string;
   unit_cost?:string; received_at:string; expired:boolean;
 };
