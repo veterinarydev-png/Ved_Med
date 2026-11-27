@@ -1525,15 +1525,19 @@ def update_inventory_item(
     has_batches = bool(db.scalar(
         select(func.count()).select_from(InventoryBatch).where(InventoryBatch.item_id == item.id)
     ) or 0)
+    has_package_units = bool(db.scalar(
+        select(func.count()).select_from(InventoryUnitConversion)
+        .where(InventoryUnitConversion.inventory_item_id == item.id)
+    ) or 0)
     if has_batches and payload.category != item.category:
         raise HTTPException(
             409,
             "An inventory item's category cannot change after batch history exists; create a new SKU instead",
         )
-    if has_batches and payload.stock_unit != item.stock_unit:
+    if (has_batches or has_package_units) and payload.stock_unit != item.stock_unit:
         raise HTTPException(
             409,
-            "An inventory item's stock unit cannot change after batch history exists; use a new SKU and controlled stock migration",
+            "An inventory item's base stock unit cannot change after batch history or package-unit definitions exist; create a new SKU and controlled stock migration",
         )
 
     can_view_finance = _can_view_finance(db, user)
