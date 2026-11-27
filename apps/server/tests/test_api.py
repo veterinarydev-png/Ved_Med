@@ -114,6 +114,69 @@ def test_audit_chain_verifies_and_endpoint_available(client, admin_headers):
     assert endpoint.json()["valid"] is True
 
 
+def test_audit_feed_returns_actor_identity_and_incremental_events(client, admin_headers, staff_headers):
+    first = client.post(
+        "/api/owners",
+        headers=staff_headers,
+        json={"full_name": "First Staff Owner", "phone": "+201022200001"},
+    )
+    assert first.status_code == 200, first.text
+
+    initial = client.get("/api/audit/events?limit=100", headers=admin_headers)
+    assert initial.status_code == 200, initial.text
+    rows = initial.json()
+    first_event = next(
+        row for row in rows
+        if row["entity_type"] == "owner"
+        and row["entity_id"] == str(first.json()["id"])
+        and row["action"] == "CREATE"
+    )
+    assert first_event["actor_username"] == "staff"
+    assert first_event["actor_name"] == "Clinic Staff"
+
+    cursor = max(int(row["id"]) for row in rows)
+    second = client.post(
+        "/api/owners",
+        headers=staff_headers,
+        json={"full_name": "Second Staff Owner", "phone": "+201022200002"},
+    )
+    assert second.status_code == 200, second.text
+
+    delta = client.get(
+        f"/api/audit/events?after_id={cursor}&limit=100",
+        headers=admin_headers,
+    )
+    assert delta.status_code == 200, delta.text
+    new_rows = delta.json()
+    assert new_rows
+    assert all(int(row["id"]) > cursor for row in new_rows)
+    assert any(
+        row["entity_type"] == "owner"
+        and row["entity_id"] == str(second.json()["id"])
+        and row["actor_name"] == "Clinic Staff"
+        for row in new_rows
+    )
+
+
+def test_untracked_authenticated_api_actions_are_audited(client, admin_headers, staff_headers):
+    response = client.get("/api/auth/me", headers=staff_headers)
+    assert response.status_code == 200, response.text
+
+    events = client.get("/api/audit/events?limit=100", headers=admin_headers)
+    assert events.status_code == 200, events.text
+    matching = [
+        row for row in events.json()
+        if row["action"] == "API_REQUEST"
+        and row["entity_type"] == "api_request"
+        and row["entity_id"] == "/api/auth/me"
+        and row["field_name"] == "GET"
+    ]
+    assert matching
+    assert matching[0]["actor_username"] == "staff"
+    assert matching[0]["actor_name"] == "Clinic Staff"
+    assert matching[0]["new_value"] == "{\\"status_code\\":200}"
+
+
 def test_unauthenticated_access_rejected(client):
     response = client.get("/api/owners")
     assert response.status_code == 401
