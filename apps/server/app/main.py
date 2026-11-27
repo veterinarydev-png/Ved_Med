@@ -32,13 +32,13 @@ from .database import Base, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryDispense, InventoryReceipt, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, InventoryUnitConversion, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryUnitConversionCreate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
     InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
@@ -228,6 +228,11 @@ def stock_quantity(value: Decimal) -> Decimal:
     return Decimal(value).quantize(Decimal("0.001"))
 
 
+def stock_unit_cost(value: Decimal) -> Decimal:
+    """Keep fractional per-base-unit costs without prematurely rounding to cents."""
+    return Decimal(value).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+
+
 def _create_stock_movement(
     db: Session, *, item_id: int, batch_id: int, source_type: str,
     source_id: int, direction: str, quantity: Decimal, unit_cost: Decimal,
@@ -236,7 +241,7 @@ def _create_stock_movement(
     movement = StockMovement(
         movement_code=f"SM-{uuid.uuid4().hex[:16].upper()}",
         item_id=item_id, batch_id=batch_id, source_type=source_type, source_id=source_id,
-        direction=direction, quantity=stock_quantity(quantity), unit_cost=money(unit_cost),
+        direction=direction, quantity=stock_quantity(quantity), unit_cost=stock_unit_cost(unit_cost),
         reason=reason[:500], occurred_at=occurred_at or utcnow(), created_by=created_by,
     )
     db.add(movement)
@@ -1614,6 +1619,144 @@ def list_inventory_receipts(
     return result
 
 
+@app.get("/api/inventory/items/{item_id}/unit-conversions")
+def list_inventory_unit_conversions(
+    item_id: int,
+    request: Request,
+    include_inactive: bool = False,
+    user: User = Depends(require_permission("inventory.view")),
+    db: Session = Depends(get_db),
+):
+    item = db.get(InventoryItem, item_id)
+    if not item:
+        raise HTTPException(404, "Inventory item not found")
+    if include_inactive and not user.is_admin and not _has_permission(db, user.id, "inventory.manage"):
+        request.state.denied_permission = "inventory.manage"
+        raise HTTPException(403, "Inventory manage permission is required to view inactive package units")
+    filters = [InventoryUnitConversion.inventory_item_id == item_id]
+    if not include_inactive:
+        filters.append(InventoryUnitConversion.is_active.is_(True))
+    rows = db.scalars(
+        select(InventoryUnitConversion).where(*filters)
+        .order_by(InventoryUnitConversion.unit_label.asc(), InventoryUnitConversion.version.desc())
+    ).all()
+    log_event(db, request, user, "VIEW_INVENTORY_UNIT_CONVERSIONS", "inventory_item", item_id)
+    db.commit()
+    return [
+        {
+            "id": row.id,
+            "inventory_item_id": row.inventory_item_id,
+            "unit_label": row.unit_label,
+            "base_units_per_package": str(row.base_units_per_package),
+            "version": row.version,
+            "is_active": row.is_active,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+@app.post("/api/inventory/items/{item_id}/unit-conversions")
+def create_inventory_unit_conversion(
+    item_id: int,
+    payload: InventoryUnitConversionCreate,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    item = db.scalar(
+        select(InventoryItem).where(InventoryItem.id == item_id).with_for_update()
+    )
+    if not item:
+        raise HTTPException(404, "Inventory item not found")
+    if not item.is_active:
+        raise HTTPException(409, "Cannot add a package unit to an inactive inventory item")
+    existing = db.scalars(
+        select(InventoryUnitConversion)
+        .where(InventoryUnitConversion.inventory_item_id == item_id)
+        .order_by(InventoryUnitConversion.id)
+        .with_for_update()
+    ).all()
+    if any(row.is_active and row.unit_label.casefold() == payload.unit_label.casefold() for row in existing):
+        raise HTTPException(409, "An active package unit with this label already exists")
+    version = max(
+        (row.version for row in existing if row.unit_label.casefold() == payload.unit_label.casefold()),
+        default=0,
+    ) + 1
+    conversion = InventoryUnitConversion(
+        inventory_item_id=item_id,
+        unit_label=payload.unit_label,
+        base_units_per_package=payload.base_units_per_package,
+        version=version,
+        is_active=True,
+        created_by=user.id,
+    )
+    db.add(conversion)
+    try:
+        db.flush()
+        log_event(
+            db, request, user, "INVENTORY_UNIT_CONVERSION_CREATE",
+            "inventory_item", item_id,
+            new_value={
+                "conversion_id": conversion.id,
+                "unit_label": conversion.unit_label,
+                "base_units_per_package": str(conversion.base_units_per_package),
+                "version": conversion.version,
+            },
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Package unit conflicts with an existing conversion") from exc
+    return {
+        "id": conversion.id,
+        "inventory_item_id": conversion.inventory_item_id,
+        "unit_label": conversion.unit_label,
+        "base_units_per_package": str(conversion.base_units_per_package),
+        "version": conversion.version,
+        "is_active": conversion.is_active,
+        "created_at": conversion.created_at,
+    }
+
+
+@app.post("/api/inventory/unit-conversions/{conversion_id}/deactivate")
+def deactivate_inventory_unit_conversion(
+    conversion_id: int,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    conversion = db.scalar(
+        select(InventoryUnitConversion)
+        .where(InventoryUnitConversion.id == conversion_id)
+        .with_for_update()
+    )
+    if not conversion:
+        raise HTTPException(404, "Package unit conversion not found")
+    if conversion.is_active:
+        conversion.is_active = False
+        log_event(
+            db, request, user, "INVENTORY_UNIT_CONVERSION_DEACTIVATE",
+            "inventory_item", conversion.inventory_item_id,
+            old_value={
+                "conversion_id": conversion.id,
+                "unit_label": conversion.unit_label,
+                "base_units_per_package": str(conversion.base_units_per_package),
+                "version": conversion.version,
+            },
+            new_value={"is_active": False},
+        )
+        db.commit()
+    return {
+        "id": conversion.id,
+        "inventory_item_id": conversion.inventory_item_id,
+        "unit_label": conversion.unit_label,
+        "base_units_per_package": str(conversion.base_units_per_package),
+        "version": conversion.version,
+        "is_active": conversion.is_active,
+    }
+
+
 @app.post("/api/inventory/receipts")
 def create_inventory_receipt(
     payload: InventoryReceiptCreate,
@@ -1632,8 +1775,28 @@ def create_inventory_receipt(
     if len(items_by_id) != len(item_ids) or any(not item.is_active for item in item_rows):
         raise HTTPException(422, "Every receipt line must reference an active inventory item")
 
+    conversion_ids = sorted({
+        line.unit_conversion_id for line in payload.items if line.unit_conversion_id is not None
+    })
+    conversion_rows = []
+    if conversion_ids:
+        conversion_rows = db.scalars(
+            select(InventoryUnitConversion)
+            .where(InventoryUnitConversion.id.in_(conversion_ids))
+            .order_by(InventoryUnitConversion.id)
+            .with_for_update()
+        ).all()
+    conversions_by_id = {row.id: row for row in conversion_rows}
+    if len(conversions_by_id) != len(conversion_ids):
+        raise HTTPException(422, "One or more selected package units no longer exist")
+
     received_at = payload.received_at or utcnow()
     received_local_date = received_at.astimezone(ZoneInfo("Africa/Cairo")).date()
+    prepared_lines = []
+    total_cost = Decimal("0.00")
+    max_base_quantity = Decimal("999999999.999")
+    max_base_unit_cost = Decimal("9999999999.99999999")
+
     for line in payload.items:
         item = items_by_id[line.inventory_item_id]
         if item.category in {"medication", "vaccine"} and line.expiry_date is None:
@@ -1641,7 +1804,48 @@ def create_inventory_receipt(
         if line.expiry_date is not None and line.expiry_date < received_local_date:
             raise HTTPException(422, f"Cannot receive already expired stock: {item.name} / {line.batch_number}")
 
-    total_cost = money(sum((line.quantity * line.unit_cost for line in payload.items), Decimal("0.00")))
+        if line.unit_conversion_id is None:
+            conversion = None
+            unit_label = item.stock_unit
+            factor = Decimal("1.000000")
+        else:
+            conversion = conversions_by_id[line.unit_conversion_id]
+            if conversion.inventory_item_id != item.id:
+                raise HTTPException(422, "Selected package unit does not belong to the selected inventory item")
+            if not conversion.is_active:
+                raise HTTPException(422, "Selected package unit is inactive; choose an active unit")
+            unit_label = conversion.unit_label
+            factor = Decimal(conversion.base_units_per_package)
+
+        raw_base_quantity = line.quantity * factor
+        base_quantity = stock_quantity(raw_base_quantity)
+        if base_quantity <= 0 or base_quantity != raw_base_quantity:
+            raise HTTPException(
+                422,
+                f"Package quantity for {item.name} does not convert exactly to the supported 0.001 {item.stock_unit} precision",
+            )
+        if base_quantity > max_base_quantity:
+            raise HTTPException(422, f"Converted stock quantity exceeds the supported precision for {item.name}")
+
+        raw_base_unit_cost = line.unit_cost / factor
+        base_unit_cost = stock_unit_cost(raw_base_unit_cost)
+        if base_unit_cost > max_base_unit_cost:
+            raise HTTPException(422, f"Converted base-unit cost exceeds the supported precision for {item.name}")
+        if line.unit_cost > 0 and base_unit_cost <= 0:
+            raise HTTPException(422, f"Package cost is too small to represent for {item.stock_unit}")
+
+        total_cost += line.quantity * line.unit_cost
+        prepared_lines.append({
+            "line": line,
+            "item": item,
+            "conversion": conversion,
+            "unit_label": unit_label,
+            "factor": factor,
+            "base_quantity": base_quantity,
+            "base_unit_cost": base_unit_cost,
+        })
+
+    total_cost = money(total_cost)
     if payload.paid and total_cost <= 0:
         raise HTTPException(422, "Rounded purchase total must be greater than 0.00 for a paid receipt")
     if total_cost > Decimal("9999999999.99"):
@@ -1658,25 +1862,44 @@ def create_inventory_receipt(
     db.flush()
 
     created_batches = []
-    for line in payload.items:
-        item = items_by_id[line.inventory_item_id]
+    for prepared in prepared_lines:
+        line = prepared["line"]
+        item = prepared["item"]
+        conversion = prepared["conversion"]
+        base_quantity = prepared["base_quantity"]
+        base_unit_cost = prepared["base_unit_cost"]
         batch = InventoryBatch(
-            item_id=item.id, receipt_id=receipt.id, batch_number=line.batch_number,
-            expiry_date=line.expiry_date, received_quantity=stock_quantity(line.quantity),
-            remaining_quantity=stock_quantity(line.quantity), unit_cost=money(line.unit_cost),
-            received_at=received_at, created_by=user.id,
+            item_id=item.id,
+            receipt_id=receipt.id,
+            unit_conversion_id=conversion.id if conversion else None,
+            receipt_unit_label=prepared["unit_label"],
+            receipt_quantity=line.quantity,
+            base_units_per_receipt_unit=prepared["factor"],
+            receipt_unit_cost=line.unit_cost,
+            batch_number=line.batch_number,
+            expiry_date=line.expiry_date,
+            received_quantity=base_quantity,
+            remaining_quantity=base_quantity,
+            unit_cost=base_unit_cost,
+            received_at=received_at,
+            created_by=user.id,
         )
         db.add(batch)
         db.flush()
         movement = _create_stock_movement(
             db, item_id=item.id, batch_id=batch.id, source_type="receipt",
-            source_id=receipt.id, direction="in", quantity=line.quantity,
-            unit_cost=line.unit_cost, reason=f"Stock receipt {receipt.receipt_code} from {receipt.supplier}",
+            source_id=receipt.id, direction="in", quantity=base_quantity,
+            unit_cost=base_unit_cost,
+            reason=f"Stock receipt {receipt.receipt_code} from {receipt.supplier} ({line.quantity} {prepared['unit_label']})",
             created_by=user.id, occurred_at=received_at,
         )
         created_batches.append({
             "batch_id": batch.id, "item_id": item.id, "sku": item.sku,
             "batch_number": batch.batch_number, "quantity": str(batch.remaining_quantity),
+            "stock_unit": item.stock_unit,
+            "receipt_unit_label": batch.receipt_unit_label,
+            "receipt_quantity": str(batch.receipt_quantity),
+            "base_units_per_receipt_unit": str(batch.base_units_per_receipt_unit),
             "movement_code": movement.movement_code,
         })
 
@@ -1705,7 +1928,7 @@ def create_inventory_receipt(
             db, direction="expense", source_type="expense", source_id=cash_expense.id,
             category=cash_expense.category, description=cash_expense.description,
             amount=total_cost, method=cash_expense.payment_method,
-            reference=cash_expense.reference, occurred_at=cash_expense.occurred_at, created_by=user.id,
+            reference=payload.reference, occurred_at=cash_expense.occurred_at, created_by=user.id,
         )
     log_event(
         db, request, user, "INVENTORY_RECEIPT_CREATE", "inventory_receipt", receipt.id,
@@ -1841,6 +2064,9 @@ def list_inventory_batches(
             "supplier": receipt.supplier, "batch_number": batch.batch_number,
             "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
             "received_quantity": str(batch.received_quantity), "remaining_quantity": str(batch.remaining_quantity),
+            "receipt_unit_label": batch.receipt_unit_label,
+            "receipt_quantity": str(batch.receipt_quantity),
+            "base_units_per_receipt_unit": str(batch.base_units_per_receipt_unit),
             "received_at": batch.received_at,
             "expired": bool(batch.expiry_date and batch.expiry_date < today),
         }
@@ -2147,8 +2373,26 @@ def create_supplier_return(
         item = db.get(InventoryItem, batch.item_id)
         if not item:
             raise HTTPException(409, f"Inventory item for batch {batch.batch_number} is unavailable.")
-        unit_cost = money(Decimal(batch.unit_cost))
-        line_credit = money(quantity * unit_cost)
+        unit_cost = stock_unit_cost(Decimal(batch.unit_cost))
+        package_factor = Decimal(batch.base_units_per_receipt_unit)
+        if package_factor <= 0:
+            raise HTTPException(409, f"Batch {batch.batch_number} has an invalid historical package conversion snapshot.")
+        # Derive the credit from the immutable package price. Use cumulative
+        # returned quantity/value for this batch so repeated partial returns
+        # cannot accumulate a one-cent rounding loss or gain.
+        previous_returned_quantity, previous_credit_total = db.execute(
+            select(
+                func.coalesce(func.sum(SupplierReturnLine.quantity), 0),
+                func.coalesce(func.sum(SupplierReturnLine.credit_total), 0),
+            ).where(SupplierReturnLine.batch_id == batch.id)
+        ).one()
+        cumulative_returned_quantity = Decimal(previous_returned_quantity or 0) + quantity
+        cumulative_credit_target = money(
+            (cumulative_returned_quantity / package_factor) * Decimal(batch.receipt_unit_cost)
+        )
+        line_credit = money(cumulative_credit_target - Decimal(previous_credit_total or 0))
+        if line_credit < 0:
+            raise HTTPException(409, f"Batch {batch.batch_number} has inconsistent supplier-return credit history.")
         prepared_lines.append((line, batch, item, quantity, unit_cost, line_credit))
         total_credit += line_credit
 
