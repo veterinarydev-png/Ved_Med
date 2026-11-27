@@ -296,6 +296,24 @@ class InventoryItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class InventoryUnitConversion(Base):
+    """Versioned package-to-base-unit mapping. Used conversions are immutable."""
+    __tablename__ = "inventory_unit_conversions"
+    __table_args__ = (
+        UniqueConstraint("inventory_item_id", "unit_label", "version", name="uq_inventory_unit_conversion_version"),
+        CheckConstraint("base_units_per_package > 0", name="ck_inventory_unit_conversion_factor_positive"),
+        CheckConstraint("version > 0", name="ck_inventory_unit_conversion_version_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    inventory_item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=False, index=True)
+    unit_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    base_units_per_package: Mapped[float] = mapped_column(Numeric(12, 6), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class InventoryReceipt(Base):
     __tablename__ = "inventory_receipts"
     __table_args__ = (
@@ -336,11 +354,18 @@ class InventoryBatch(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id", ondelete="RESTRICT"), index=True)
     receipt_id: Mapped[int] = mapped_column(ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), index=True)
+    unit_conversion_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    receipt_unit_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    receipt_quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
+    base_units_per_receipt_unit: Mapped[float] = mapped_column(Numeric(12, 6), nullable=False)
+    receipt_unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     batch_number: Mapped[str] = mapped_column(String(100))
     expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     received_quantity: Mapped[float] = mapped_column(Numeric(12, 3))
     remaining_quantity: Mapped[float] = mapped_column(Numeric(12, 3))
-    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2))
+    unit_cost: Mapped[float] = mapped_column(Numeric(18, 8))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
@@ -395,7 +420,7 @@ class SupplierReturnLine(Base):
     item_name: Mapped[str] = mapped_column(String(180), nullable=False)
     batch_number: Mapped[str] = mapped_column(String(100), nullable=False)
     quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
-    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    unit_cost: Mapped[float] = mapped_column(Numeric(18, 8), nullable=False)
     credit_total: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
 
 
@@ -440,7 +465,7 @@ class StockMovement(Base):
     source_id: Mapped[int] = mapped_column(Integer)
     direction: Mapped[str] = mapped_column(String(8))
     quantity: Mapped[float] = mapped_column(Numeric(12, 3))
-    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    unit_cost: Mapped[float] = mapped_column(Numeric(18, 8), default=0)
     reason: Mapped[str] = mapped_column(String(500))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
