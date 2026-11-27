@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
 
-> **Release status (26 November 2026):** `v0.4.19` is the latest published Windows installer. The `0.4.20` supplier-credit settlement candidate is PR #12 and remains open/unmerged. The supplier-credit baseline passed workflow #125. Additional PostgreSQL 17 acceptance now covers FEFO, supplier-credit settlement, and concurrent customer-invoice payments; all four Linux/PostgreSQL jobs passed in workflow #131. Its Windows build caught a real Tauri mismatch (`tauri 2.12.7` vs `@tauri-apps/api 2.8.0`), which has now been corrected by aligning the JavaScript API/CLI packages to the 2.12 line and regenerating the npm lockfile. Latest PR head is `d7589624e0c21fa8e8d1bafb13ba181d7868eaa3`; a fresh full CI pass on this head is still required. The `v0.4.20` release is not published yet. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
+> **Release status (26 November 2026):** `v0.4.20` is the latest published Windows installer. PR #12 supplier-credit settlement is merged and included in this release. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
@@ -32,6 +32,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 ### Desktop UI
 
 - Tauri 2 + React + TypeScript source for Windows.
+- Invoice composer: users with `inventory.view` can choose an active catalogue item to copy its description into an invoice draft line; the default sale price is copied only when the API exposes it under the user's finance-view permission. Manual entry remains available; selecting an item does not dispense stock or create a stock movement.
 - Arabic-first RTL shell, login and first-admin setup, dashboard, owner directory, pet records, medical report sections, individual-permission editor with staff avatars and admin photo controls, EGP-only finance UI for invoices, payments, refunds, expenses and cashbook; inventory UI for item search, batches, expiry, receipts, movements, adjustments and one-time receipt settlement; backup workspace for encrypted backup creation, listing and verification; audit view and administrator-managed clinic identity settings.
 - Medical report presentation includes history, visits, vitals, diagnoses, prescriptions, diagnostics, procedures, anesthesia records and monitoring observations, vaccinations, hospitalizations, follow-ups and attachment metadata when the current user has the corresponding permissions.
 - Owner/pet edit and archive workflows; expanded pet identity fields; edit/delete controls for visits and clinical child records; follow-up completion state; hospitalization discharge; protected attachment downloads; audit old/new value display; A4-oriented browser print layout.
@@ -42,11 +43,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 
 ## Not finished / not accepted for production
 
-- Latest published Windows installer: `v0.4.19`. The `0.4.20` source candidate is PR #12 and is not a published release.
-- PR #12 adds supplier-credit partial/full settlement, immutable settlement history and return snapshots. Its earlier CI run passed 86 backend tests, PostgreSQL 17 acceptance, FEFO concurrency, encrypted backup/restore and Windows installer smoke tests. The current permission-hardening changes and supplier-settlement concurrency test must pass the new PR checks before merge.
+- Latest published Windows installer: `v0.4.20`.
+- PR #12 supplier-credit settlement is merged and included in the published `v0.4.20` release.
 - The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
 - Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
-- Not implemented as complete workflows: package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- Not implemented as complete workflows: package-unit conversions, automatic stock dispensing from invoice draft lines, Google sign-in, phone OTP and cloud sync. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
 - In-app attachment preview, duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
