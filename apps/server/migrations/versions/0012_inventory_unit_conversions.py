@@ -67,6 +67,26 @@ def upgrade():
         batch.alter_column("base_units_per_receipt_unit", existing_type=sa.Numeric(12, 6), nullable=False)
         batch.alter_column("receipt_unit_cost", existing_type=sa.Numeric(12, 2), nullable=False)
 
+    # SQLite batch-alter rebuilds these tables, which drops their custom
+    # append-only triggers. Recreate the guards after widening the cost columns.
+    if bind.dialect.name == "sqlite":
+        bind.exec_driver_sql(
+            "CREATE TRIGGER stock_movements_no_update BEFORE UPDATE ON stock_movements "
+            "BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements "
+            "BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_no_update BEFORE UPDATE ON supplier_return_lines "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_return_lines are append-only'); END"
+        )
+        bind.exec_driver_sql(
+            "CREATE TRIGGER supplier_return_lines_no_delete BEFORE DELETE ON supplier_return_lines "
+            "BEGIN SELECT RAISE(ABORT, 'supplier_return_lines are append-only'); END"
+        )
+
     if bind.dialect.name == "sqlite":
         bind.exec_driver_sql(
             "CREATE TRIGGER inventory_unit_conversions_immutable_update "
