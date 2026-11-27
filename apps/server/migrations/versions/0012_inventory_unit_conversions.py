@@ -39,12 +39,12 @@ def upgrade():
         with op.batch_alter_table("inventory_batches", recreate="always") as batch:
             batch.add_column(sa.Column(
                 "unit_conversion_id", sa.Integer(),
-                sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT", name="fk_inventory_batches_unit_conversion_id_inventory_unit_conversions"), nullable=True,
+                sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT", name="fk_inventory_batches_unit_conversion_id"), nullable=True,
             ))
     else:
         op.add_column("inventory_batches", sa.Column(
             "unit_conversion_id", sa.Integer(),
-            sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT", name="fk_inventory_batches_unit_conversion_id_inventory_unit_conversions"), nullable=True,
+            sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT", name="fk_inventory_batches_unit_conversion_id"), nullable=True,
         ))
     op.add_column("inventory_batches", sa.Column("receipt_unit_label", sa.String(length=80), nullable=True))
     op.add_column("inventory_batches", sa.Column("receipt_quantity", sa.Numeric(12, 3), nullable=True))
