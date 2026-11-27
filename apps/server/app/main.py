@@ -2377,10 +2377,22 @@ def create_supplier_return(
         package_factor = Decimal(batch.base_units_per_receipt_unit)
         if package_factor <= 0:
             raise HTTPException(409, f"Batch {batch.batch_number} has an invalid historical package conversion snapshot.")
-        # Calculate a supplier credit from the immutable package-price snapshot,
-        # not from a rounded base-unit price. This prevents fractional-cost drift.
-        returned_package_quantity = quantity / package_factor
-        line_credit = money(returned_package_quantity * Decimal(batch.receipt_unit_cost))
+        # Derive the credit from the immutable package price. Use cumulative
+        # returned quantity/value for this batch so repeated partial returns
+        # cannot accumulate a one-cent rounding loss or gain.
+        previous_returned_quantity, previous_credit_total = db.execute(
+            select(
+                func.coalesce(func.sum(SupplierReturnLine.quantity), 0),
+                func.coalesce(func.sum(SupplierReturnLine.credit_total), 0),
+            ).where(SupplierReturnLine.batch_id == batch.id)
+        ).one()
+        cumulative_returned_quantity = Decimal(previous_returned_quantity or 0) + quantity
+        cumulative_credit_target = money(
+            (cumulative_returned_quantity / package_factor) * Decimal(batch.receipt_unit_cost)
+        )
+        line_credit = money(cumulative_credit_target - Decimal(previous_credit_total or 0))
+        if line_credit < 0:
+            raise HTTPException(409, f"Batch {batch.batch_number} has inconsistent supplier-return credit history.")
         prepared_lines.append((line, batch, item, quantity, unit_cost, line_credit))
         total_credit += line_credit
 
