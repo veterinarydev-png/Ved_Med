@@ -174,7 +174,7 @@ def test_untracked_authenticated_api_actions_are_audited(client, admin_headers, 
     assert matching
     assert matching[0]["actor_username"] == "staff"
     assert matching[0]["actor_name"] == "Clinic Staff"
-    assert matching[0]["new_value"] == "{\\"status_code\\":200}"
+    assert matching[0]["new_value"] == '{"status_code":200}'
 
 
 def test_unauthenticated_access_rejected(client):
