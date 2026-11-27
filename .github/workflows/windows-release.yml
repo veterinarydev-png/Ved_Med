@@ -226,16 +226,55 @@ jobs:
           if (-not $installer) { throw "NSIS installer not found in $bundle." }
           ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName
 
-      - name: Upload Windows installer for pull request testing
+      - name: Publish pull request installer as a draft release
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: vet-med-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
-          path: |
-            apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
-            apps/desktop/src-tauri/target/release/bundle/nsis/Vet-med-release-manifest.txt
-          if-no-files-found: error
-          retention-days: 14
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
+          $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+          $manifest = Join-Path $bundle 'Vet-med-release-manifest.txt'
+          if (-not $installer) { throw "NSIS installer not found in $bundle." }
+          if (-not (Test-Path $manifest -PathType Leaf)) { throw "Release checksum manifest not found: $manifest" }
+          if ($installer.Length -ge 2GB) { throw 'GitHub Release assets must be smaller than 2 GiB.' }
+
+          $shortSha = $env:PR_HEAD_SHA.Substring(0, 12)
+          $tag = "pr-$($env:PR_NUMBER)-$shortSha"
+          $title = "Vet med PR #$($env:PR_NUMBER) test build ($shortSha)"
+          $notes = @"
+          Temporary pull-request test build.
+          Pull request: #$($env:PR_NUMBER)
+          Source commit: $env:PR_HEAD_SHA
+          Workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
+          This is a draft release, not a production release.
+          "@
+
+          gh --version
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub CLI is not available on this runner.' }
+
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          if ($releaseExists) {
+            $isDraft = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft
+            if ($LASTEXITCODE -ne 0 -or $isDraft -ne 'true') {
+              throw "Refusing to upload a pull-request build to non-draft release $tag."
+            }
+          } else {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --draft --target $env:PR_HEAD_SHA --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw "Could not create draft test release $tag." }
+          }
+
+          gh release upload $tag $installer.FullName $manifest --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload the test installer to draft release $tag." }
+
+          $releaseUrl = gh release view $tag --repo $env:GITHUB_REPOSITORY --json url --jq .url
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($releaseUrl)) {
+            throw "Could not resolve the draft test release URL for $tag."
+          }
+          Write-Host "PR test installer is available as a draft release: $releaseUrl" -ForegroundColor Green
 
       # Release assets are separate from Actions artifact storage. This avoids
       # the account/repository Actions artifact quota while keeping a durable
