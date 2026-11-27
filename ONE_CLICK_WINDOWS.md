@@ -1,9 +1,9 @@
-# Vet med 0.4.20 — Windows build and clinic trial deployment
+# Vet med 0.4.21 — Windows build and clinic trial deployment
 
 ## Current source and release status
 
-- Candidate: `0.4.20`, PR #12 (open and not merged).
-- Latest published installer: `v0.4.19`.
+- Source candidate: `0.4.21` (PR #14 and PR #15 merged into `main`; release pending).
+- Latest published installer: `v0.4.20`.
 - Workflow #131 passed all four Linux/PostgreSQL jobs, including 86 backend tests, protected-ledger checks, concurrent FEFO dispensing, concurrent supplier-credit collection, concurrent customer-invoice payment, and encrypted backup/restore.
 - The first Windows build on that head caught a Tauri version mismatch: Rust `tauri 2.12.7` vs JavaScript `@tauri-apps/api 2.8.0`. The candidate has now been aligned to `@tauri-apps/api 2.12.5` and `@tauri-apps/cli 2.12.6`, and the npm lockfile was regenerated successfully.
 - Latest PR head: `d7589624e0c21fa8e8d1bafb13ba181d7868eaa3`. A fresh full CI run, including Windows NSIS installation, launch and uninstall, is required before merge.
@@ -24,7 +24,7 @@ All desktop clients connect to one API. Only the server connects to PostgreSQL. 
 
 After PR #12 is merged, the `main` push workflow is configured to build and publish `v0.4.20` as a GitHub Release, including:
 
-- `Vet.med_0.4.20_x64-setup.exe`
+- `Vet.med_0.4.21_x64-setup.exe`
 - `Vet-med-release-manifest.txt`
 
 Download both files from the `v0.4.20` Releases page. Compare the installer SHA-256 with the manifest before distributing it. The installer is not code-signed in the current pipeline; SHA-256 verification confirms file identity, not publisher identity or malware-free status.
