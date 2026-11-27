@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+
 from app.audit import verify_audit_chain
 from app.database import get_db
 from app.main import app
-from sqlalchemy import select
+from app.models import InventoryUnitConversion
 
 
 def test_health(client):
@@ -2668,3 +2672,56 @@ def test_package_price_snapshot_prevents_supplier_credit_rounding_drift(client, 
     assert returned.status_code == 200, returned.text
     assert returned.json()["total_credit"] == "200.00"
     assert returned.json()["lines"][0]["credit_total"] == "200.00"
+
+
+
+def test_package_unit_definition_is_immutable_except_deactivation(client, admin_headers):
+    item = _create_inventory_item(client, admin_headers, sku="PKG-IMMUTABLE", name="Immutable Package Unit")
+    created = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Box", "base_units_per_package": "10.000000"},
+    )
+    assert created.status_code == 200, created.text
+    conversion_id = created.json()["id"]
+
+    with app.state.test_session_factory() as db:
+        with pytest.raises(IntegrityError, match="immutable"):
+            with db.begin_nested():
+                db.execute(
+                    update(InventoryUnitConversion)
+                    .where(InventoryUnitConversion.id == conversion_id)
+                    .values(base_units_per_package=Decimal("12.000000"))
+                )
+
+    deactivated = client.post(
+        f"/api/inventory/unit-conversions/{conversion_id}/deactivate",
+        headers=admin_headers,
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["is_active"] is False
+
+    with app.state.test_session_factory() as db:
+        with pytest.raises(IntegrityError, match="immutable"):
+            with db.begin_nested():
+                db.execute(
+                    update(InventoryUnitConversion)
+                    .where(InventoryUnitConversion.id == conversion_id)
+                    .values(is_active=True)
+                )
+        with pytest.raises(IntegrityError, match="cannot be deleted"):
+            with db.begin_nested():
+                db.execute(
+                    delete(InventoryUnitConversion)
+                    .where(InventoryUnitConversion.id == conversion_id)
+                )
+
+    history = client.get(
+        f"/api/inventory/items/{item['id']}/unit-conversions?include_inactive=true",
+        headers=admin_headers,
+    )
+    assert history.status_code == 200, history.text
+    assert len(history.json()) == 1
+    assert history.json()[0]["unit_label"] == "Box"
+    assert history.json()[0]["base_units_per_package"] == "10.000000"
+    assert history.json()[0]["is_active"] is False
