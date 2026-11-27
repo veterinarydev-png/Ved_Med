@@ -1,6 +1,6 @@
 # Vet med — Veterinary Clinic Management System
 
-**Source version:** `0.4.20` candidate  
+**Source version:** `0.4.20` on `main` (main contains merged changes after the published `v0.4.20` installer; the next production release must use a new version tag).  
 **Target:** Windows desktop clients + one local clinic API + one central PostgreSQL database  
 **Network model:** Multi-device LAN; ordinary clinic operation does not require Internet.
 
@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
 
-> **Release status (26 November 2026):** `v0.4.20` is the latest published Windows installer. PR #12 supplier-credit settlement is merged and included in this release. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
+> **Release status (27 November 2026):** `v0.4.20` is the latest published Windows installer. PR #12 is included in that release. PR #14 (invoice item prefill from inventory) and PR #15 (in-app image/PDF attachment preview) are now merged into `main` after each passed all five CI jobs; these changes are newer source code and have not yet been published in a new installer. The next production release must bump the desktop version and publish a new version tag. The app is not production-certified; use dummy data until the manual clinic acceptance gates pass.
 
 ## What is implemented
 
@@ -17,6 +17,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - FastAPI + SQLAlchemy + Alembic; PostgreSQL is mandatory in production mode. SQLite is development/test only.
 - Thirty-six application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records/observations, hospitalization, follow-ups, attachments/photos, clinic identity, invoices/items/payments, expenses, the EGP cashbook, inventory items/receipts/batches/adjustments, supplier returns/lines/credit settlements, stock movements/dispenses and audit events.
 - Initial administrator bootstrap restricted to loopback and protected by a one-time token.
+- **Account policy:** accounts are created by the clinic administrator and sign in with a username and password. There is no public self-registration or authentication by email, phone number, SMS/phone OTP, or Google. Email and phone fields on owner and clinic profiles remain contact information only; they are not login credentials.
 - Argon2id password hashing, hashed opaque bearer sessions, session expiry/logout/revocation, login throttling and admin password reset.
 - Per-user `module.action` permissions checked on the API. Finance is a separate protected module. Medical report fields are omitted unless the matching view permission is present.
 - Owner/pet create, search, view, update and archive routes. Owner, pet and staff profile photos support permission-checked upload, download and deletion. Photo upload validates decoded image bytes, enforces size/dimension limits, re-encodes to strip unnecessary metadata, stores SHA-256, and supports audited replacement/deletion.
@@ -47,7 +48,8 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - PR #12 supplier-credit settlement is merged and included in the published `v0.4.20` release.
 - The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
 - Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
-- Not implemented as complete workflows: package-unit conversions, automatic stock dispensing from invoice draft lines, Google sign-in, phone OTP and cloud sync. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- Not implemented as complete workflows: package-unit conversions, automatic stock dispensing from invoice draft lines, cloud sync/failover, duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- Email/phone/Google-based account registration and sign-in are intentionally out of scope. Clinic users use administrator-created username/password accounts.
 - Duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
