@@ -74,6 +74,20 @@ def expect_append_only_rejection(
     return rejected
 
 
+def expect_conversion_guard_rejection(session: Session, model, row_id: int, field_values: dict[str, object] | None, operation: str, expected_text: str) -> int:
+    try:
+        with session.begin_nested():
+            if operation == "UPDATE":
+                session.execute(update(model).where(model.id == row_id).values(**(field_values or {})))
+            else:
+                session.execute(delete(model).where(model.id == row_id))
+    except DBAPIError as exc:
+        detail = str(getattr(exc, "orig", exc)).lower()
+        require(expected_text in detail, f"Package conversion {operation} failed for an unexpected reason: {detail}")
+        return 1
+    raise RuntimeError(f"Package conversion {operation} unexpectedly succeeded.")
+
+
 def main() -> None:
     database_url = os.environ.get("VETMED_DATABASE_URL", "").strip()
     require(
@@ -320,21 +334,28 @@ def main() -> None:
                 session, SupplierReturnLine, supplier_return_line.id, "supplier_return_lines",
                 {"quantity": Decimal("2.000")},
             )
+            # Deactivation is the only allowed update. The immutable definition
+            # cannot be altered, reactivated or deleted after it has been created.
+            conversion.is_active = False
+            session.flush()
             conversion_rejected = 0
-            conversion_rejected += expect_append_only_rejection(
-                session, InventoryUnitConversion, conversion.id, "inventory_unit_conversions",
-                {"base_units_per_package": Decimal("20.000000")},
+            conversion_rejected += expect_conversion_guard_rejection(
+                session, InventoryUnitConversion, conversion.id,
+                {"base_units_per_package": Decimal("20.000000")}, "UPDATE", "immutable",
             )
-            conversion_rejected += expect_append_only_rejection(
-                session, InventoryUnitConversion, conversion.id, "inventory_unit_conversions",
-                {"unit_label": "tampered"},
+            conversion_rejected += expect_conversion_guard_rejection(
+                session, InventoryUnitConversion, conversion.id,
+                {"unit_label": "tampered"}, "UPDATE", "immutable",
             )
-            conversion_rejected += expect_append_only_rejection(
-                session, InventoryUnitConversion, conversion.id, "inventory_unit_conversions",
-                {"is_active": False},
+            conversion_rejected += expect_conversion_guard_rejection(
+                session, InventoryUnitConversion, conversion.id,
+                {"is_active": True}, "UPDATE", "immutable",
+            )
+            conversion_rejected += expect_conversion_guard_rejection(
+                session, InventoryUnitConversion, conversion.id, None, "DELETE", "cannot be deleted",
             )
             require(rejected == 16, f"Expected 16 rejected ledger mutations, received {rejected}.")
-            require(conversion_rejected == 3, f"Expected 3 rejected package-unit definition mutations, received {conversion_rejected}.")
+            require(conversion_rejected == 4, f"Expected 4 rejected package-unit definition mutations, received {conversion_rejected}.")
             session.rollback()
 
         print("PostgreSQL 17 migration: PASS (Alembic head 0012_inventory_unit_conversions)")
