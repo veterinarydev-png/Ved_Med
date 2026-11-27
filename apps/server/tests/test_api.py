@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+
 from app.audit import verify_audit_chain
 from app.database import get_db
 from app.main import app
-from sqlalchemy import select
+from app.models import InventoryUnitConversion
 
 
 def test_health(client):
@@ -1378,8 +1382,11 @@ def test_inventory_rejects_expired_batches_and_insufficient_dispense(client, adm
         admin_id = db.scalar(select(User.id).where(User.username == "admin"))
         legacy_expired = InventoryBatch(
             item_id=item["id"], receipt_id=receipt.json()["id"], batch_number="EXPIRED",
+            unit_conversion_id=None, receipt_unit_label=item["stock_unit"],
+            receipt_quantity=Decimal("20.000"), base_units_per_receipt_unit=Decimal("1.000000"),
+            receipt_unit_cost=Decimal("1.00"),
             expiry_date=date(2020, 1, 1), received_quantity=Decimal("20.000"),
-            remaining_quantity=Decimal("20.000"), unit_cost=Decimal("1.00"),
+            remaining_quantity=Decimal("20.000"), unit_cost=Decimal("1.00000000"),
             created_by=admin_id,
         )
         db.add(legacy_expired)
@@ -2409,3 +2416,322 @@ def test_supplier_return_cannot_return_same_batch_twice_in_one_document(client, 
         },
     )
     assert invalid.status_code == 422
+
+
+
+def test_package_unit_receipt_conversion_keeps_base_stock_and_history(client, admin_headers):
+    item = _create_inventory_item(client, admin_headers, sku="PKG-001", name="Package Conversion Test Drug")
+    conversion = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "علبة", "base_units_per_package": "10.000000"},
+    )
+    assert conversion.status_code == 200, conversion.text
+    conversion_data = conversion.json()
+    assert conversion_data["version"] == 1
+    assert conversion_data["is_active"] is True
+    assert conversion_data["base_units_per_package"] == "10.000000"
+
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Package Supplier",
+            "paid": True,
+            "payment_method": "cash",
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion_data["id"],
+                "batch_number": "BOX-10",
+                "expiry_date": "2027-12-31",
+                "quantity": "2.000",
+                "unit_cost": "100.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["total_cost"] == "200.00"
+    assert receipt.json()["batches"][0]["quantity"] == "20.000"
+    assert receipt.json()["batches"][0]["stock_unit"] == "capsule"
+    assert receipt.json()["batches"][0]["receipt_unit_label"] == "علبة"
+    assert receipt.json()["batches"][0]["receipt_quantity"] == "2.000"
+    assert receipt.json()["batches"][0]["base_units_per_receipt_unit"] == "10.000000"
+
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    )
+    assert batches.status_code == 200, batches.text
+    batch = next(row for row in batches.json() if row["batch_number"] == "BOX-10")
+    assert batch["received_quantity"] == "20.000"
+    assert batch["remaining_quantity"] == "20.000"
+    assert batch["receipt_unit_label"] == "علبة"
+    assert batch["receipt_quantity"] == "2.000"
+    assert batch["base_units_per_receipt_unit"] == "10.000000"
+    assert batch["unit_cost"] == "10.00000000"
+
+    pet, visit = _create_inventory_test_visit(client, admin_headers)
+    prescription = client.post(
+        f"/api/visits/{visit['id']}/prescriptions",
+        headers=admin_headers,
+        json={
+            "medication_name": "Package Conversion Test Drug",
+            "dose": "1 capsule", "route": "oral", "frequency": "once",
+            "duration": "1 day", "inventory_item_id": item["id"],
+            "dispense_quantity": "12.000",
+        },
+    )
+    assert prescription.status_code == 200, prescription.text
+    assert prescription.json()["dispensed_quantity"] == "12.000"
+
+    supplier_return = client.post(
+        "/api/inventory/supplier-returns",
+        headers=admin_headers,
+        json={
+            "supplier": "Package Supplier",
+            "reason": "Return two base units",
+            "lines": [{"batch_id": batch["id"], "quantity": "2.000"}],
+        },
+    )
+    assert supplier_return.status_code == 200, supplier_return.text
+    assert supplier_return.json()["total_credit"] == "20.00"
+    assert supplier_return.json()["lines"][0]["unit_cost"] == "10.00000000"
+    assert supplier_return.json()["lines"][0]["credit_total"] == "20.00"
+
+    deactivated = client.post(
+        f"/api/inventory/unit-conversions/{conversion_data['id']}/deactivate",
+        headers=admin_headers,
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["is_active"] is False
+
+    history = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    )
+    historical_batch = next(row for row in history.json() if row["batch_number"] == "BOX-10")
+    assert historical_batch["receipt_unit_label"] == "علبة"
+    assert historical_batch["receipt_quantity"] == "2.000"
+    assert historical_batch["base_units_per_receipt_unit"] == "10.000000"
+
+    inactive_receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Package Supplier", "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion_data["id"],
+                "batch_number": "INACTIVE-UNIT",
+                "expiry_date": "2027-12-31",
+                "quantity": "1.000", "unit_cost": "100.00",
+            }],
+        },
+    )
+    assert inactive_receipt.status_code == 422
+
+    next_version = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "علبة", "base_units_per_package": "12.000000"},
+    )
+    assert next_version.status_code == 200, next_version.text
+    assert next_version.json()["version"] == 2
+
+    next_receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Package Supplier", "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": next_version.json()["id"],
+                "batch_number": "BOX-12",
+                "expiry_date": "2027-12-31",
+                "quantity": "1.000", "unit_cost": "120.00",
+            }],
+        },
+    )
+    assert next_receipt.status_code == 200, next_receipt.text
+    assert next_receipt.json()["batches"][0]["quantity"] == "12.000"
+
+
+def test_package_unit_conversion_rejects_wrong_item_and_rounded_quantity(client, admin_headers, staff_headers):
+    item_a = _create_inventory_item(client, admin_headers, sku="PKG-002", name="Package A")
+    item_b = _create_inventory_item(client, admin_headers, sku="PKG-003", name="Package B")
+    conversion_a = client.post(
+        f"/api/inventory/items/{item_a['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Box", "base_units_per_package": "10.000000"},
+    )
+    assert conversion_a.status_code == 200, conversion_a.text
+
+    wrong_item = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Invalid Supplier", "paid": False,
+            "items": [{
+                "inventory_item_id": item_b["id"],
+                "unit_conversion_id": conversion_a.json()["id"],
+                "batch_number": "WRONG-ITEM",
+                "expiry_date": "2027-12-31",
+                "quantity": "1.000", "unit_cost": "10.00",
+            }],
+        },
+    )
+    assert wrong_item.status_code == 422
+
+    fractional = client.post(
+        f"/api/inventory/items/{item_b['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Fraction Box", "base_units_per_package": "1.333333"},
+    )
+    assert fractional.status_code == 200, fractional.text
+    unrepresentable = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Invalid Supplier", "paid": False,
+            "items": [{
+                "inventory_item_id": item_b["id"],
+                "unit_conversion_id": fractional.json()["id"],
+                "batch_number": "ROUNDING-REJECT",
+                "expiry_date": "2027-12-31",
+                "quantity": "1.000", "unit_cost": "1.00",
+            }],
+        },
+    )
+    assert unrepresentable.status_code == 422
+    assert "convert exactly" in unrepresentable.json()["detail"]
+
+    zero_factor = client.post(
+        f"/api/inventory/items/{item_b['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Zero", "base_units_per_package": "0"},
+    )
+    assert zero_factor.status_code == 422
+
+    denied_list = client.get(
+        f"/api/inventory/items/{item_a['id']}/unit-conversions",
+        headers=staff_headers,
+    )
+    assert denied_list.status_code == 403
+    denied_create = client.post(
+        f"/api/inventory/items/{item_a['id']}/unit-conversions",
+        headers=staff_headers,
+        json={"unit_label": "Unauthorized", "base_units_per_package": "2.000000"},
+    )
+    assert denied_create.status_code == 403
+
+
+
+def test_package_price_snapshot_prevents_supplier_credit_rounding_drift(client, admin_headers):
+    item = _create_inventory_item(client, admin_headers, sku="PKG-ROUND", name="Rounding Snapshot Drug")
+    conversion = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Box of 3", "base_units_per_package": "3.000000"},
+    )
+    assert conversion.status_code == 200, conversion.text
+
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Rounding Supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion.json()["id"],
+                "batch_number": "ROUND-BOX-3",
+                "expiry_date": "2027-12-31",
+                "quantity": "2.000",
+                "unit_cost": "100.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["batches"][0]["quantity"] == "6.000"
+
+    batch = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()[0]
+    assert batch["unit_cost"] == "33.33333333"
+
+    partial_credits = []
+    for index in range(6):
+        returned = client.post(
+            "/api/inventory/supplier-returns",
+            headers=admin_headers,
+            json={
+                "supplier": "Rounding Supplier",
+                "reason": f"Return base unit {index + 1} from package-priced stock",
+                "lines": [{"batch_id": batch["id"], "quantity": "1.000"}],
+            },
+        )
+        assert returned.status_code == 200, returned.text
+        partial_credits.append(Decimal(returned.json()["total_credit"]))
+        assert Decimal(returned.json()["lines"][0]["credit_total"]) == Decimal(returned.json()["total_credit"])
+
+    # Returning all six base units in six separate transactions must still
+    # reconcile exactly to the original two package purchases (200.00 EGP).
+    assert sum(partial_credits, Decimal("0.00")) == Decimal("200.00")
+    assert partial_credits == [
+        Decimal("33.33"), Decimal("33.34"), Decimal("33.33"),
+        Decimal("33.33"), Decimal("33.34"), Decimal("33.33"),
+    ]
+
+
+
+def test_package_unit_definition_is_immutable_except_deactivation(client, admin_headers):
+    item = _create_inventory_item(client, admin_headers, sku="PKG-IMMUTABLE", name="Immutable Package Unit")
+    created = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Box", "base_units_per_package": "10.000000"},
+    )
+    assert created.status_code == 200, created.text
+    conversion_id = created.json()["id"]
+
+    with app.state.test_session_factory() as db:
+        with pytest.raises(IntegrityError, match="immutable"):
+            with db.begin_nested():
+                db.execute(
+                    update(InventoryUnitConversion)
+                    .where(InventoryUnitConversion.id == conversion_id)
+                    .values(base_units_per_package=Decimal("12.000000"))
+                )
+
+    deactivated = client.post(
+        f"/api/inventory/unit-conversions/{conversion_id}/deactivate",
+        headers=admin_headers,
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["is_active"] is False
+
+    with app.state.test_session_factory() as db:
+        with pytest.raises(IntegrityError, match="immutable"):
+            with db.begin_nested():
+                db.execute(
+                    update(InventoryUnitConversion)
+                    .where(InventoryUnitConversion.id == conversion_id)
+                    .values(is_active=True)
+                )
+        with pytest.raises(IntegrityError, match="cannot be deleted"):
+            with db.begin_nested():
+                db.execute(
+                    delete(InventoryUnitConversion)
+                    .where(InventoryUnitConversion.id == conversion_id)
+                )
+
+    history = client.get(
+        f"/api/inventory/items/{item['id']}/unit-conversions?include_inactive=true",
+        headers=admin_headers,
+    )
+    assert history.status_code == 200, history.text
+    assert len(history.json()) == 1
+    assert history.json()[0]["unit_label"] == "Box"
+    assert history.json()[0]["base_units_per_package"] == "10.000000"
+    assert history.json()[0]["is_active"] is False
