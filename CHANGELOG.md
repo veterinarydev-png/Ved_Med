@@ -1,4 +1,12 @@
-## 0.4.20 — 2026-11-24 (candidate)
+## 0.4.21 — 2026-11-27 (candidate)
+
+- Merged PR #14: invoice drafts can select an active inventory catalogue item and copy its description and permitted default sale price; stock is not deducted by selection.
+- Merged PR #15: permission-checked in-app preview for JPEG, PNG, WebP, GIF and PDF medical attachments, including stale-request protection when switching patients and object-URL cleanup.
+- Locked authentication to administrator-provisioned username/password accounts; phone and email remain contact fields only. No public registration, phone OTP or Google sign-in.
+- Added a separate Linux frontend typecheck/build gate and changed production release publishing to run only from a matching version tag.
+- Bumped desktop, Tauri, Rust and FastAPI version metadata to 0.4.21.
+
+## 0.4.20 — 2026-11-26 (released)
 
 - Added supplier credit-note settlement with partial and full collections. Actual money received is recorded as EGP income in the existing append-only cashbook; merely issuing a supplier credit note does not affect cash.
 - Added batch/credit-note row locking, outstanding-credit calculation, overcollection rejection and settlement history protected by `finance.view` / `finance.create`.

@@ -16,6 +16,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  frontend-quality:
+    name: Desktop frontend typecheck and production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install locked desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci --no-audit --no-fund
+      - name: Type-check and build desktop frontend
+        working-directory: apps/desktop
+        run: npm run build
+
   backend-tests:
     name: Backend tests and migration smoke test
     runs-on: ubuntu-latest
@@ -181,7 +198,7 @@ jobs:
   windows-installer:
     name: Build Vet med NSIS installer
     runs-on: windows-latest
-    needs: [backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance]
+    needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance]
     permissions:
       contents: write
     steps:
