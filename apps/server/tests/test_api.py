@@ -2566,6 +2566,22 @@ def test_package_unit_conversion_rejects_wrong_item_and_rounded_quantity(client,
     )
     assert conversion_a.status_code == 200, conversion_a.text
 
+    # The base unit is part of every conversion's meaning, so it cannot be
+    # changed after a conversion definition exists, even before the first receipt.
+    change_base_unit = client.put(
+        f"/api/inventory/items/{item_a['id']}",
+        headers=admin_headers,
+        json={
+            "sku": item_a["sku"],
+            "name": item_a["name"],
+            "category": item_a["category"],
+            "stock_unit": "tablet",
+            "is_active": True,
+        },
+    )
+    assert change_base_unit.status_code == 409
+    assert "package-unit definitions" in change_base_unit.json()["detail"]
+
     wrong_item = client.post(
         "/api/inventory/receipts",
         headers=admin_headers,
