@@ -59,7 +59,7 @@ def upgrade():
                 "unit_cost",
                 existing_type=sa.Numeric(12, 2),
                 type_=sa.Numeric(18, 8),
-                existing_nullable=(table != "inventory_batches"),
+                existing_nullable=False,
             )
     with op.batch_alter_table("inventory_batches") as batch:
         batch.alter_column("receipt_unit_label", existing_type=sa.String(length=80), nullable=False)
