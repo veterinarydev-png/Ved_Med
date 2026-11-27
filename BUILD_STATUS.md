@@ -30,11 +30,24 @@
 - Production Release assets must be published only by pushing a version tag matching all package metadata (for example `v0.4.21`). A normal push to `main` must never overwrite an existing release.
 - The desktop installer is the Windows client only. It does not install PostgreSQL or deploy the FastAPI server.
 
+## Phase 1 — package-unit conversion in active development
+
+Branch: `feat/inventory-package-units-0.4.21` (unreleased; do not tag or distribute yet).
+
+- Versioned package-to-base-unit conversions per inventory item.
+- Stock, FEFO, dispensing, returns, adjustments and stocktakes remain in the base stock unit.
+- Receipts calculate base quantity and unit cost on the server; incompatible precision is rejected rather than silently rounded.
+- Every batch stores its original package label, quantity, factor and package cost, while per-base-unit cost uses 8 decimal places.
+- Old conversion definitions cannot be edited/reactivated/deleted; deactivation plus a new version preserves history.
+- Supplier-return credits use cumulative batch-level rounding to reconcile repeated partial returns to the original package price.
+- Arabic manager UI supports defining/deactivating package units and choosing them on receipt.
+
+Acceptance pending on the exact final branch head: API/SQLite immutability tests, legacy 0011-to-0012 data migration test, PostgreSQL 17 migration/guards, encrypted backup/restore snapshot test, FEFO and return reconciliation, Linux frontend quality, Windows NSIS install/launch/uninstall.
+
 ## Remaining product work — tracked in implementation order
 
-1. Package/unit conversions (base stock unit, sale unit and validated conversion factors).
-2. Invoice-to-inventory posting (explicit catalogue item linkage, atomic stock movements, concurrent oversell protection, refunds/cancellations as compensating movements).
-3. Cloud backup and synchronization architecture (Supabase/R2 requirements, encryption/key ownership, retention, conflict model and tested recovery/failover; not currently implemented).
+1. Invoice-to-inventory posting (after package conversions merge): explicit catalogue item linkage, atomic stock movements, concurrent oversell protection, retries/idempotency, and refunds/cancellations as compensating movements.
+2. Cloud backup and synchronization architecture (Supabase/R2 requirements, encryption/key ownership, retention, conflict model and tested recovery/failover; not currently implemented).
 4. Duplicate owner/pet merge with audited reassignment and conflict-safe rules.
 5. Consent and emergency workflows.
 6. Species-specific clinical decision-support requirements and clinician-reviewed guardrails.
