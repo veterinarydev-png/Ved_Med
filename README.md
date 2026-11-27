@@ -48,7 +48,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - PR #12 supplier-credit settlement is merged and included in the published `v0.4.20` release.
 - The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
 - Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
-- Not implemented as complete workflows: package-unit conversions, automatic stock dispensing from invoice draft lines, cloud sync. Google sign-in and phone OTP are intentionally excluded; account access remains username/password provisioned by the clinic administrator. Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
+- Package-unit conversions are being implemented in the unreleased feature branch `feat/inventory-package-units-0.4.21`: versioned package factors, server-side receipt conversion, immutable batch snapshots, base-unit cost precision and cumulative supplier-return rounding. They are not included in the published `v0.4.20` installer and remain subject to PR CI/review.
+- Automatic stock deduction from invoice drafts is a separate phase. Selecting a catalogue item only pre-fills the draft; it must not change inventory until an explicit, atomic and idempotent posting workflow is implemented.
+- Cloud sync and local-to-cloud failover are not implemented. No completed Supabase or Cloudflare R2 integration is present. Encrypted local backup/restore exists; cloud backup, sync, recovery and failover require their own design and acceptance.
+- Google sign-in and phone OTP are intentionally excluded; account access remains username/password provisioned by the clinic administrator. Owner/clinic phone and email fields remain contact information only.
+- Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
 - Duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
