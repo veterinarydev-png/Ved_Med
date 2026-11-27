@@ -33,10 +33,19 @@ def upgrade():
     )
     op.create_index("ix_inventory_unit_conversions_inventory_item_id", "inventory_unit_conversions", ["inventory_item_id"])
 
-    op.add_column("inventory_batches", sa.Column(
-        "unit_conversion_id", sa.Integer(),
-        sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT"), nullable=True,
-    ))
+    # SQLite cannot ALTER TABLE ADD CONSTRAINT for a foreign key. Use
+    # Alembic batch mode for this one column; PostgreSQL can add it directly.
+    if bind.dialect.name == "sqlite":
+        with op.batch_alter_table("inventory_batches", recreate="always") as batch:
+            batch.add_column(sa.Column(
+                "unit_conversion_id", sa.Integer(),
+                sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT"), nullable=True,
+            ))
+    else:
+        op.add_column("inventory_batches", sa.Column(
+            "unit_conversion_id", sa.Integer(),
+            sa.ForeignKey("inventory_unit_conversions.id", ondelete="RESTRICT"), nullable=True,
+        ))
     op.add_column("inventory_batches", sa.Column("receipt_unit_label", sa.String(length=80), nullable=True))
     op.add_column("inventory_batches", sa.Column("receipt_quantity", sa.Numeric(12, 3), nullable=True))
     op.add_column("inventory_batches", sa.Column("base_units_per_receipt_unit", sa.Numeric(12, 6), nullable=True))
