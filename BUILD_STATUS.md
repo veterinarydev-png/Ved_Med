@@ -1,84 +1,105 @@
-# Vet med — Build & Acceptance Status
+# Vet med — Build, CI & Acceptance Status
 
-Source version: `0.4.20` candidate | Snapshot: 26 November 2026  
-Repository: `veterinarydev-png/Ved_Med` | Default branch: `main`
+**Snapshot:** 27 November 2026  
+**Repository:** `veterinarydev-png/Ved_Med` (private), default branch `main`  
+**Latest published Windows installer:** [`v0.4.20`](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.20)  
+**Current feature branch:** `feat/inventory-package-unit-conversions` (unreleased)
 
-## Current Git state
+## 1. Release and Git state
 
-- PR #5 — reproducible desktop npm lockfile: merged.
-- PR #8 — PostgreSQL 17 migration/ledger fixes, encrypted PostgreSQL backup/restore acceptance, and inventory item editing/deactivation: merged.
-- PR #10 — physical stocktake reconciliation: merged as `0.4.18`; workflow run #77 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows installer smoke checks.
-- PR #11 — supplier returns and credit notes: merged as `0.4.19`; workflow run #86 passed backend, PostgreSQL 17, FEFO concurrency, encrypted backup/restore and Windows NSIS install/launch/uninstall checks.
-- PR #12 — supplier credit settlement (`0.4.20`): the supplier-credit application baseline passed all five CI jobs in Workflow #125. Hardening then added a PostgreSQL 17 customer-invoice payment race test (two concurrent 2.00 EGP payments against a 3.00 EGP invoice must yield one HTTP 200, one HTTP 422, one payment/cashbook row, and 1.00 EGP outstanding). Workflow #131 passed all four Linux/PostgreSQL jobs, including FEFO, supplier-credit, and invoice-payment races, but its Windows build correctly stopped because Rust `tauri 2.12.7` and JavaScript `@tauri-apps/api 2.8.0` had mismatched minor versions. This is fixed on latest PR head `d7589624e0c21fa8e8d1bafb13ba181d7868eaa3`: `@tauri-apps/api 2.12.5`, `@tauri-apps/cli 2.12.6`, regenerated npm lockfile, and committed Cargo lockfile. A new full CI pass on this head is required before merge.
+- PR #12 — supplier-credit settlement and immutable settlement history: merged into `main`; included in published `v0.4.20`.
+- PR #14 — invoice draft catalogue selector: merged into `main` after `v0.4.20` was published; not in the existing installer.
+- PR #15 — in-app JPEG/PNG/WebP/GIF/PDF attachment preview: merged into `main` after `v0.4.20` was published; not in the existing installer.
+- PR #16 (documentation policy attempt): closed without merge. Authentication behavior is still administrator-created username/password only; account policy is being documented in the current feature PR.
+- Issue #17 — package-unit conversions: implementation is in progress on `feat/inventory-package-unit-conversions`; it is not merged or released.
+- Do not replace or overwrite the `v0.4.20` release asset. The next installer should be `v0.4.21` only after feature review, version metadata alignment, full CI success and a matching tag.
 
-- Latest published Windows release is [Vet med v0.4.19](https://github.com/veterinarydev-png/Ved_Med/releases/tag/v0.4.19). Version `0.4.20` is an unpublished source candidate on PR #12.
+## 2. Authentication policy
 
-## Implemented product scope
+- User accounts are created by the clinic administrator.
+- Login is username + password. Passwords use Argon2id; sessions are expiring/revocable.
+- There is no public self-registration and no email, phone-number, SMS/phone OTP or Google authentication.
+- Phone/email fields on owner and clinic profiles are contact information only, not user login identifiers.
+- This is the intended product policy, not an unfinished authentication feature.
 
-- Clinical: owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia and monitoring, hospitalization, follow-ups and attachments.
-- Identity and permissions: Argon2id password hashing, expiring/revocable sessions, login throttling and per-user module/action permissions enforced by the API.
-- Audit: hash-chained audit events; database triggers reject ordinary mutation of protected event and ledger tables. Audit visibility is also filtered by the source module's view permission.
-- Finance: EGP invoices, discounts, partial payments/refunds, expenses, opening balance and append-only cashbook.
-- Inventory: SKU catalogue editing/deactivation, supplier batch receipts, lot/expiry tracking, FEFO dispensing, adjustments, physical stocktake with stale-count protection, supplier returns and credit notes.
-- Supplier-credit collection in the `0.4.20` candidate: partial/full collections, per-receipt cashbook income, remaining-credit checks and append-only settlement history.
-- Backup: in-app encrypted backup creation/listing/verification; destructive restore remains an offline maintenance operation.
-- Desktop: Arabic-first RTL React/TypeScript application packaged with Tauri 2 for Windows NSIS.
+## 3. Implemented product scope on main
 
-## Current documentation and release preparation
+- **Medical:** owners, pets, visits, medical history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia/monitoring, hospitalization, follow-ups, attachments and patient timelines.
+- **Permissions/security:** granular API-enforced user permissions, administrator-created accounts, Argon2id password hashing, session revocation/expiry, login throttling and admin password reset.
+- **Audit:** hash-chained audit events and database guards for protected ledgers and snapshots.
+- **Finance:** EGP-only invoices, discounts, payments, partial settlement, refunds, expenses, opening balance and cashbook.
+- **Inventory:** catalogue/SKU, batch receipts, lots/expiry, FEFO dispense, stock adjustments, physical stocktake, supplier returns and supplier credit settlement.
+- **Backup:** encrypted database + attachments, in-app list/create/verify; destructive restore is an offline maintenance procedure.
+- **Desktop:** Arabic-first RTL React/TypeScript + Tauri 2 Windows client.
+- **Post-release main updates:** invoice composer can copy description and authorized default sale price from the active stock catalogue; patient file can preview JPEG/PNG/WebP/GIF/PDF attachments. These two changes need a new installer.
 
-- Replaced the obsolete Windows build guide that still described version 0.4.14 and incorrectly said the npm lockfile was missing.
-- Added [Arabic clinic trial deployment guide](docs/CLINIC_TRIAL_AR.md), covering PostgreSQL/API server setup, HTTPS/CA trust, client installation, permissions, clinical/finance/inventory acceptance, and backup/restore rehearsal.
-- Updated the Arabic user guide and README to distinguish successful automated CI from the still-required live clinic acceptance.
-- The desktop EXE is the Windows client only; it does not bundle PostgreSQL or the FastAPI server.
+## 4. Package-unit conversion — current branch scope
 
-## Verified CI evidence
+The feature branch is implementing the following, pending tests and merge:
 
-### Version 0.4.18 — workflow run #77
+- Per-item, versioned package definitions (e.g. 1 box = 10 capsules).
+- Canonical base stock unit remains the only unit for batch balance, FEFO, dispensing, stocktake, adjustments and returns.
+- Receipt API calculates converted base quantity server-side and rejects any result not exactly representable at 0.001 stock precision.
+- Batch snapshot stores receipt unit label, package quantity, factor, package unit price and derived base-unit cost.
+- Existing batch rows are backfilled as one old stock unit = one base unit; legacy quantity and cost are preserved.
+- Used conversion definitions cannot be edited, reactivated after deactivation or deleted. New versions are appended.
+- Base-unit costs use 8 decimal places to avoid package-price division drift; EGP receipt totals and supplier credit totals remain cents.
+- Supplier return credit is calculated cumulatively per batch from the immutable original package price, so several partial returns reconcile to the purchased package value without repeated one-cent drift.
+- UI allows managers to define/deactivate package units and choose them during receipt, with a conversion preview.
 
-[Run #77](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45351148876) passed:
-- Backend API tests and SQLite migration smoke test.
-- PostgreSQL 17 migrations and append-only ledger checks.
-- Concurrent FEFO issue: two simultaneous 7-unit requests against 10 units produced one success and one conflict; 3 units remained.
-- Encrypted PostgreSQL database + attachment backup/restore, including wrong-passphrase rejection, byte-for-byte attachment restore, restoration of deleted clinical data, removal of post-snapshot data and audit-chain verification.
-- Windows x64 NSIS build and automated install/launch/uninstall smoke test.
+### Tests being added for this feature
 
-### Version 0.4.19 — workflow run #86
+1. Base-unit receipt remains backward-compatible.
+2. Package and multi-package receipt conversion into base stock.
+3. FEFO dispensing and supplier return continue to use base units.
+4. Wrong-item and inactive conversion IDs are rejected.
+5. Fractional/precision-incompatible quantities, zero factors and overflow are rejected.
+6. Conversion definitions cannot be mutated/deleted; old versions remain visible.
+7. Repeated partial supplier returns reconcile exactly to the original package price.
+8. SQLite migration test backfills legacy batch snapshots and confirms append-only triggers survive table rebuilds.
+9. PostgreSQL 17 migration, immutable conversion guard, concurrency and encrypted restore include the new schema and snapshots.
+10. Full Windows NSIS build and install/launch/uninstall smoke test on the final PR head.
 
-[Run #86](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45355189428) passed the same backend, PostgreSQL 17, FEFO, backup/restore and Windows installer gates after adding supplier returns. This verifies the merged `0.4.19` baseline, not the new `0.4.20` settlement work.
+## 5. CI pipeline and publishing rules
 
-### Version 0.4.20 — previously accepted baseline and latest hardening
+Workflow: [`.github/workflows/windows-release.yml`](.github/workflows/windows-release.yml)
 
-[Workflow run #125](https://github.com/veterinarydev-png/Ved_Med/actions/runs/45559094733) completed successfully on PR head `bc8f022ad72e0d6db6f0f9dd58d92cea341a15f2`:
-- **86 backend tests passed**, with one Starlette/httpx TestClient deprecation warning.
-- Fresh SQLite migration and PostgreSQL 17 migrations passed through Alembic head `0011_supplier_credit_settlements`.
-- PostgreSQL append-only probe rejected all **16 UPDATE/DELETE attempts** across seven protected record tables.
-- Concurrent PostgreSQL acceptance passed for FEFO dispensing and supplier-credit settlement. Two simultaneous 2.00 EGP collections against a 3.00 EGP credit note produced one success and one HTTP 409 conflict; exactly 2.00 EGP was posted once to the settlement ledger and cashbook, leaving 1.00 EGP outstanding.
-- Encrypted PostgreSQL 17 backup/restore passed, including wrong-passphrase rejection, attachment byte restoration, removal of post-snapshot records and post-snapshot settlement/cashbook entries, and audit-chain verification.
-- Windows x64 NSIS installer built; automated install, launch and uninstall smoke test passed.
-- Release asset publishing was correctly skipped because this was a pull-request run. The latest published Windows installer remains `v0.4.19`; PR #12 must be merged before `v0.4.20` can be published by the main-branch workflow.
+Triggers include PRs, pushes to `main`/`master`, version tags matching `v*`, and manual dispatch.
 
+Five gates:
+1. Backend test suite, Python compile, package/release version consistency and fresh SQLite migration.
+2. Full PostgreSQL 17 migration and append-only/conversion-immutability checks.
+3. PostgreSQL 17 concurrent FEFO dispensing, supplier-credit settlement and customer invoice payment.
+4. PostgreSQL 17 encrypted database + attachment backup/restore, including batch/conversion snapshot recovery.
+5. Windows x64 Tauri/NSIS build, PowerShell syntax validation, install/launch/uninstall smoke test.
 
-## Latest hardening after the green baseline
+- Normal pushes to `main` run all quality gates and Windows packaging but must not publish or overwrite production releases.
+- Pull requests from this repository may publish their test installer as a **draft** release.
+- Production installers are published only when a tag beginning with `v` is pushed; the workflow verifies that the tag exactly matches the desktop package version.
+- Do not tag an untested or unmerged feature branch.
 
-The current PR head `50c528c55f53dca135823a4174f996e62d26bebd` adds:
-- A real PostgreSQL 17 concurrency test for customer invoice payments, alongside existing FEFO and supplier-credit settlement races.
-- A committed Tauri/Rust `Cargo.lock`, generated by workflow run `45831571900`.
-- A Windows pre-build `cargo metadata --locked` check that refuses missing or inconsistent Rust lock state.
+## 6. Remaining product work — sequenced, not bundled
 
-Do not treat this new invoice race test as accepted until the full Windows release workflow passes on the latest PR head. The previous green application baseline is recorded in Workflow #125; a new commit requires a new green run.
+1. Complete and merge package-unit conversion after all gates pass.
+2. Design automatic invoice-to-stock dispensing as a separate feature: explicit confirmation, FEFO batch selection, idempotency, transaction boundary linking invoice and stock movement, cancellation/refund behavior and concurrency tests. Merely selecting a catalogue item in an invoice does not reduce inventory.
+3. Define cloud backup/sync separately. Live cloud sync and automatic local-to-cloud failover are not implemented; do not claim Supabase or Cloudflare R2 integration exists until code, security/key ownership, conflict handling, retention, restore and outage tests are delivered.
+4. Duplicate owner/pet merge with audit history and safeguards.
+5. Consent/emergency workflows and species-specific clinical support.
+6. Branded PDF/receipt templates and English/LTR localization.
 
-## Remaining manual clinic acceptance
+Google/email/phone account registration is intentionally out of scope and not in the backlog.
 
-CI runs are not a live clinic pilot. Before real patient or financial data is entered, the clinic must still validate:
-- PostgreSQL staging migration and restore using the actual database and attachment layout, with separate physical backup media.
-- Two or more client PCs over the actual LAN, including concurrent clinical/finance/inventory transactions and restart/network recovery.
-- Windows service account, Task Scheduler, TLS certificate trust, firewall scope and filesystem ACLs on clinic hardware.
-- Role isolation with real staff accounts, clinical/financial acceptance, printer/PDF output and clinic-owner approval.
-- Backup retention/rotation, an off-site copy and recovery-point objectives.
-- Code signing/SmartScreen reputation and legal/privacy/retention obligations.
+## 7. Required clinic acceptance before real data
 
-## Remaining product features
+CI success is not a clinic pilot. Before real patient or financial records are entered, record and approve:
 
-Not implemented as complete workflows: package-unit conversions, automatic invoice-line creation from inventory sale prices, Google sign-in, phone OTP and cloud sync. Destructive restore is intentionally offline-only; server installation/configuration and LAN TLS/firewall setup remain operator-script workflows.
+- Staging PostgreSQL migration and restoration with the clinic's actual schema and attachment layout.
+- A separate physical backup medium and successful restore into an isolated staging environment.
+- Two or more real client PCs over the clinic LAN, including simultaneous clinical/finance/inventory work and recovery after restart/network interruption.
+- Windows Task Scheduler/service account, TLS certificate trust, DNS, firewall scope and filesystem ACLs on clinic hardware.
+- Least-privilege role isolation using real staff roles.
+- Printer, WebView print, receipt and PDF checks.
+- Backup retention/rotation, off-site copy and documented recovery objectives.
+- Clinic owner/doctor/reception approval, privacy/retention review and code-signing/SmartScreen decision.
 
-**Production decision: not certified. Use dummy data only until the manual clinic acceptance gates pass.**
+**Production decision:** not certified. Use dummy data only until every clinic acceptance item is recorded as passed.
