@@ -2619,3 +2619,52 @@ def test_package_unit_conversion_rejects_wrong_item_and_rounded_quantity(client,
         json={"unit_label": "Unauthorized", "base_units_per_package": "2.000000"},
     )
     assert denied_create.status_code == 403
+
+
+
+def test_package_price_snapshot_prevents_supplier_credit_rounding_drift(client, admin_headers):
+    item = _create_inventory_item(client, admin_headers, sku="PKG-ROUND", name="Rounding Snapshot Drug")
+    conversion = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "Box of 3", "base_units_per_package": "3.000000"},
+    )
+    assert conversion.status_code == 200, conversion.text
+
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Rounding Supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion.json()["id"],
+                "batch_number": "ROUND-BOX-3",
+                "expiry_date": "2027-12-31",
+                "quantity": "2.000",
+                "unit_cost": "100.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["batches"][0]["quantity"] == "6.000"
+
+    batch = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()[0]
+    assert batch["unit_cost"] == "33.33333333"
+
+    returned = client.post(
+        "/api/inventory/supplier-returns",
+        headers=admin_headers,
+        json={
+            "supplier": "Rounding Supplier",
+            "reason": "Return the complete purchased package quantity",
+            "lines": [{"batch_id": batch["id"], "quantity": "6.000"}],
+        },
+    )
+    assert returned.status_code == 200, returned.text
+    assert returned.json()["total_credit"] == "200.00"
+    assert returned.json()["lines"][0]["credit_total"] == "200.00"
