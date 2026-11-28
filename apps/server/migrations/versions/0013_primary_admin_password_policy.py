@@ -30,7 +30,7 @@ def upgrade():
         sa.text(
             "UPDATE users SET is_primary_admin = TRUE "
             "WHERE id = ("
-            "SELECT id FROM users WHERE is_admin = TRUE "
+            "SELECT id FROM users WHERE is_admin = TRUE AND is_active = TRUE "
             "ORDER BY created_at ASC, id ASC LIMIT 1"
             ")"
         )
