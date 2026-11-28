@@ -536,7 +536,7 @@ export default function App() {
   if (user?.must_change_password || showPasswordChange) return <main className="login-screen"><section className="login-card">
     <div className="brand-mark">VM</div><p className="eyebrow">ACCOUNT SECURITY</p>
     <h1>تغيير كلمة المرور</h1>
-    <p className="muted">{user.must_change_password ? 'هذه كلمة مرور مؤقتة. يجب تعيين كلمة مرور جديدة قبل استخدام النظام.' : 'أدخل كلمة مرورك الحالية ثم اختر كلمة مرور جديدة لا تقل عن 12 حرفًا.'}</p>
+    <p className="muted">{user?.must_change_password ? 'هذه كلمة مرور مؤقتة. يجب تعيين كلمة مرور جديدة قبل استخدام النظام.' : 'أدخل كلمة مرورك الحالية ثم اختر كلمة مرور جديدة لا تقل عن 12 حرفًا.'}</p>
     {error && <ErrorNotice>{error}</ErrorNotice>}
     <form onSubmit={submitPasswordChange} className="form-stack">
       <label>كلمة المرور الحالية<input name="current_password" type="password" required autoComplete="current-password"/></label>
