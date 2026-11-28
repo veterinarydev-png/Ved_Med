@@ -217,6 +217,14 @@ def test_new_staff_must_change_temporary_password_before_clinic_access(client, a
     assert client.get("/api/auth/me/permissions", headers=headers).status_code == 403
     assert "change your temporary password" in blocked.json()["detail"]
 
+    wrong_current_password = client.post(
+        "/api/auth/change-password",
+        headers=headers,
+        json={"current_password": "NotTheTemporaryPassword", "new_password": "StaffSecurePass!2026"},
+    )
+    assert wrong_current_password.status_code == 400
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
     changed = client.post(
         "/api/auth/change-password",
         headers=headers,
@@ -268,6 +276,11 @@ def test_only_primary_admin_can_create_admins_or_manage_admin_accounts(client, a
     assert denied_create.status_code == 403
 
     primary = next(row for row in client.get("/api/users", headers=admin_headers).json() if row["is_primary_admin"])
+    assert client.put(
+        f"/api/users/{primary['id']}/permissions",
+        headers=headers,
+        json=[{"permission_key": "users.view", "allowed": False}],
+    ).status_code == 400
     assert client.patch(f"/api/users/{primary['id']}/disable", headers=headers).status_code == 403
     assert client.post(
         f"/api/users/{primary['id']}/reset-password",
