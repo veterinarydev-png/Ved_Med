@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import secrets
 import hashlib
 import json
@@ -15,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, case, func, or_, select, text as sql_text
 from sqlalchemy.exc import IntegrityError
@@ -138,17 +139,38 @@ app.add_middleware(
 async def record_denied_access(request: Request, call_next):
     response = await call_next(request)
     permission = getattr(request.state, "denied_permission", None)
-    if response.status_code == 403 and permission:
+    actor_id = getattr(request.state, "user_id", None)
+    is_denied = response.status_code == 403 and permission
+    is_untracked_api_action = (
+        actor_id
+        and request.url.path.startswith("/api/")
+        and not request.url.path.startswith("/api/audit/")
+        and not getattr(request.state, "audit_event_written", False)
+    )
+    if is_denied or is_untracked_api_action:
         session_factory = getattr(request.app.state, "test_session_factory", SessionLocal)
         db = session_factory()
         try:
-            actor_id = getattr(request.state, "user_id", None)
             actor = db.get(User, actor_id) if actor_id else None
-            device, ip = request_context(request)
-            append_audit(db, actor=actor, action="ACCESS_DENIED", entity_type="permission", entity_id=permission,
-                         new_value={"path": request.url.path, "method": request.method},
-                         device_id=device, ip_address=ip)
+            if is_denied:
+                device, ip = request_context(request)
+                append_audit(
+                    db, actor=actor, action="ACCESS_DENIED", entity_type="permission",
+                    entity_id=permission,
+                    new_value={"path": request.url.path, "method": request.method},
+                    device_id=device, ip_address=ip,
+                )
+            elif actor:
+                # Detailed business events are written by log_event. This fallback
+                # records authenticated API actions that do not have a route-specific
+                # audit entry, without storing request bodies or sensitive values.
+                log_event(
+                    db, request, actor, "API_REQUEST", "api_request",
+                    request.url.path, field_name=request.method,
+                    new_value={"status_code": response.status_code},
+                )
             db.commit()
+            request.state.audit_event_written = True
         except Exception:
             db.rollback()
         finally:
@@ -173,6 +195,7 @@ def log_event(
         entity_id=entity_id, field_name=field_name, old_value=old_value,
         new_value=new_value, device_id=device, ip_address=ip,
     )
+    request.state.audit_event_written = True
 
 
 def next_code(db: Session, model, field: str, prefix: str) -> str:
@@ -3659,9 +3682,27 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
 
 
 @app.get("/api/audit/events")
-def audit_events(limit: int = 100, user: User = Depends(require_permission("audit.view")), db: Session = Depends(get_db)):
+def audit_events(
+    limit: int = 100,
+    after_id: int | None = None,
+    user: User = Depends(require_permission("audit.view")),
+    db: Session = Depends(get_db),
+):
     requested = min(max(limit, 1), 500)
-    rows = db.scalars(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(min(max(requested * 10, 500), 5000))).all()
+    statement = (
+        select(AuditEvent, User.username, User.full_name)
+        .outerjoin(User, AuditEvent.actor_user_id == User.id)
+    )
+    if after_id is None:
+        statement = statement.order_by(AuditEvent.id.desc()).limit(
+            min(max(requested * 10, 500), 5000)
+        )
+    else:
+        statement = statement.where(AuditEvent.id > max(after_id, 0))
+        statement = statement.order_by(AuditEvent.id.asc()).limit(
+            requested if user.is_admin else min(max(requested * 10, 500), 5000)
+        )
+    rows = db.execute(statement).all()
     permissions = set()
     if not user.is_admin:
         permissions = set(db.scalars(
@@ -3669,11 +3710,12 @@ def audit_events(limit: int = 100, user: User = Depends(require_permission("audi
                 UserPermission.user_id == user.id, UserPermission.allowed.is_(True)
             )
         ).all())
-        rows = [row for row in rows if _audit_event_visible_to(row, permissions)]
+        rows = [entry for entry in rows if _audit_event_visible_to(entry[0], permissions)]
     can_view_finance = user.is_admin or "finance.view" in permissions
     rows = rows[:requested]
     result = []
-    for row in rows:
+    for entry in rows:
+        row, actor_username, actor_full_name = entry
         field_name = row.field_name
         old_value = row.old_value
         new_value = row.new_value
@@ -3686,11 +3728,75 @@ def audit_events(limit: int = 100, user: User = Depends(require_permission("audi
                 old_value = _redact_inventory_audit_value(old_value)
                 new_value = _redact_inventory_audit_value(new_value)
         result.append({
-            "id": row.id, "actor_user_id": row.actor_user_id, "action": row.action,
-            "entity_type": row.entity_type, "entity_id": row.entity_id,
-            "field_name": field_name, "old_value": old_value, "new_value": new_value,
+            "id": row.id, "actor_user_id": row.actor_user_id,
+            "actor_username": actor_username, "actor_name": actor_full_name,
+            "action": row.action, "entity_type": row.entity_type,
+            "entity_id": row.entity_id, "field_name": field_name,
+            "old_value": old_value, "new_value": new_value,
             "device_id": row.device_id, "ip_address": row.ip_address,
             "occurred_at": row.occurred_at, "previous_hash": row.previous_hash,
             "event_hash": row.event_hash,
         })
     return result
+
+
+@app.get("/api/audit/stream")
+async def audit_event_stream(
+    request: Request,
+    after_id: int = 0,
+    user: User = Depends(require_permission("audit.view")),
+):
+    """Push administrator activity as SSE; the cursor allows safe reconnects."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Administrator access required")
+
+    session_factory = getattr(request.app.state, "test_session_factory", SessionLocal)
+
+    async def generate_events():
+        cursor = max(after_id, 0)
+        while not await request.is_disconnected():
+            with session_factory() as stream_db:
+                entries = stream_db.execute(
+                    select(AuditEvent, User.username, User.full_name)
+                    .outerjoin(User, AuditEvent.actor_user_id == User.id)
+                    .where(AuditEvent.id > cursor)
+                    .order_by(AuditEvent.id.asc())
+                    .limit(100)
+                ).all()
+
+            if entries:
+                for row, actor_username, actor_full_name in entries:
+                    if await request.is_disconnected():
+                        return
+                    cursor = row.id
+                    payload = {
+                        "id": row.id,
+                        "actor_user_id": row.actor_user_id,
+                        "actor_username": actor_username,
+                        "actor_name": actor_full_name,
+                        "action": row.action,
+                        "entity_type": row.entity_type,
+                        "entity_id": row.entity_id,
+                        "field_name": row.field_name,
+                        "old_value": row.old_value,
+                        "new_value": row.new_value,
+                        "device_id": row.device_id,
+                        "ip_address": row.ip_address,
+                        "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
+                    }
+                    data = json.dumps(payload, ensure_ascii=False)
+                    yield f"id: {row.id}\nevent: staff-activity\ndata: {data}\n\n"
+            else:
+                yield ": keep-alive\n\n"
+
+            await asyncio.sleep(0.75)
+
+    return StreamingResponse(
+        generate_events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
