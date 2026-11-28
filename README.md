@@ -53,7 +53,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Cloud sync and local-to-cloud failover are not implemented. No completed Supabase or Cloudflare R2 integration is present. Encrypted local backup/restore exists; cloud backup, sync, recovery and failover require their own design and acceptance.
 - Google sign-in and phone OTP are intentionally excluded; account access remains username/password provisioned by the clinic administrator. Owner/clinic phone and email fields remain contact information only.
 - Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
-- PR #23 is still Draft: primary-administrator protections and temporary-password enforcement have not been merged. Latest workflow run #173 on the then-current PR head failed before exposing any job steps or retrievable logs; the actual CI cause is unconfirmed.
+- PR #23 is still Draft: primary-administrator protections and temporary-password enforcement have not been merged. Fixed the nullable-user and logout screen state, hardened migration 0013 for new and existing databases, and added migration regression tests. Latest exact-head run #179 failed before runner allocation (`runner_id=0`, no steps/logs); the reason must be checked in GitHub Actions job Annotations.
 - Duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
