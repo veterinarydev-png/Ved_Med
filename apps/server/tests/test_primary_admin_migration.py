@@ -131,3 +131,32 @@ def test_0013_migration_adds_policy_to_existing_0012_database_and_preserves_user
                 )
     finally:
         engine.dispose()
+
+
+def test_0013_migration_refuses_to_leave_existing_database_without_active_admin(
+    tmp_path, monkeypatch
+):
+    database_url = f"sqlite:///{tmp_path / 'no-admin.db'}"
+    monkeypatch.setattr(app_config, "DATABASE_URL", database_url)
+    cfg = _alembic_config(database_url)
+
+    command.upgrade(cfg, "0012_inventory_unit_conversions")
+    engine = create_engine(database_url)
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX IF EXISTS uq_users_single_primary_admin")
+            connection.exec_driver_sql("ALTER TABLE users DROP COLUMN must_change_password")
+            connection.exec_driver_sql("ALTER TABLE users DROP COLUMN is_primary_admin")
+            connection.execute(
+                text(
+                    "INSERT INTO users "
+                    "(username, full_name, password_hash, is_admin, is_active, created_at) "
+                    "VALUES ('disabled-admin', 'Disabled Admin', 'hash-disabled', TRUE, FALSE, :created_at)"
+                ),
+                {"created_at": datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()},
+            )
+
+        with pytest.raises(RuntimeError, match="no active administrator is available"):
+            command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()
