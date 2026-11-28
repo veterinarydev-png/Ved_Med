@@ -57,6 +57,7 @@ async function download(path: string): Promise<Blob> {
 export const api = {
   health: () => request<{status: string; service: string; version: string}>('/health/ready'),
   login: (username: string, password: string) => request<{access_token: string; user: User}>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password, device_id: deviceId() }) }),
+  changePassword: (body:{current_password:string;new_password:string}) => request<User>('/api/auth/change-password',{method:'POST',body:JSON.stringify(body)}),
   bootstrap: (body: {token:string; username:string; full_name:string; password:string}) => request<User>('/api/bootstrap', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => request<{ok: boolean}>('/api/auth/logout', { method: 'POST' }),
   me: () => request<User>('/api/auth/me'),
