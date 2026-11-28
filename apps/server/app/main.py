@@ -40,7 +40,7 @@ from .models import (
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
     BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryUnitConversionCreate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
-    InvoiceCreate, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
+    InvoiceCreate, ChangePasswordIn, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
@@ -528,7 +528,7 @@ def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_
         raise HTTPException(503, "Bootstrap token unavailable")
     if not secrets.compare_digest(payload.token, expected):
         raise HTTPException(403, "Invalid bootstrap token")
-    user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True)
+    user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True, is_primary_admin=True, must_change_password=False)
     db.add(user)
     db.flush()
     log_event(db, request, user, "BOOTSTRAP_ADMIN", "user", user.id, new_value={"username": user.username})
@@ -558,6 +558,36 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     log_event(db, request, user, "LOGIN", "session", session.id, new_value={"device_id": payload.device_id})
     db.commit()
     return {"access_token": token, "token_type": "bearer", "expires_at": session.expires_at, "user": UserOut.model_validate(user)}
+
+
+@app.post("/api/auth/change-password", response_model=UserOut)
+def change_password(
+    payload: ChangePasswordIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(user.password_hash, payload.current_password):
+        raise HTTPException(401, "Current password is incorrect")
+    if payload.current_password == payload.new_password:
+        raise HTTPException(422, "New password must be different from the current password")
+
+    was_required = user.must_change_password
+    current_session = request.state.session
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    db.query(AuthSession).filter(
+        AuthSession.user_id == user.id,
+        AuthSession.id != current_session.id,
+        AuthSession.revoked_at.is_(None),
+    ).update({"revoked_at": utcnow()})
+    log_event(
+        db, request, user, "PASSWORD_CHANGED", "user", user.id,
+        old_value={"must_change_password": was_required},
+        new_value={"must_change_password": False},
+    )
+    db.commit()
+    return user
 
 
 @app.post("/api/auth/logout")
@@ -591,17 +621,24 @@ def list_users(user: User = Depends(require_permission("users.view")), db: Sessi
 
 @app.post("/api/users", response_model=UserOut)
 def create_user(payload: UserCreate, request: Request, user: User = Depends(require_permission("users.create")), db: Session = Depends(get_db)):
+    if payload.is_admin and not user.is_primary_admin:
+        request.state.denied_permission = "users.manage"
+        raise HTTPException(403, "Only the primary administrator can create administrator accounts")
     if not user.is_admin:
         request.state.denied_permission = "users.manage"
         raise HTTPException(403, "Only an administrator can create staff accounts")
     if db.scalar(select(User).where(func.lower(User.username) == payload.username.lower())):
         raise HTTPException(409, "Username already exists")
-    created = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=payload.is_admin)
+    created = User(
+        username=payload.username.strip(), full_name=payload.full_name.strip(),
+        password_hash=hash_password(payload.password), is_admin=payload.is_admin,
+        must_change_password=True,
+    )
     db.add(created)
     db.flush()
     for key in DEFAULT_USER_VIEW_PERMISSIONS:
         db.add(UserPermission(user_id=created.id, permission_key=key, allowed=True))
-    log_event(db, request, user, "CREATE", "user", created.id, new_value={"username": created.username})
+    log_event(db, request, user, "CREATE", "user", created.id, new_value={"username": created.username, "is_admin": created.is_admin, "must_change_password": True})
     db.commit()
     return created
 
@@ -653,6 +690,10 @@ def disable_user(user_id: int, request: Request, user: User = Depends(require_pe
         raise HTTPException(404, "User not found")
     if target.id == user.id:
         raise HTTPException(400, "You cannot disable your own active account")
+    if target.is_primary_admin:
+        raise HTTPException(403, "The primary administrator account cannot be disabled")
+    if target.is_admin and not user.is_primary_admin:
+        raise HTTPException(403, "Only the primary administrator can disable another administrator")
     target.is_active = False
     db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
     log_event(db, request, user, "USER_DISABLED", "user", user_id, old_value=True, new_value=False)
@@ -670,9 +711,17 @@ def reset_user_password(user_id: int, payload: dict, request: Request, user: Use
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(404, "User not found")
+    if target.is_primary_admin:
+        raise HTTPException(403, "The primary administrator must change their own password")
+    if target.is_admin and not user.is_primary_admin:
+        raise HTTPException(403, "Only the primary administrator can reset another administrator's password")
     target.password_hash = hash_password(password)
+    target.must_change_password = True
     db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
-    log_event(db, request, user, "PASSWORD_RESET", "user", user_id)
+    log_event(
+        db, request, user, "PASSWORD_RESET", "user", user_id,
+        new_value={"must_change_password": True},
+    )
     db.commit()
     return {"ok": True, "sessions_revoked": True}
 
