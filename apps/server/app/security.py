@@ -69,6 +69,12 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account disabled")
     request.state.session = session
     request.state.user_id = user.id
+    allowed_password_setup_paths = {"/api/auth/me", "/api/auth/change-password", "/api/auth/logout"}
+    if user.must_change_password and request.url.path not in allowed_password_setup_paths:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You must change your temporary password before using the clinic system",
+        )
     return user
 
 
