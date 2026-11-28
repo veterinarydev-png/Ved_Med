@@ -594,7 +594,7 @@ def change_password(
     db: Session = Depends(get_db),
 ):
     if not verify_password(user.password_hash, payload.current_password):
-        raise HTTPException(401, "Current password is incorrect")
+        raise HTTPException(400, "Current password is incorrect")
     if payload.current_password == payload.new_password:
         raise HTTPException(422, "New password must be different from the current password")
 
