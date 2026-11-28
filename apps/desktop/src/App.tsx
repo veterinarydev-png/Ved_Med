@@ -116,6 +116,11 @@ export default function App() {
       setPermissionsReady(false);
       return () => { active = false; };
     }
+    if (user.must_change_password) {
+      setPermissions([]);
+      setPermissionsReady(false);
+      return () => { active = false; };
+    }
     if (user.is_admin) {
       setPermissions([]);
       setPermissionsReady(true);
