@@ -259,6 +259,25 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function submitPasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(''); setBusy(true);
+    const data = new FormData(event.currentTarget);
+    const newPassword = String(data.get('new_password'));
+    if (newPassword !== String(data.get('confirm_password'))) {
+      setError('كلمتا المرور الجديدتان غير متطابقتين.');
+      setBusy(false);
+      return;
+    }
+    try {
+      const updated = await api.changePassword({
+        current_password: String(data.get('current_password')),
+        new_password: newPassword,
+      });
+      setUser(updated);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
   async function refreshOwners() {
     setOwnersLoading(true); setError('');
     try { setOwners(await api.owners(query)); }
@@ -506,6 +525,19 @@ export default function App() {
   }
 
   if (loading) return <div className="loading-screen">جاري تحميل Vet med…</div>;
+  if (user?.must_change_password) return <main className="login-screen"><section className="login-card">
+    <div className="brand-mark">VM</div><p className="eyebrow">ACCOUNT SECURITY</p>
+    <h1>تغيير كلمة المرور</h1>
+    <p className="muted">هذه كلمة مرور مؤقتة. يجب تعيين كلمة مرور جديدة قبل استخدام النظام.</p>
+    {error && <ErrorNotice>{error}</ErrorNotice>}
+    <form onSubmit={submitPasswordChange} className="form-stack">
+      <label>كلمة المرور الحالية<input name="current_password" type="password" required autoComplete="current-password"/></label>
+      <label>كلمة المرور الجديدة<input name="new_password" type="password" required minLength={12} autoComplete="new-password"/></label>
+      <label>تأكيد كلمة المرور الجديدة<input name="confirm_password" type="password" required minLength={12} autoComplete="new-password"/></label>
+      <button className="primary full" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ كلمة المرور والمتابعة'}</button>
+    </form>
+    <button type="button" className="text-button" onClick={() => void logout()}>تسجيل الخروج</button>
+  </section></main>;
   if (!user) return <main className="login-screen"><section className="login-card">
     <div className="brand-mark">VM</div><p className="eyebrow">VETERINARY PRACTICE MANAGEMENT</p>
     <h1>Vet med</h1><p className="muted">سجل طبي متكامل لإدارة العيادة البيطرية</p>
@@ -540,7 +572,7 @@ export default function App() {
         {can('backups.view') && <button type="button" className={section === 'backups' ? 'nav active' : 'nav'} onClick={() => navigate('backups')}><span>▣</span> النسخ الاحتياطي</button>}
         {can('clinic.manage') && <button type="button" className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => navigate('settings')}><span>⚙</span> إعدادات العيادة</button>}
       </nav>
-      <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.full_name.slice(0,1)}</div><div className="user-info"><b>{user.full_name}</b><span>{user.is_admin ? 'مدير النظام' : 'مستخدم'}</span></div></div><button type="button" className="logout" onClick={logout}>تسجيل الخروج ↗</button></div>
+      <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.full_name.slice(0,1)}</div><div className="user-info"><b>{user.full_name}</b><span>{user.is_primary_admin ? 'المدير الرئيسي' : user.is_admin ? 'مدير النظام' : 'موظف'}</span></div></div><button type="button" className="logout" onClick={logout}>تسجيل الخروج ↗</button></div>
     </aside>
     {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="إغلاق القائمة" onClick={() => setMobileNavOpen(false)} />}
     <main className="main-area">
@@ -588,7 +620,7 @@ export default function App() {
           <ClinicalEntryPanel pet={selectedPet} visits={visits} report={medicalReport} permissions={permissions} isAdmin={user.is_admin} onChanged={async () => { if (user.is_admin || permissions.includes('reports.view')) { const report = await api.petMedicalReport(selectedPet.id); setMedicalReport(report); setVisits(report.visits || []); } else if (permissions.includes('visits.view')) { setVisits(await api.visits(selectedPet.id)); } setTimelineRefresh(v => v + 1); }}/>
           </> : <EmptyState label="اختر حيوانًا من القائمة لعرض تاريخه الطبي."/>}</section></div>}
         </>}
-        {section === 'users' && <><div className="page-heading"><div><p className="eyebrow">TEAM & PERMISSIONS</p><h1>المستخدمون والصلاحيات</h1><p className="muted">تحكم في كل صلاحية بصورة مستقلة لكل مستخدم.</p></div></div><UsersPage isAdmin={user.is_admin} canViewPermissions={user.is_admin || permissions.includes('permissions.view')}/></>}
+        {section === 'users' && <><div className="page-heading"><div><p className="eyebrow">TEAM & PERMISSIONS</p><h1>المستخدمون والصلاحيات</h1><p className="muted">تحكم في كل صلاحية بصورة مستقلة لكل مستخدم.</p></div></div><UsersPage isAdmin={user.is_admin} isPrimaryAdmin={user.is_primary_admin} canViewPermissions={user.is_admin || permissions.includes('permissions.view')}/></>}
         {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} canViewInventory={can('inventory.view')} clinicProfile={clinicProfile}/></>}
         {section === 'inventory' && <InventoryPage canCreate={can('inventory.create')} canManage={can('inventory.manage')} canPay={can('finance.create')} canViewFinance={can('finance.view')}/>}
         {section === 'backups' && <BackupPage canCreate={can('backups.create')} canVerify={can('backups.verify')}/>}
