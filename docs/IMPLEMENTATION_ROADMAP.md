@@ -10,13 +10,13 @@ This roadmap closes remaining gaps in small, independently tested phases. Do not
 - Publish production assets only from a matching version tag.
 - Keep owner/clinic phone and email fields as contact information.
 
-Acceptance: release-version consistency check, authentication-policy tests, backend suite, PostgreSQL 17 migration/append-only, concurrency, encrypted backup/restore, Linux frontend build, Windows NSIS install/launch/uninstall. Only then tag v0.4.21.
+PR #19 completed the source baseline and CI-gate work. PR #23 separately adds primary-admin protection and first-login password enforcement; it remains Draft pending a workflow run that visibly executes and passes all required checks. Keep the 0.4.21 production tag blocked until PR #23 is validated and every release gate passes.
 
 ## Phase 1 — Inventory units and package conversions
 
-**Status:** implemented on an unreleased feature branch; final acceptance/merge still pending.
+**Status: complete — merged in PR #21.**
 
-The active branch is `feat/inventory-package-units-0.4.21`. It introduces versioned conversion definitions, server-side receipt conversion, immutable batch snapshots, base-unit cost precision and a manager UI. Do not treat Phase 1 as complete until all CI and restore checks pass and the feature is merged.
+The merged implementation provides versioned conversion definitions, server-side receipt conversion, immutable batch snapshots, 8-decimal base-unit cost precision, cumulative supplier-return rounding and an Arabic manager UI. Migration 0012 preserves legacy batch meaning and costs.
 
 Design and implement:
 - A canonical base stock unit for every inventory item.
