@@ -167,6 +167,59 @@ export const api = {
   uploadAttachment: (petId:number, file:File, visitId?:number) => { const form = new FormData(); form.append('file',file); if (visitId) form.append('visit_id',String(visitId)); return request<{id:number;original_name:string;size_bytes:number;sha256:string}>(`/api/pets/${petId}/attachments`,{method:'POST',body:form}); },
   audit: () => request<Array<Record<string, unknown>>>('/api/audit/events?limit=100'),
   auditSince: (afterId:number) => request<Array<Record<string, unknown>>>(`/api/audit/events?after_id=${encodeURIComponent(String(afterId))}&limit=100`),
+  watchAudit: async (
+    afterId: number,
+    onEvent: (event: Record<string, unknown>) => void,
+    signal: AbortSignal,
+    onConnected?: () => void,
+  ) => {
+    const headers = new Headers({ Accept: 'text/event-stream' });
+    headers.set('X-Device-ID', deviceId());
+    const token = getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(
+      `${apiBase}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
+      { headers, signal },
+    );
+    if (response.status === 401) clearToken();
+    if (!response.ok) {
+      let message = `Activity stream failed (${response.status})`;
+      try {
+        const body = await response.json();
+        message = body.detail || message;
+      } catch { /* retain status */ }
+      throw new Error(message);
+    }
+    if (!response.body) throw new Error('Activity stream is not supported by this client');
+    onConnected?.();
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf('\n\n');
+        while (boundary >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const data = frame.split(/\r?\n/)
+            .filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).trim())
+            .join('\n');
+          if (data) {
+            try { onEvent(JSON.parse(data) as Record<string, unknown>); }
+            catch { /* ignore malformed frames and keep the stream alive */ }
+          }
+          boundary = buffer.indexOf('\n\n');
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
   verifyAudit: () => request<{valid:boolean;first_invalid_event_id:number|null}>('/api/audit/verify'),
   backups: () => request<BackupsSnapshot>('/api/backups'),
   createBackup: (passphrase:string) => request<{filename:string;size_bytes:number;sha256:string;modified_at:string}>('/api/backups',{method:'POST',body:JSON.stringify({passphrase})}),
