@@ -58,6 +58,7 @@ export default function App() {
   const [showVisitForm, setShowVisitForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showBootstrap, setShowBootstrap] = useState(false);
+  const [showPasswordChange, setShowPasswordChange] = useState(false);
   const [ownerPhotoUrl, setOwnerPhotoUrl] = useState<string | null>(null);
   const [ownerPhotoRefresh, setOwnerPhotoRefresh] = useState(0);
   const [petPhotoRefresh, setPetPhotoRefresh] = useState(0);
@@ -279,6 +280,8 @@ export default function App() {
         new_password: newPassword,
       });
       setUser(updated);
+      setShowPasswordChange(false);
+      setError('');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -530,10 +533,10 @@ export default function App() {
   }
 
   if (loading) return <div className="loading-screen">جاري تحميل Vet med…</div>;
-  if (user?.must_change_password) return <main className="login-screen"><section className="login-card">
+  if (user?.must_change_password || showPasswordChange) return <main className="login-screen"><section className="login-card">
     <div className="brand-mark">VM</div><p className="eyebrow">ACCOUNT SECURITY</p>
     <h1>تغيير كلمة المرور</h1>
-    <p className="muted">هذه كلمة مرور مؤقتة. يجب تعيين كلمة مرور جديدة قبل استخدام النظام.</p>
+    <p className="muted">{user.must_change_password ? 'هذه كلمة مرور مؤقتة. يجب تعيين كلمة مرور جديدة قبل استخدام النظام.' : 'أدخل كلمة مرورك الحالية ثم اختر كلمة مرور جديدة لا تقل عن 12 حرفًا.'}</p>
     {error && <ErrorNotice>{error}</ErrorNotice>}
     <form onSubmit={submitPasswordChange} className="form-stack">
       <label>كلمة المرور الحالية<input name="current_password" type="password" required autoComplete="current-password"/></label>
@@ -577,7 +580,7 @@ export default function App() {
         {can('backups.view') && <button type="button" className={section === 'backups' ? 'nav active' : 'nav'} onClick={() => navigate('backups')}><span>▣</span> النسخ الاحتياطي</button>}
         {can('clinic.manage') && <button type="button" className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => navigate('settings')}><span>⚙</span> إعدادات العيادة</button>}
       </nav>
-      <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.full_name.slice(0,1)}</div><div className="user-info"><b>{user.full_name}</b><span>{user.is_primary_admin ? 'المدير الرئيسي' : user.is_admin ? 'مدير النظام' : 'موظف'}</span></div></div><button type="button" className="logout" onClick={logout}>تسجيل الخروج ↗</button></div>
+      <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.full_name.slice(0,1)}</div><div className="user-info"><b>{user.full_name}</b><span>{user.is_primary_admin ? 'المدير الرئيسي' : user.is_admin ? 'مدير النظام' : 'موظف'}</span></div></div><button type="button" className="logout" onClick={() => { setError(''); setShowPasswordChange(true); }}>تغيير كلمة المرور</button><button type="button" className="logout" onClick={logout}>تسجيل الخروج ↗</button></div>
     </aside>
     {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="إغلاق القائمة" onClick={() => setMobileNavOpen(false)} />}
     <main className="main-area">
