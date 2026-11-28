@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, case, func, or_, select, text as sql_text
+from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
@@ -57,6 +57,32 @@ async def lifespan(application: FastAPI):
         raise RuntimeError("Production Vet med must use PostgreSQL; SQLite is single-process development only")
     if APP_ENV != "production":
         Base.metadata.create_all(bind=engine)
+
+        # Local-first databases may predate Alembic-managed deployments. create_all()
+        # does not add columns to existing tables, so evolve the users table safely
+        # before ORM queries start using the primary-admin/password-policy fields.
+        user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
+        with engine.begin() as connection:
+            if "is_primary_admin" not in user_columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE users ADD COLUMN is_primary_admin BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            if "must_change_password" not in user_columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            connection.exec_driver_sql(
+                "UPDATE users SET is_primary_admin = TRUE "
+                "WHERE id = ("
+                "SELECT id FROM users WHERE is_admin = TRUE AND is_active = TRUE "
+                "ORDER BY created_at ASC, id ASC LIMIT 1"
+                ") AND NOT EXISTS (SELECT 1 FROM users WHERE is_primary_admin = TRUE)"
+            )
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_single_primary_admin "
+                "ON users (is_primary_admin) WHERE is_primary_admin = TRUE"
+            )
+
         # Fail closed when a development database contains foreign-currency invoices.
         # Existing values are never relabeled as EGP without an audited FX conversion.
         with SessionLocal() as db:
@@ -666,6 +692,8 @@ def set_user_permissions(user_id: int, permissions: list[PermissionIn], request:
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(404, "User not found")
+    if target.is_admin:
+        raise HTTPException(400, "Administrator accounts have full access; individual permissions do not apply")
     before = {p.permission_key: p.allowed for p in target.permissions}
     for item in permissions:
         if item.permission_key not in PERMISSION_KEYS:
