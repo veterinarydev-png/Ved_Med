@@ -10,16 +10,16 @@
 - PR #19 — 0.4.21 source baseline, username/password-only administrator-provisioned authentication policy, dedicated Linux frontend gate and tag-only production publishing: merged.
 - PR #21 — versioned inventory package-unit conversions, immutable receipt/batch snapshots, base-unit cost precision and Arabic manager UI: merged into `main`.
 - PR #22 — administrator-only live staff-activity feed over Server-Sent Events, cursor-based reconnect and audit fallback coverage: merged into `main`. Exact-head workflow run #46113107617 passed all six jobs.
-- PR #23 — primary administrator protection and first-login temporary-password enforcement: open Draft, not merged. A nullable-user guard in the desktop password-change screen was fixed in commit `0281e99`. Workflow runs #170 and #171 report job failures but expose no execution steps or retrievable log archives; the cause is therefore unconfirmed. Do not merge until the workflow visibly executes and all required gates pass.
+- PR #23 — primary administrator protection and first-login temporary-password enforcement: open Draft, not merged. A nullable-user guard in the desktop password-change screen was fixed in commit `0281e99`. Workflow runs #170, #171 and latest run #173 report job failures without execution steps or retrievable log archives; the cause is unconfirmed. Do not merge until the workflow visibly executes and all required gates pass.
 - The latest published Windows installer remains `v0.4.20`; `0.4.21` is a source candidate, not a published release.
 
 ## Implemented product scope
 
 - Clinical records: owners, pets, visits, history, vitals, diagnoses, prescriptions, vaccinations, diagnostics, procedures, anesthesia/monitoring, hospitalization, follow-ups and attachments.
 - Identity/security: administrator-provisioned users, username/password authentication, Argon2id password hashing, expiring/revocable sessions, login throttling and granular API-enforced permissions.
-- Audit: hash-chained events and database protection against ordinary UPDATE/DELETE attempts on protected ledgers.
+- Audit: hash-chained events and database protection against ordinary UPDATE/DELETE attempts on protected ledgers; PR #22 adds a live administrator-only SSE activity feed with reconnect cursor and fallback audit coverage.
 - Finance: EGP invoices, discounts, partial payments, refunds, expenses, opening balance and append-only cashbook; supplier credit notes with partial/full settlement.
-- Inventory: SKU catalogue, supplier receipts, batches/lots/expiry, FEFO dispensing, adjustments, physical stocktake and supplier returns.
+- Inventory: SKU catalogue, supplier receipts, batches/lots/expiry, FEFO dispensing, adjustments, physical stocktake, supplier returns and merged package-to-base-unit conversions with immutable receipt snapshots.
 - Desktop: Arabic-first RTL Windows client; invoice draft catalogue picker; in-app preview for supported medical images and PDFs.
 - Backup: encrypted database + attachment backup, in-app list/create/verify; destructive restore remains an offline maintenance operation.
 
