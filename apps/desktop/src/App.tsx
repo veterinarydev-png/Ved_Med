@@ -46,6 +46,8 @@ export default function App() {
   attachmentPreviewContext.current = {petId:selectedPet?.id ?? null,userId:user?.id ?? null};
   const [reportLoading, setReportLoading] = useState(false);
   const [auditRows, setAuditRows] = useState<Array<Record<string, unknown>>>([]);
+  const [auditLoaded, setAuditLoaded] = useState(false);
+  const [auditLiveConnected, setAuditLiveConnected] = useState(false);
   const auditLastId = useRef(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditVerification, setAuditVerification] = useState<{valid:boolean;first_invalid_event_id:number|null}|null>(null);
@@ -156,40 +158,50 @@ export default function App() {
   }, [user, section, query, permissions, permissionsReady]);
 
   useEffect(() => {
-    if (!user?.is_admin || section !== 'audit') return;
+    if (!user?.is_admin || section !== 'audit' || !auditLoaded) {
+      setAuditLiveConnected(false);
+      return;
+    }
+    const controller = new AbortController();
     let active = true;
-    let timer: number | undefined;
+    let retryTimer: number | undefined;
 
-    const poll = async () => {
+    const connect = async () => {
       try {
-        const incoming = await api.auditSince(auditLastId.current);
-        if (active && incoming.length) {
-          const newestId = incoming.reduce(
-            (latest, row) => Math.max(latest, Number(row.id) || 0),
-            auditLastId.current,
-          );
-          auditLastId.current = newestId;
-          setAuditRows(current => {
-            const byId = new Map<string, Record<string, unknown>>();
-            for (const row of [...incoming, ...current]) byId.set(String(row.id), row);
-            return [...byId.values()]
-              .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
-              .slice(0, 200);
-          });
-        }
+        await api.watchAudit(
+          auditLastId.current,
+          row => {
+            if (!active) return;
+            const id = Number(row.id) || 0;
+            if (id <= auditLastId.current) return;
+            auditLastId.current = id;
+            setAuditRows(current => {
+              const byId = new Map<string, Record<string, unknown>>();
+              for (const item of [...current, row]) byId.set(String(item.id), item);
+              return [...byId.values()]
+                .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
+                .slice(0, 200);
+            });
+          },
+          controller.signal,
+          () => { if (active) setAuditLiveConnected(true); },
+        );
       } catch {
-        // Retry on the next cycle; the connection indicator is shown in the top bar.
-      } finally {
-        if (active) timer = window.setTimeout(() => { void poll(); }, 2000);
+        if (active && !controller.signal.aborted) setAuditLiveConnected(false);
+      }
+      if (active && !controller.signal.aborted) {
+        retryTimer = window.setTimeout(() => { void connect(); }, 1500);
       }
     };
 
-    timer = window.setTimeout(() => { void poll(); }, 2000);
+    void connect();
     return () => {
       active = false;
-      if (timer !== undefined) window.clearTimeout(timer);
+      controller.abort();
+      setAuditLiveConnected(false);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
-  }, [user?.id, user?.is_admin, section]);
+  }, [user?.id, user?.is_admin, section, auditLoaded]);
 
   const stats = useMemo(() => ({ owners: owners.length }), [owners]);
   const can = (key: string) => !!user?.is_admin || permissions.includes(key);
@@ -197,14 +209,21 @@ export default function App() {
   function navigate(target: Section) { setSection(target); setMobileNavOpen(false); }
 
   async function loadAudit() {
-    setAuditLoading(true); setError(''); setAuditVerification(null);
+    setAuditLoading(true); setAuditLoaded(false); setError(''); setAuditVerification(null);
     try {
       const rows = await api.audit();
       auditLastId.current = Math.max(
         auditLastId.current,
         ...rows.map(row => Number(row.id) || 0),
       );
-      setAuditRows(rows);
+      setAuditRows(current => {
+        const byId = new Map<string, Record<string, unknown>>();
+        for (const row of [...current, ...rows]) byId.set(String(row.id), row);
+        return [...byId.values()]
+          .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
+          .slice(0, 200);
+      });
+      setAuditLoaded(true);
     }
     catch (e) { setError((e as Error).message); }
     finally { setAuditLoading(false); }
@@ -576,7 +595,7 @@ export default function App() {
         {section === 'settings' && <><div className="page-heading"><div><p className="eyebrow">CLINIC CONFIGURATION</p><h1>إعدادات العيادة</h1><p className="muted">بيانات الهوية التي تظهر في التقارير والإيصالات.</p></div></div><ClinicSettingsPage onSaved={setClinicProfile}/></>}
         {section === 'audit' && <>
           <div className="page-heading">
-            <div><p className="eyebrow">SECURITY & TRACEABILITY</p><h1>سجل التدقيق</h1><p className="muted">{user.is_admin ? 'نشاط الموظفين يتحدث تلقائيًا كل ثانيتين أثناء فتح هذه الشاشة.' : 'أحداث الدخول والتغييرات المسجلة، مع فحص سلامة سلسلة التدقيق.'}</p></div>
+            <div><p className="eyebrow">SECURITY & TRACEABILITY</p><h1>سجل التدقيق</h1><p className="muted">{user.is_admin ? (auditLiveConnected ? 'اتصال مباشر: تظهر أنشطة الموظفين فور تسجيلها.' : 'جارٍ الاتصال بسجل نشاط الموظفين المباشر…') : 'أحداث الدخول والتغييرات المسجلة، مع فحص سلامة سلسلة التدقيق.'}</p></div>
             <div className="heading-actions">
               <button type="button" className="secondary" onClick={() => void loadAudit()} disabled={auditLoading}>{auditLoading ? 'جارٍ التحديث…' : 'تحديث السجل ↻'}</button>
               <button type="button" className="primary" onClick={() => void verifyAudit()} disabled={auditLoading}>{auditLoading ? 'جارٍ الفحص…' : 'التحقق من سلامة السجل'}</button>
@@ -586,7 +605,7 @@ export default function App() {
             {auditVerification.valid ? 'سلسلة التدقيق سليمة — لم يتم اكتشاف تعديل أو حذف غير موثق.' : `تحذير: فشل التحقق من سلسلة التدقيق. أول حدث غير سليم: #${auditVerification.first_invalid_event_id ?? 'غير محدد'}.`}
           </div>}
           <section className="panel">
-            <div className="panel-heading"><div><h2>{user.is_admin ? 'نشاط الموظفين المباشر' : 'الأحداث المسجلة'}</h2><p className="muted">{auditRows.length} حدثًا في آخر سجل محمّل{user.is_admin ? ' · تحديث تلقائي كل ثانيتين' : ''}</p></div></div>
+            <div className="panel-heading"><div><h2>{user.is_admin ? 'نشاط الموظفين المباشر' : 'الأحداث المسجلة'}</h2><p className="muted">{auditRows.length} حدثًا في آخر سجل محمّل{user.is_admin ? (auditLiveConnected ? ' · متصل مباشر' : ' · يعيد الاتصال…') : ''}</p></div></div>
             {auditLoading ? <div className="timeline-loading" role="status"><span className="loading-spinner"/> جاري تحميل سجل التدقيق…</div>
               : auditRows.length ? <div className="audit-list">{auditRows.map((row, i) => <div className="audit-row" key={String(row.id || i)}><div className="audit-icon">◷</div><div><b>{String(row.actor_name || row.actor_username || (row.actor_user_id ? `مستخدم #${String(row.actor_user_id)}` : 'النظام'))} · {String(row.action)} · {String(row.entity_type)} #{String(row.entity_id || '-')}</b><p>{String(row.field_name || 'حدث نظام')}</p>{(row.old_value !== null || row.new_value !== null) && <div className="audit-diff"><span>قديم: {formatAuditValue(row.old_value)}</span><span>جديد: {formatAuditValue(row.new_value)}</span></div>}<small>{new Date(String(row.occurred_at)).toLocaleString('ar-EG')} · {String(row.device_id)} · {String(row.ip_address)}</small></div></div>)}</div>
               : <div className="empty-state compact"><div className="empty-icon">◷</div><p>لا توجد أحداث تدقيق متاحة لهذا الحساب.</p></div>}
