@@ -214,6 +214,7 @@ def test_new_staff_must_change_temporary_password_before_clinic_access(client, a
     assert me.json()["must_change_password"] is True
     blocked = client.get("/api/owners", headers=headers)
     assert blocked.status_code == 403
+    assert client.get("/api/auth/me/permissions", headers=headers).status_code == 403
     assert "change your temporary password" in blocked.json()["detail"]
 
     changed = client.post(
