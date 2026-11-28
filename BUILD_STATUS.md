@@ -10,7 +10,7 @@
 - PR #19 — 0.4.21 source baseline, username/password-only administrator-provisioned authentication policy, dedicated Linux frontend gate and tag-only production publishing: merged.
 - PR #21 — versioned inventory package-unit conversions, immutable receipt/batch snapshots, base-unit cost precision and Arabic manager UI: merged into `main`.
 - PR #22 — administrator-only live staff-activity feed over Server-Sent Events, cursor-based reconnect and audit fallback coverage: merged into `main`. Exact-head workflow run #46113107617 passed all six jobs.
-- PR #23 — primary administrator protection and first-login temporary-password enforcement: open Draft, not merged. A nullable-user guard in the desktop password-change screen was fixed in commit `0281e99`. Workflow runs #170, #171 and latest run #173 report job failures without execution steps or retrievable log archives; the cause is unconfirmed. Do not merge until the workflow visibly executes and all required gates pass.
+- PR #23 — primary administrator protection and first-login temporary-password enforcement: open Draft, not merged. Fixed a nullable-user guard and logout state in the desktop password-change screen; hardened migration 0013 for both fresh installs and legacy 0012 databases; added migration regression tests. Latest exact-head run #179 failed before any runner was assigned (`runner_id=0`, no steps); the cause is outside executed workflow steps and remains unconfirmed. Do not merge until all required gates actually execute and pass.
 - The latest published Windows installer remains `v0.4.20`; `0.4.21` is a source candidate, not a published release.
 
 ## Implemented product scope
