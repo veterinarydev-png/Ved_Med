@@ -158,6 +158,40 @@ def test_audit_feed_returns_actor_identity_and_incremental_events(client, admin_
     )
 
 
+def test_admin_audit_stream_emits_staff_activity_as_server_sent_event(client, admin_headers, staff_headers):
+    import json
+
+    created = client.post(
+        "/api/owners",
+        headers=staff_headers,
+        json={"full_name": "Streaming Audit Owner", "phone": "+201022200003"},
+    )
+    assert created.status_code == 200, created.text
+    owner_id = str(created.json()["id"])
+
+    event = None
+    with client.stream(
+        "GET",
+        "/api/audit/stream?after_id=0",
+        headers=admin_headers,
+    ) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["cache-control"].startswith("no-cache")
+        for line in response.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            payload = json.loads(line.partition(":")[2].strip())
+            if payload.get("entity_type") == "owner" and payload.get("entity_id") == owner_id:
+                event = payload
+                break
+
+    assert event is not None
+    assert event["actor_username"] == "staff"
+    assert event["actor_name"] == "Clinic Staff"
+    assert event["action"] == "CREATE"
+
+
 def test_untracked_authenticated_api_actions_are_audited(client, admin_headers, staff_headers):
     response = client.get("/api/auth/me", headers=staff_headers)
     assert response.status_code == 200, response.text
