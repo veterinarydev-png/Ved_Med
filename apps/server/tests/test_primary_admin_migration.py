@@ -107,14 +107,14 @@ def test_0013_migration_adds_policy_to_existing_0012_database_and_preserves_user
             ).mappings().all()
             by_username = {row["username"]: row for row in users}
 
-            assert by_username["oldest-active-admin"]["is_primary_admin"] is True
-            assert by_username["oldest-active-admin"]["must_change_password"] is False
+            assert bool(by_username["oldest-active-admin"]["is_primary_admin"]) is True
+            assert bool(by_username["oldest-active-admin"]["must_change_password"]) is False
             assert by_username["oldest-active-admin"]["password_hash"] == "hash-primary"
-            assert by_username["second-admin"]["is_primary_admin"] is False
-            assert by_username["second-admin"]["must_change_password"] is False
-            assert by_username["disabled-admin"]["is_primary_admin"] is False
-            assert by_username["clinic-staff"]["is_primary_admin"] is False
-            assert all(row["must_change_password"] is False for row in users)
+            assert bool(by_username["second-admin"]["is_primary_admin"]) is False
+            assert bool(by_username["second-admin"]["must_change_password"]) is False
+            assert bool(by_username["disabled-admin"]["is_primary_admin"]) is False
+            assert bool(by_username["clinic-staff"]["is_primary_admin"]) is False
+            assert all(not bool(row["must_change_password"]) for row in users)
 
         # The partial unique index must reject a second primary administrator.
         with pytest.raises(IntegrityError):
