@@ -529,7 +529,7 @@ export default function App() {
 
   async function logout() {
     try { await api.logout(); } catch { /* the local token is cleared regardless */ }
-    clearToken(); setUser(null); setSelectedOwner(null); setSelectedPet(null);
+    clearToken(); setUser(null); setShowPasswordChange(false); setError(''); setSelectedOwner(null); setSelectedPet(null);
   }
 
   if (loading) return <div className="loading-screen">جاري تحميل Vet med…</div>;
