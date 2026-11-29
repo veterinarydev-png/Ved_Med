@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: vetmed-cloud-test
+    runtime: python
+    plan: free
+    region: frankfurt
+    rootDir: apps/server
+    buildCommand: pip install -r requirements.txt
+    startCommand: python scripts/adopt_supabase_schema.py --stamp-current && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health/ready
+    maxShutdownDelaySeconds: 60
+    autoDeployTrigger: off
+    envVars:
+      - key: VETMED_ENV
+        value: production
+      - key: VETMED_STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_URL
+        value: https://wlfvsjwdupgijmgernye.supabase.co
+      - key: VETMED_STORAGE_TIMEOUT_SECONDS
+        value: "20"
+      - key: VETMED_DATABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: VETMED_BOOTSTRAP_TOKEN
+        sync: false
