@@ -3232,7 +3232,7 @@ def delete_user_photo(user_id: int, request: Request, user: User = Depends(requi
               old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
     db.delete(photo)
     db.commit()
-    _delete_file_object(USER_PROFILE_PHOTOS_BUCKET, stored)
+    _best_effort_delete_file_object(USER_PROFILE_PHOTOS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3315,7 +3315,7 @@ def _delete_entity_profile_photo(*, photo: ProfilePhoto, entity_type: str, entit
               old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
     db.delete(photo)
     db.commit()
-    _delete_file_object(PROFILE_PHOTOS_BUCKET, stored)
+    _best_effort_delete_file_object(PROFILE_PHOTOS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3406,7 +3406,7 @@ def delete_attachment(attachment_id: int, request: Request, user: User = Depends
     log_event(db, request, user, "DELETE_ATTACHMENT", "attachment", row.id, old_value=old_value)
     db.delete(row)
     db.commit()
-    _delete_file_object(ATTACHMENTS_BUCKET, stored)
+    _best_effort_delete_file_object(ATTACHMENTS_BUCKET, stored)
     return {"ok": True}
 
 
