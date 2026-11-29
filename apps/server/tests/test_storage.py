@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import json
+from io import BytesIO
+from pathlib import Path
+from urllib.error import HTTPError
+
+import pytest
+
+from app.storage import (
+    ATTACHMENTS_BUCKET,
+    REQUIRED_BUCKETS,
+    LocalFileStorage,
+    StorageError,
+    StorageObjectNotFound,
+    SupabaseStorage,
+    create_storage_backend,
+)
+
+
+def test_local_storage_round_trip_and_safe_names(tmp_path):
+    storage = LocalFileStorage(tmp_path / "uploads")
+    content = b"private clinic attachment"
+
+    storage.put(ATTACHMENTS_BUCKET, "record-123.pdf", content, "application/pdf")
+    assert storage.get(ATTACHMENTS_BUCKET, "record-123.pdf") == content
+    storage.check_health()
+    storage.delete(ATTACHMENTS_BUCKET, "record-123.pdf")
+    with pytest.raises(StorageObjectNotFound):
+        storage.get(ATTACHMENTS_BUCKET, "record-123.pdf")
+
+    with pytest.raises(ValueError):
+        storage.put(ATTACHMENTS_BUCKET, "../outside.pdf", content, "application/pdf")
+
+
+def test_storage_factory_defaults_to_local_and_rejects_missing_cloud_secrets(tmp_path):
+    local = create_storage_backend(data_dir=tmp_path, environ={})
+    assert local.backend_name == "local"
+
+    with pytest.raises(StorageError):
+        create_storage_backend(
+            data_dir=tmp_path,
+            environ={"VETMED_STORAGE_BACKEND": "supabase", "SUPABASE_URL": "https://example.supabase.co"},
+        )
+
+
+def test_supabase_storage_uses_private_service_headers_and_bucket_allowlist(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, payload=b""):
+            self.payload = payload
+
+        def read(self):
+            return self.payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def fake_urlopen(request, timeout):
+        calls.append((request, timeout))
+        if request.full_url.endswith("/storage/v1/bucket"):
+            payload = json.dumps([{"name": name} for name in REQUIRED_BUCKETS]).encode()
+        elif request.method == "GET":
+            payload = b"stored-object"
+        else:
+            payload = b'{"ok":true}'
+        return FakeResponse(payload)
+
+    monkeypatch.setattr("app.storage.urlopen", fake_urlopen)
+    storage = SupabaseStorage("https://project.supabase.co", "server-only-secret", timeout=9)
+    storage.check_health()
+    storage.put(ATTACHMENTS_BUCKET, "123.pdf", b"document", "application/pdf")
+    assert storage.get(ATTACHMENTS_BUCKET, "123.pdf") == b"stored-object"
+    storage.delete(ATTACHMENTS_BUCKET, "123.pdf")
+
+    assert [call[0].method for call in calls] == ["GET", "POST", "GET", "DELETE"]
+    for request, timeout in calls:
+        assert request.get_header("Apikey") == "server-only-secret"
+        assert request.get_header("Authorization") == "Bearer server-only-secret"
+        assert timeout == 9
+
+    with pytest.raises(ValueError):
+        storage.put("public", "bad.txt", b"x", "text/plain")
+
+
+def test_supabase_storage_maps_not_found_without_leaking_provider_body(monkeypatch):
+    def missing(request, timeout):
+        raise HTTPError(request.full_url, 404, "Not Found", {}, BytesIO(b"secret provider detail"))
+
+    monkeypatch.setattr("app.storage.urlopen", missing)
+    storage = SupabaseStorage("https://project.supabase.co", "server-only-secret")
+    with pytest.raises(StorageObjectNotFound) as error:
+        storage.get(ATTACHMENTS_BUCKET, "missing.pdf")
+    assert "secret provider detail" not in str(error.value)
