@@ -2,18 +2,31 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.getenv("VETMED_DATA_DIR", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 def normalize_database_url(value: str) -> str:
-    """Select the installed psycopg 3 driver for PostgreSQL URLs."""
+    """Select psycopg 3 and require TLS for Supabase PostgreSQL endpoints."""
     if value.startswith("postgres://"):
-        return "postgresql+psycopg://" + value[len("postgres://"):]
-    if value.startswith("postgresql://"):
-        return "postgresql+psycopg://" + value[len("postgresql://"):]
-    return value
+        value = "postgresql+psycopg://" + value[len("postgres://"):]
+    elif value.startswith("postgresql://"):
+        value = "postgresql+psycopg://" + value[len("postgresql://"):]
+
+    parsed = urlsplit(value)
+    host = (parsed.hostname or "").lower()
+    is_supabase = host.endswith(".supabase.co") or host.endswith(".pooler.supabase.com")
+    if not is_supabase:
+        return value
+
+    query = parse_qsl(parsed.query, keep_blank_values=True)
+    ssl_modes = [item.lower() for key, item in query if key.lower() == "sslmode"]
+    if not ssl_modes or ssl_modes[-1] not in {"require", "verify-ca", "verify-full"}:
+        query = [(key, item) for key, item in query if key.lower() != "sslmode"]
+        query.append(("sslmode", "require"))
+    return urlunsplit(parsed._replace(query=urlencode(query)))
 
 
 DATABASE_URL = normalize_database_url(
