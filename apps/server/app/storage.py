@@ -14,11 +14,24 @@ from .config import DATA_DIR
 ATTACHMENTS_BUCKET = "medical-attachments"
 PROFILE_PHOTOS_BUCKET = "profile-photos"
 USER_PROFILE_PHOTOS_BUCKET = "user-profile-photos"
-REQUIRED_BUCKETS = frozenset({
-    ATTACHMENTS_BUCKET,
-    PROFILE_PHOTOS_BUCKET,
-    USER_PROFILE_PHOTOS_BUCKET,
-})
+BUCKET_CONFIGURATION = {
+    ATTACHMENTS_BUCKET: {
+        "file_size_limit": 25 * 1024 * 1024,
+        "allowed_mime_types": frozenset({
+            "application/pdf", "image/jpeg", "image/png", "image/webp",
+            "text/plain", "text/csv",
+        }),
+    },
+    PROFILE_PHOTOS_BUCKET: {
+        "file_size_limit": 5 * 1024 * 1024,
+        "allowed_mime_types": frozenset({"image/jpeg", "image/png", "image/webp"}),
+    },
+    USER_PROFILE_PHOTOS_BUCKET: {
+        "file_size_limit": 5 * 1024 * 1024,
+        "allowed_mime_types": frozenset({"image/jpeg", "image/png", "image/webp"}),
+    },
+}
+REQUIRED_BUCKETS = frozenset(BUCKET_CONFIGURATION)
 
 
 class StorageError(RuntimeError):
@@ -148,12 +161,27 @@ class SupabaseStorage:
         payload = self._request("GET", "/storage/v1/bucket")
         try:
             buckets = json.loads(payload.decode("utf-8"))
-            available = {item.get("name") for item in buckets if isinstance(item, dict)}
+            if not isinstance(buckets, list):
+                raise TypeError("bucket response must be a list")
+            available = {
+                item.get("name"): item
+                for item in buckets
+                if isinstance(item, dict) and isinstance(item.get("name"), str)
+            }
         except (UnicodeDecodeError, json.JSONDecodeError, TypeError, AttributeError):
             raise StorageError("Supabase Storage returned an invalid bucket list") from None
-        missing = REQUIRED_BUCKETS - available
-        if missing:
-            raise StorageError("One or more required VetMed storage buckets are missing")
+
+        for bucket_name, expected in BUCKET_CONFIGURATION.items():
+            actual = available.get(bucket_name)
+            if actual is None:
+                raise StorageError("One or more required VetMed storage buckets are missing")
+            if actual.get("public") is not False:
+                raise StorageError("A required VetMed storage bucket is not private")
+            if actual.get("file_size_limit") != expected["file_size_limit"]:
+                raise StorageError("A required VetMed storage bucket has an incorrect file-size limit")
+            mime_types = actual.get("allowed_mime_types")
+            if not isinstance(mime_types, list) or set(mime_types) != expected["allowed_mime_types"]:
+                raise StorageError("A required VetMed storage bucket has an incorrect MIME allowlist")
 
 
 def create_storage_backend(
