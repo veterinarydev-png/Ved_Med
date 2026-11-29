@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Mapping
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+from .config import DATA_DIR
+
+ATTACHMENTS_BUCKET = "medical-attachments"
+PROFILE_PHOTOS_BUCKET = "profile-photos"
+USER_PROFILE_PHOTOS_BUCKET = "user-profile-photos"
+REQUIRED_BUCKETS = frozenset({
+    ATTACHMENTS_BUCKET,
+    PROFILE_PHOTOS_BUCKET,
+    USER_PROFILE_PHOTOS_BUCKET,
+})
+
+
+class StorageError(RuntimeError):
+    """A storage operation failed without exposing provider credentials."""
+
+
+class StorageObjectNotFound(StorageError):
+    """A requested storage object does not exist."""
+
+
+def _validate_object_name(name: str) -> str:
+    if not name or name in {".", ".."} or Path(name).name != name or "\x00" in name:
+        raise ValueError("Invalid storage object name")
+    return name
+
+
+class LocalFileStorage:
+    """Local file storage used by the clinic LAN installation."""
+
+    backend_name = "local"
+    is_local = True
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def _path(self, object_name: str) -> Path:
+        name = _validate_object_name(object_name)
+        self.root.mkdir(parents=True, exist_ok=True)
+        root = self.root.resolve()
+        target = (self.root / name).resolve()
+        if target.parent != root:
+            raise ValueError("Invalid storage object path")
+        return target
+
+    def put(self, bucket: str, object_name: str, content: bytes, content_type: str) -> None:
+        target = self._path(object_name)
+        with target.open("xb") as destination:
+            destination.write(content)
+
+    def get(self, bucket: str, object_name: str) -> bytes:
+        target = self._path(object_name)
+        try:
+            return target.read_bytes()
+        except FileNotFoundError as exc:
+            raise StorageObjectNotFound("Stored file not found") from exc
+
+    def delete(self, bucket: str, object_name: str) -> None:
+        self._path(object_name).unlink(missing_ok=True)
+
+    def check_health(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix=".vetmed-storage-check-", dir=self.root, delete=True):
+            pass
+
+
+class SupabaseStorage:
+    """Private Supabase Storage access from the trusted FastAPI server only."""
+
+    backend_name = "supabase"
+    is_local = False
+
+    def __init__(self, project_url: str, service_role_key: str, timeout: float = 20.0):
+        self.project_url = project_url.rstrip("/")
+        self.service_role_key = service_role_key
+        self.timeout = timeout
+
+    def _request(self, method: str, path: str, *, body: bytes | None = None,
+                 content_type: str | None = None, extra_headers: Mapping[str, str] | None = None) -> bytes:
+        headers = {
+            "apikey": self.service_role_key,
+            "Authorization": f"Bearer {self.service_role_key}",
+        }
+        if content_type:
+            headers["Content-Type"] = content_type
+        if extra_headers:
+            headers.update(extra_headers)
+        request = Request(
+            f"{self.project_url}{path}",
+            data=body,
+            headers=headers,
+            method=method,
+        )
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                return response.read()
+        except HTTPError as exc:
+            if exc.code == 404:
+                raise StorageObjectNotFound("Stored object not found") from None
+            raise StorageError(f"Supabase Storage request failed with HTTP {exc.code}") from None
+        except (URLError, TimeoutError, OSError) as exc:
+            raise StorageError("Supabase Storage is temporarily unavailable") from None
+
+    @staticmethod
+    def _object_path(bucket: str, object_name: str) -> str:
+        if bucket not in REQUIRED_BUCKETS:
+            raise ValueError("Unknown VetMed storage bucket")
+        return f"/storage/v1/object/{quote(bucket, safe='')}/{quote(_validate_object_name(object_name), safe='')}"
+
+    def put(self, bucket: str, object_name: str, content: bytes, content_type: str) -> None:
+        self._request(
+            "POST",
+            self._object_path(bucket, object_name),
+            body=content,
+            content_type=content_type or "application/octet-stream",
+            extra_headers={"x-upsert": "false"},
+        )
+
+    def get(self, bucket: str, object_name: str) -> bytes:
+        path = self._object_path(bucket, object_name)
+        return self._request(
+            "GET",
+            path.replace("/storage/v1/object/", "/storage/v1/object/authenticated/", 1),
+        )
+
+    def delete(self, bucket: str, object_name: str) -> None:
+        if bucket not in REQUIRED_BUCKETS:
+            raise ValueError("Unknown VetMed storage bucket")
+        name = _validate_object_name(object_name)
+        self._request(
+            "DELETE",
+            f"/storage/v1/object/{quote(bucket, safe='')}",
+            body=json.dumps({"prefixes": [name]}).encode("utf-8"),
+            content_type="application/json",
+        )
+
+    def check_health(self) -> None:
+        payload = self._request("GET", "/storage/v1/bucket")
+        try:
+            buckets = json.loads(payload.decode("utf-8"))
+            available = {item.get("name") for item in buckets if isinstance(item, dict)}
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, AttributeError):
+            raise StorageError("Supabase Storage returned an invalid bucket list") from None
+        missing = REQUIRED_BUCKETS - available
+        if missing:
+            raise StorageError("One or more required VetMed storage buckets are missing")
+
+
+def create_storage_backend(
+    *,
+    data_dir: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+):
+    settings = os.environ if environ is None else environ
+    backend = settings.get("VETMED_STORAGE_BACKEND", "local").strip().lower()
+    if backend == "local":
+        root = (Path(data_dir) if data_dir is not None else DATA_DIR) / "uploads"
+        return LocalFileStorage(root)
+    if backend == "supabase":
+        project_url = settings.get("SUPABASE_URL", "").strip()
+        service_role_key = settings.get("SUPABASE_SERVICE_ROLE_KEY", "")
+        if not project_url or not service_role_key:
+            raise StorageError(
+                "Supabase Storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY"
+            )
+        try:
+            timeout = float(settings.get("VETMED_STORAGE_TIMEOUT_SECONDS", "20"))
+        except (TypeError, ValueError):
+            raise StorageError("VETMED_STORAGE_TIMEOUT_SECONDS must be a number") from None
+        if not 1 <= timeout <= 60:
+            raise StorageError("VETMED_STORAGE_TIMEOUT_SECONDS must be between 1 and 60")
+        return SupabaseStorage(project_url, service_role_key, timeout)
+    raise StorageError("VETMED_STORAGE_BACKEND must be either 'local' or 'supabase'")
+
+
+_storage_backend = None
+
+
+def get_storage_backend():
+    global _storage_backend
+    if _storage_backend is None:
+        _storage_backend = create_storage_backend()
+    return _storage_backend
+
+
+def reset_storage_backend() -> None:
+    """Reset the cached backend; intended for isolated tests and configuration reloads."""
+    global _storage_backend
+    _storage_backend = None
