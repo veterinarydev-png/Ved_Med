@@ -63,7 +63,21 @@ def test_supabase_storage_uses_private_service_headers_and_bucket_allowlist(monk
     def fake_urlopen(request, timeout):
         calls.append((request, timeout))
         if request.full_url.endswith("/storage/v1/bucket"):
-            payload = json.dumps([{"name": name} for name in REQUIRED_BUCKETS]).encode()
+            payload = json.dumps([
+                {
+                    "name": name,
+                    "public": False,
+                    "file_size_limit": (
+                        25 * 1024 * 1024 if name == ATTACHMENTS_BUCKET else 5 * 1024 * 1024
+                    ),
+                    "allowed_mime_types": sorted(
+                        {"application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain", "text/csv"}
+                        if name == ATTACHMENTS_BUCKET
+                        else {"image/jpeg", "image/png", "image/webp"}
+                    ),
+                }
+                for name in REQUIRED_BUCKETS
+            ]).encode()
         elif request.method == "GET":
             payload = b"stored-object"
         else:
@@ -96,3 +110,49 @@ def test_supabase_storage_maps_not_found_without_leaking_provider_body(monkeypat
     with pytest.raises(StorageObjectNotFound) as error:
         storage.get(ATTACHMENTS_BUCKET, "missing.pdf")
     assert "secret provider detail" not in str(error.value)
+
+@pytest.mark.parametrize("bad_setting", ["public", "size", "mime"])
+def test_supabase_storage_health_rejects_unsafe_bucket_configuration(monkeypatch, bad_setting):
+    buckets = [
+        {
+            "name": ATTACHMENTS_BUCKET,
+            "public": False,
+            "file_size_limit": 25 * 1024 * 1024,
+            "allowed_mime_types": [
+                "application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain", "text/csv"
+            ],
+        },
+        {
+            "name": "profile-photos",
+            "public": False,
+            "file_size_limit": 5 * 1024 * 1024,
+            "allowed_mime_types": ["image/jpeg", "image/png", "image/webp"],
+        },
+        {
+            "name": "user-profile-photos",
+            "public": False,
+            "file_size_limit": 5 * 1024 * 1024,
+            "allowed_mime_types": ["image/jpeg", "image/png", "image/webp"],
+        },
+    ]
+    target = next(item for item in buckets if item["name"] == ATTACHMENTS_BUCKET)
+    if bad_setting == "public":
+        target["public"] = True
+    elif bad_setting == "size":
+        target["file_size_limit"] = 50 * 1024 * 1024
+    else:
+        target["allowed_mime_types"].append("application/octet-stream")
+
+    class FakeResponse:
+        def read(self):
+            return json.dumps(buckets).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr("app.storage.urlopen", lambda request, timeout: FakeResponse())
+    storage = SupabaseStorage("https://project.supabase.co", "server-only-secret")
+    with pytest.raises(StorageError):
+        storage.check_health()
+
