@@ -41,7 +41,7 @@ Required tests: single/multi-line invoices, mixed manual/catalogue lines, concur
 
 ## Phase 3 — Cloud backup and cloud continuity design
 
-Supabase and Cloudflare R2 are not currently implemented as a completed integration. Design separately:
+Cloud foundation is partially prepared on `feat/cloud-storage-and-bootstrap`, but is not merged or validated: the Supabase project schema/private buckets exist, and the branch includes a server-side Storage adapter, bucket security checks, guarded Cloud bootstrap and a schema-adoption validator. No Render FastAPI service or end-to-end test exists yet. Continue in this order:
 - Encrypted off-site backup/restore first, including key ownership, retention, integrity manifests and deletion policy.
 - Then, only if required, record-level synchronization with conflict/version handling and audit preservation.
 - Define what “switch to cloud” means operationally. A storage bucket alone is not a live failover database.
