@@ -11,6 +11,7 @@
 - PR #21 — versioned inventory package-unit conversions, immutable receipt/batch snapshots, base-unit cost precision and Arabic manager UI: merged into `main`.
 - PR #22 — administrator-only live staff-activity feed over Server-Sent Events, cursor-based reconnect and audit fallback coverage: merged into `main`. Exact-head workflow run #46113107617 passed all six jobs.
 - PR #23 — primary administrator protection and first-login temporary-password enforcement: open Draft, not merged. Fixed a nullable-user guard and logout state in the desktop password-change screen; hardened migration 0013 for both fresh installs and legacy 0012 databases; added migration regression tests. Latest exact-head run #179 failed before any runner was assigned (`runner_id=0`, no steps); the cause is outside executed workflow steps and remains unconfirmed. Do not merge until all required gates actually execute and pass.
+- Cloud foundation — Supabase project is active with 37/37 public tables protected by RLS and direct-API deny policies, 16 required append-only/immutability trigger events, three private Storage buckets and no clinic records. The `feat/cloud-storage-and-bootstrap` branch adds a server-side Storage adapter, hardened bucket checks, psycopg 3 URL normalization, guarded first-admin Cloud bootstrap and a read-only schema-adoption check. These changes remain unmerged and untested; Render has no service yet. Cloud backup is intentionally blocked; cloud sync and failover are not implemented.
 - The latest published Windows installer remains `v0.4.20`; `0.4.21` is a source candidate, not a published release.
 
 ## Implemented product scope
@@ -36,7 +37,7 @@ PR #21 is merged into `main`. The implementation includes versioned package-to-b
 ## Remaining product work — tracked in implementation order
 
 1. Invoice-to-inventory posting: persist catalogue item IDs, post stock movements atomically, prevent overselling and duplicate posts, and handle voids/refunds with compensating movements.
-2. Encrypted off-site backup using Cloudflare R2 or an equivalent object store, followed by separately designed record synchronization and tested cloud failover. No completed Supabase/R2 integration or live failover currently exists.
+2. Complete the Cloud foundation on `feat/cloud-storage-and-bootstrap`: review and validate the Supabase Storage adapter and schema adoption, connect and test the FastAPI service on Render, then implement encrypted backup/restore of both PostgreSQL data and private Storage objects. Only after recovery is proven should record synchronization, conflict handling and Local↔Cloud failover be designed and tested. No live Cloud API, Cloud backup, sync or failover is currently accepted.
 3. Duplicate owner/pet merge with reviewed reassignment and immutable audit history.
 4. Consent and emergency workflows.
 5. Species-specific clinical decision support with veterinarian-reviewed guardrails.
