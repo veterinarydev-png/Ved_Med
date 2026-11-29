@@ -20,6 +20,11 @@ else:
 SESSION_TTL_HOURS = int(os.getenv("VETMED_SESSION_TTL_HOURS", "12"))
 BOOTSTRAP_TOKEN_FILE = Path(os.getenv("VETMED_BOOTSTRAP_TOKEN_FILE", DATA_DIR / "bootstrap.token"))
 BOOTSTRAP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+# Optional one-time bootstrap secret for remote cloud deployments. Keep it in the
+# hosting provider's secret store; never commit it to the repository.
+BOOTSTRAP_TOKEN = os.getenv("VETMED_BOOTSTRAP_TOKEN", "")
+if BOOTSTRAP_TOKEN and len(BOOTSTRAP_TOKEN) < 32:
+    raise RuntimeError("VETMED_BOOTSTRAP_TOKEN must be at least 32 characters")
 APP_ENV = os.getenv("VETMED_ENV", "development")
 CLINIC_NAME = os.getenv("VETMED_CLINIC_NAME", "Vet med Veterinary Clinic")
 # Financial records are fixed to Egyptian Pound in this edition.
