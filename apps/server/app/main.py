@@ -26,7 +26,7 @@ from .database import SessionLocal
 from .audit import append_audit, verify_audit_chain
 from .backup_tool import create_backup as create_encrypted_backup, decrypt_backup, sha256 as backup_sha256
 from .config import (
-    APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
+    APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
     DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
 )
 from .database import Base, engine, get_db
@@ -135,7 +135,7 @@ async def lifespan(application: FastAPI):
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS stock_movements_no_delete BEFORE DELETE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS inventory_dispenses_no_update BEFORE UPDATE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS inventory_dispenses_no_delete BEFORE DELETE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
-    if not BOOTSTRAP_TOKEN_FILE.exists():
+    if not BOOTSTRAP_TOKEN and not BOOTSTRAP_TOKEN_FILE.exists():
         token = secrets.token_urlsafe(36)
         BOOTSTRAP_TOKEN_FILE.write_text(token, encoding="utf-8")
         try:
@@ -540,18 +540,23 @@ def update_clinic_info(
 @app.post("/api/bootstrap", response_model=UserOut)
 def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_db)):
     host = request.client.host if request.client else ""
-    if host not in {"127.0.0.1", "::1", "testclient"}:
-        raise HTTPException(403, "Bootstrap is restricted to loopback")
-    # Serialize the one-time bootstrap check on PostgreSQL so two local setup
-    # attempts cannot race and create two initial administrators.
+    is_loopback = host in {"127.0.0.1", "::1", "testclient"}
+    remote_bootstrap_enabled = APP_ENV == "production" and bool(BOOTSTRAP_TOKEN)
+    if not is_loopback and not remote_bootstrap_enabled:
+        raise HTTPException(403, "Bootstrap is restricted to loopback unless a production bootstrap secret is configured")
+    # Serialize the one-time bootstrap check on PostgreSQL so two setup attempts
+    # cannot race and create two initial administrators, including in cloud mode.
     if db.get_bind().dialect.name == "postgresql":
         db.execute(sql_text("SELECT pg_advisory_xact_lock(812734892)"))
     if db.scalar(select(func.count()).select_from(User)):
         raise HTTPException(409, "Initial administrator already exists")
-    try:
-        expected = BOOTSTRAP_TOKEN_FILE.read_text(encoding="utf-8").strip()
-    except OSError:
-        raise HTTPException(503, "Bootstrap token unavailable")
+    if BOOTSTRAP_TOKEN:
+        expected = BOOTSTRAP_TOKEN
+    else:
+        try:
+            expected = BOOTSTRAP_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            raise HTTPException(503, "Bootstrap token unavailable")
     if not secrets.compare_digest(payload.token, expected):
         raise HTTPException(403, "Invalid bootstrap token")
     user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True, is_primary_admin=True, must_change_password=False)
@@ -559,8 +564,11 @@ def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_
     db.flush()
     log_event(db, request, user, "BOOTSTRAP_ADMIN", "user", user.id, new_value={"username": user.username})
     db.commit()
-    # Delete the token only after the administrator transaction has committed.
-    BOOTSTRAP_TOKEN_FILE.unlink(missing_ok=True)
+    # File-backed local tokens are removed only after the administrator transaction
+    # commits. A cloud environment token cannot be erased from process env, but the
+    # database's one-time-user guard makes every later bootstrap attempt fail.
+    if not BOOTSTRAP_TOKEN:
+        BOOTSTRAP_TOKEN_FILE.unlink(missing_ok=True)
     return user
 
 
