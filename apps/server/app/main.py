@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text
 from sqlalchemy.exc import IntegrityError
@@ -349,7 +350,23 @@ def readiness():
 _BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\.vmbak\Z")
 
 
+def _cloud_backup_is_supported() -> bool:
+    """Current encrypted backup format includes the local files directory only."""
+    try:
+        return get_storage_backend().is_local
+    except StorageError:
+        return False
+
+
 def _require_backup_storage(*, require_write: bool = True) -> None:
+    # The current VMBK backup format packages DATA_DIR files alongside the DB.
+    # It does not export Supabase Storage objects, so Cloud backup must fail closed
+    # until the cloud backup/restore bundle is implemented and independently verified.
+    if not _cloud_backup_is_supported():
+        raise HTTPException(
+            503,
+            "Cloud backups are temporarily disabled until database and private Storage objects are backed up together",
+        )
     # Never fall back to the application data disk when an external target is
     # missing. A disconnected USB target must fail closed rather than silently
     # creating a second copy on the same system disk.
@@ -372,7 +389,8 @@ def _require_backup_storage(*, require_write: bool = True) -> None:
 
 @app.get("/api/backups")
 def list_backups(user: User = Depends(require_permission("backups.view"))):
-    configured = BACKUP_DIR_CONFIGURED
+    backup_supported = _cloud_backup_is_supported()
+    configured = BACKUP_DIR_CONFIGURED and backup_supported
     available = configured and BACKUP_DIR.is_dir() and os.access(BACKUP_DIR, os.R_OK)
     writable = available and os.access(BACKUP_DIR, os.W_OK)
     if available and APP_ENV == "production":
@@ -396,6 +414,7 @@ def list_backups(user: User = Depends(require_permission("backups.view"))):
         items.sort(key=lambda item: item["modified_at"], reverse=True)
     return {
         "configured": configured,
+        "backup_supported": backup_supported,
         "destination": str(BACKUP_DIR) if configured else None,
         "directory_available": available,
         "directory_writable": writable,
@@ -3093,7 +3112,7 @@ async def _store_profile_photo(
     suffix, content_type, content = _validate_profile_image(file, content)
     _lock_file_storage_for_backup(db)
     stored = f"profile-{uuid.uuid4().hex}{suffix}"
-    _store_file_object(PROFILE_PHOTOS_BUCKET, stored, content, content_type)
+    await run_in_threadpool(_store_file_object, PROFILE_PHOTOS_BUCKET, stored, content, content_type)
     digest = hashlib.sha256(content).hexdigest()
     query = select(ProfilePhoto).where(ProfilePhoto.owner_id == owner_id) if owner_id is not None else select(ProfilePhoto).where(ProfilePhoto.pet_id == pet_id)
     existing = db.scalar(query.with_for_update())
@@ -3137,7 +3156,7 @@ async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: 
     suffix, content_type, clean = _validate_profile_image(file, content)
     _lock_file_storage_for_backup(db)
     stored = f"user-profile-{uuid.uuid4().hex}{suffix}"
-    _store_file_object(USER_PROFILE_PHOTOS_BUCKET, stored, clean, content_type)
+    await run_in_threadpool(_store_file_object, USER_PROFILE_PHOTOS_BUCKET, stored, clean, content_type)
     digest = hashlib.sha256(clean).hexdigest()
     existing = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id).with_for_update())
     old_stored = existing.stored_name if existing else None
@@ -3355,7 +3374,7 @@ async def upload_attachment(
     if suffix in signatures and not content.startswith(signatures[suffix]):
         raise HTTPException(415, "File signature is invalid")
     stored = f"{uuid.uuid4().hex}{suffix}"
-    _store_file_object(ATTACHMENTS_BUCKET, stored, content, expected_type)
+    await run_in_threadpool(_store_file_object, ATTACHMENTS_BUCKET, stored, content, expected_type)
     try:
         row = Attachment(
             pet_id=pet.id, visit_id=visit_id, original_name=Path(file.filename or "attachment").name[:255],
