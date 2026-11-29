@@ -7,7 +7,18 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.getenv("VETMED_DATA_DIR", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-DATABASE_URL = os.getenv("VETMED_DATABASE_URL", f"sqlite:///{DATA_DIR / 'vetmed_dev.db'}")
+def normalize_database_url(value: str) -> str:
+    """Select the installed psycopg 3 driver for PostgreSQL URLs."""
+    if value.startswith("postgres://"):
+        return "postgresql+psycopg://" + value[len("postgres://"):]
+    if value.startswith("postgresql://"):
+        return "postgresql+psycopg://" + value[len("postgresql://"):]
+    return value
+
+
+DATABASE_URL = normalize_database_url(
+    os.getenv("VETMED_DATABASE_URL", f"sqlite:///{DATA_DIR / 'vetmed_dev.db'}")
+)
 _backup_dir_value = os.getenv("VETMED_BACKUP_DIR", "").strip()
 BACKUP_DIR_CONFIGURED = bool(_backup_dir_value)
 if _backup_dir_value:
