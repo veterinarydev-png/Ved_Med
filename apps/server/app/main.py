@@ -13,10 +13,11 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text
 from sqlalchemy.exc import IntegrityError
@@ -49,6 +50,10 @@ from .security import (
     record_login_attempt, require_permission, token_digest, verify_password,
 )
 from .models import utcnow
+from .storage import (
+    ATTACHMENTS_BUCKET, PROFILE_PHOTOS_BUCKET, USER_PROFILE_PHOTOS_BUCKET,
+    StorageError, StorageObjectNotFound, get_storage_backend,
+)
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
@@ -324,18 +329,21 @@ def health():
 
 @app.get("/health/ready")
 def readiness():
-    """Readiness probe: verify the configured database and local file store."""
+    """Readiness probe: verify the configured database and selected file store."""
     session_factory = getattr(app.state, "test_session_factory", SessionLocal)
     try:
         with session_factory() as db:
             db.execute(sql_text("SELECT 1"))
-        uploads = DATA_DIR / "uploads"
-        uploads.mkdir(parents=True, exist_ok=True)
-        if not uploads.is_dir() or not os.access(uploads, os.W_OK):
-            raise OSError("Local upload store is not writable")
+        storage = get_storage_backend()
+        storage.check_health()
     except Exception:
-        raise HTTPException(503, "Vet med is not ready: database or local storage unavailable")
-    return {"status": "ready", "service": "vetmed-api", "version": app.version, "database": "reachable", "storage": "writable"}
+        raise HTTPException(503, "Vet med is not ready: database or file storage unavailable")
+    storage_status = "writable" if storage.is_local else "connected"
+    return {
+        "status": "ready", "service": "vetmed-api", "version": app.version,
+        "database": "reachable", "storage": storage_status,
+        "storage_backend": storage.backend_name,
+    }
 
 
 _BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\.vmbak\Z")
@@ -2975,6 +2983,56 @@ def discharge_pet(hospitalization_id: int, payload: DischargeIn, request: Reques
     return {"ok": True, "status": row.status, "discharged_at": row.discharged_at}
 
 
+def _store_file_object(bucket: str, stored_name: str, content: bytes, content_type: str) -> None:
+    try:
+        get_storage_backend().put(bucket, stored_name, content, content_type)
+    except StorageError as exc:
+        raise HTTPException(503, "File storage is unavailable; the record was not saved") from exc
+
+
+def _read_file_object(bucket: str, stored_name: str, missing_detail: str) -> bytes:
+    try:
+        return get_storage_backend().get(bucket, stored_name)
+    except StorageObjectNotFound as exc:
+        raise HTTPException(404, missing_detail) from exc
+    except StorageError as exc:
+        raise HTTPException(503, "File storage is temporarily unavailable") from exc
+
+
+def _delete_file_object(bucket: str, stored_name: str) -> None:
+    try:
+        get_storage_backend().delete(bucket, stored_name)
+    except StorageObjectNotFound:
+        return
+    except StorageError as exc:
+        raise HTTPException(503, "File storage cleanup failed") from exc
+
+
+def _best_effort_delete_file_object(bucket: str, stored_name: str) -> None:
+    try:
+        _delete_file_object(bucket, stored_name)
+    except (HTTPException, StorageError):
+        # A failed cleanup leaves an unreferenced object, never a broken DB row.
+        # A later storage reconciliation job can remove such orphaned objects.
+        pass
+
+
+def _stored_file_response(
+    *, bucket: str, stored_name: str, content_type: str, filename: str,
+    expected_sha256: str,
+) -> Response:
+    content = _read_file_object(bucket, stored_name, "Stored file is missing")
+    actual_sha256 = hashlib.sha256(content).hexdigest()
+    if not secrets.compare_digest(actual_sha256, expected_sha256):
+        raise HTTPException(503, "Stored file integrity verification failed")
+    disposition_name = quote(filename, safe="")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{disposition_name}"},
+    )
+
+
 def _lock_file_storage_for_backup(db: Session) -> None:
     """Coordinate local-file changes with the exclusive PostgreSQL backup lock."""
     if db.get_bind().dialect.name == "postgresql":
@@ -3034,11 +3092,8 @@ async def _store_profile_photo(
     content = await file.read(MAX_PROFILE_IMAGE_SIZE + 1)
     suffix, content_type, content = _validate_profile_image(file, content)
     _lock_file_storage_for_backup(db)
-    upload_dir = DATA_DIR / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored = f"profile-{uuid.uuid4().hex}{suffix}"
-    destination = upload_dir / stored
-    destination.write_bytes(content)
+    _store_file_object(PROFILE_PHOTOS_BUCKET, stored, content, content_type)
     digest = hashlib.sha256(content).hexdigest()
     query = select(ProfilePhoto).where(ProfilePhoto.owner_id == owner_id) if owner_id is not None else select(ProfilePhoto).where(ProfilePhoto.pet_id == pet_id)
     existing = db.scalar(query.with_for_update())
@@ -3064,12 +3119,10 @@ async def _store_profile_photo(
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        _best_effort_delete_file_object(PROFILE_PHOTOS_BUCKET, stored)
         raise
     if old_stored and old_stored != stored:
-        old_path = upload_dir / old_stored
-        if old_path.parent.resolve() == upload_dir.resolve():
-            old_path.unlink(missing_ok=True)
+        _best_effort_delete_file_object(PROFILE_PHOTOS_BUCKET, old_stored)
     return {"id": photo.id, "sha256": digest, "size_bytes": len(content), "content_type": content_type}
 
 
@@ -3083,11 +3136,8 @@ async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: 
     content = await file.read(MAX_PROFILE_IMAGE_SIZE + 1)
     suffix, content_type, clean = _validate_profile_image(file, content)
     _lock_file_storage_for_backup(db)
-    upload_dir = DATA_DIR / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored = f"user-profile-{uuid.uuid4().hex}{suffix}"
-    destination = upload_dir / stored
-    destination.write_bytes(clean)
+    _store_file_object(USER_PROFILE_PHOTOS_BUCKET, stored, clean, content_type)
     digest = hashlib.sha256(clean).hexdigest()
     existing = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id).with_for_update())
     old_stored = existing.stored_name if existing else None
@@ -3114,12 +3164,10 @@ async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: 
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        _best_effort_delete_file_object(USER_PROFILE_PHOTOS_BUCKET, stored)
         raise
     if old_stored and old_stored != stored:
-        old_path = upload_dir / old_stored
-        if old_path.parent.resolve() == upload_dir.resolve():
-            old_path.unlink(missing_ok=True)
+        _best_effort_delete_file_object(USER_PROFILE_PHOTOS_BUCKET, old_stored)
     return {"id": photo.id, "user_id": target.id, "sha256": digest, "size_bytes": len(clean), "content_type": content_type}
 
 
@@ -3137,12 +3185,15 @@ def download_user_photo(user_id: int, request: Request, user: User = Depends(req
     photo = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id))
     if not photo:
         raise HTTPException(404, "User photo not found")
-    path = DATA_DIR / "uploads" / photo.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "User profile image file missing")
+    stored = photo.stored_name
+    suffix = Path(stored).suffix
     log_event(db, request, user, "VIEW_USER_PROFILE_PHOTO", "user", target.id)
     db.commit()
-    return FileResponse(path, media_type=photo.content_type, filename=f"user-{target.id}-photo{path.suffix}")
+    return _stored_file_response(
+        bucket=USER_PROFILE_PHOTOS_BUCKET, stored_name=stored,
+        content_type=photo.content_type, filename=f"user-{target.id}-photo{suffix}",
+        expected_sha256=photo.sha256,
+    )
 
 
 @app.delete("/api/users/{user_id}/photo")
@@ -3162,9 +3213,7 @@ def delete_user_photo(user_id: int, request: Request, user: User = Depends(requi
               old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
     db.delete(photo)
     db.commit()
-    photo_path = DATA_DIR / "uploads" / stored
-    if photo_path.parent.resolve() == (DATA_DIR / "uploads").resolve():
-        photo_path.unlink(missing_ok=True)
+    _delete_file_object(USER_PROFILE_PHOTOS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3191,12 +3240,15 @@ def download_owner_photo(owner_id: int, request: Request, user: User = Depends(r
     photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.owner_id == owner.id))
     if not photo:
         raise HTTPException(404, "Owner photo not found")
-    path = DATA_DIR / "uploads" / photo.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "Profile image file missing")
+    stored = photo.stored_name
+    suffix = Path(stored).suffix
     log_event(db, request, user, "VIEW_PROFILE_PHOTO", "owner", owner.id)
     db.commit()
-    return FileResponse(path, media_type=photo.content_type, filename=f"owner-{owner.id}-photo{path.suffix}")
+    return _stored_file_response(
+        bucket=PROFILE_PHOTOS_BUCKET, stored_name=stored,
+        content_type=photo.content_type, filename=f"owner-{owner.id}-photo{suffix}",
+        expected_sha256=photo.sha256,
+    )
 
 
 @app.post("/api/pets/{pet_id}/photo")
@@ -3218,12 +3270,15 @@ def download_pet_photo(pet_id: int, request: Request, user: User = Depends(requi
     photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.pet_id == pet.id))
     if not photo:
         raise HTTPException(404, "Pet photo not found")
-    path = DATA_DIR / "uploads" / photo.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "Profile image file missing")
+    stored = photo.stored_name
+    suffix = Path(stored).suffix
     log_event(db, request, user, "VIEW_PROFILE_PHOTO", "pet", pet.id)
     db.commit()
-    return FileResponse(path, media_type=photo.content_type, filename=f"pet-{pet.id}-photo{path.suffix}")
+    return _stored_file_response(
+        bucket=PROFILE_PHOTOS_BUCKET, stored_name=stored,
+        content_type=photo.content_type, filename=f"pet-{pet.id}-photo{suffix}",
+        expected_sha256=photo.sha256,
+    )
 
 
 ALLOWED_ATTACHMENT_TYPES = {
@@ -3241,9 +3296,7 @@ def _delete_entity_profile_photo(*, photo: ProfilePhoto, entity_type: str, entit
               old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
     db.delete(photo)
     db.commit()
-    path = DATA_DIR / "uploads" / stored
-    if path.parent.resolve() == (DATA_DIR / "uploads").resolve():
-        path.unlink(missing_ok=True)
+    _delete_file_object(PROFILE_PHOTOS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3301,11 +3354,8 @@ async def upload_attachment(
     signatures = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
     if suffix in signatures and not content.startswith(signatures[suffix]):
         raise HTTPException(415, "File signature is invalid")
-    upload_dir = DATA_DIR / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored = f"{uuid.uuid4().hex}{suffix}"
-    destination = upload_dir / stored
-    destination.write_bytes(content)
+    _store_file_object(ATTACHMENTS_BUCKET, stored, content, expected_type)
     try:
         row = Attachment(
             pet_id=pet.id, visit_id=visit_id, original_name=Path(file.filename or "attachment").name[:255],
@@ -3319,7 +3369,7 @@ async def upload_attachment(
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        _best_effort_delete_file_object(ATTACHMENTS_BUCKET, stored)
         raise
     return {"id": row.id, "original_name": row.original_name, "size_bytes": row.size_bytes, "sha256": row.sha256}
 
@@ -3337,9 +3387,7 @@ def delete_attachment(attachment_id: int, request: Request, user: User = Depends
     log_event(db, request, user, "DELETE_ATTACHMENT", "attachment", row.id, old_value=old_value)
     db.delete(row)
     db.commit()
-    file_path = DATA_DIR / "uploads" / stored
-    if file_path.parent.resolve() == (DATA_DIR / "uploads").resolve():
-        file_path.unlink(missing_ok=True)
+    _delete_file_object(ATTACHMENTS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3349,12 +3397,13 @@ def download_attachment(attachment_id: int, request: Request, user: User = Depen
     if not row:
         raise HTTPException(404, "Attachment not found")
     pet = ensure_parent_pet_view(db, user, row.pet_id)
-    path = DATA_DIR / "uploads" / row.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "Attachment file missing")
     log_event(db, request, user, "DOWNLOAD", "attachment", row.id)
     db.commit()
-    return FileResponse(path, media_type=row.content_type, filename=row.original_name)
+    return _stored_file_response(
+        bucket=ATTACHMENTS_BUCKET, stored_name=row.stored_name,
+        content_type=row.content_type, filename=row.original_name,
+        expected_sha256=row.sha256,
+    )
 
 
 
