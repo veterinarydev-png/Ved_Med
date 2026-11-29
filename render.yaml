@@ -11,6 +11,8 @@ services:
     maxShutdownDelaySeconds: 60
     autoDeployTrigger: off
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
       - key: VETMED_ENV
         value: production
       - key: VETMED_STORAGE_BACKEND
