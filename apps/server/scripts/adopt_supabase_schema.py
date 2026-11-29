@@ -19,23 +19,28 @@ from app import models  # noqa: F401,E402
 
 CURRENT_REVISION = "0013_primary_admin_password_policy"
 
+_APPEND_ONLY_TRIGGER_ACTION = "EXECUTE FUNCTION vetmed_reject_append_only_mutation()"
 REQUIRED_TRIGGER_EVENTS = {
-    ("audit_events", "vetmed_audit_events_append_only", "UPDATE"),
-    ("audit_events", "vetmed_audit_events_append_only", "DELETE"),
-    ("cashbook_entries", "vetmed_cashbook_entries_append_only", "UPDATE"),
-    ("cashbook_entries", "vetmed_cashbook_entries_append_only", "DELETE"),
-    ("inventory_dispenses", "vetmed_inventory_dispenses_append_only", "UPDATE"),
-    ("inventory_dispenses", "vetmed_inventory_dispenses_append_only", "DELETE"),
-    ("inventory_unit_conversions", "vetmed_inventory_unit_conversions_immutable", "UPDATE"),
-    ("inventory_unit_conversions", "vetmed_inventory_unit_conversions_immutable", "DELETE"),
-    ("stock_movements", "vetmed_stock_movements_append_only", "UPDATE"),
-    ("stock_movements", "vetmed_stock_movements_append_only", "DELETE"),
-    ("supplier_credit_settlements", "vetmed_supplier_credit_settlements_append_only", "UPDATE"),
-    ("supplier_credit_settlements", "vetmed_supplier_credit_settlements_append_only", "DELETE"),
-    ("supplier_return_lines", "vetmed_supplier_return_lines_append_only", "UPDATE"),
-    ("supplier_return_lines", "vetmed_supplier_return_lines_append_only", "DELETE"),
-    ("supplier_returns", "vetmed_supplier_returns_immutable", "UPDATE"),
-    ("supplier_returns", "vetmed_supplier_returns_immutable", "DELETE"),
+    ("audit_events", "vetmed_audit_events_append_only", "UPDATE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("audit_events", "vetmed_audit_events_append_only", "DELETE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("cashbook_entries", "vetmed_cashbook_entries_append_only", "UPDATE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("cashbook_entries", "vetmed_cashbook_entries_append_only", "DELETE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("inventory_dispenses", "vetmed_inventory_dispenses_append_only", "UPDATE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("inventory_dispenses", "vetmed_inventory_dispenses_append_only", "DELETE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("inventory_unit_conversions", "vetmed_inventory_unit_conversions_immutable", "UPDATE",
+     "EXECUTE FUNCTION vetmed_guard_inventory_unit_conversion()"),
+    ("inventory_unit_conversions", "vetmed_inventory_unit_conversions_immutable", "DELETE",
+     "EXECUTE FUNCTION vetmed_guard_inventory_unit_conversion()"),
+    ("stock_movements", "vetmed_stock_movements_append_only", "UPDATE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("stock_movements", "vetmed_stock_movements_append_only", "DELETE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("supplier_credit_settlements", "vetmed_supplier_credit_settlements_append_only", "UPDATE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("supplier_credit_settlements", "vetmed_supplier_credit_settlements_append_only", "DELETE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("supplier_return_lines", "vetmed_supplier_return_lines_append_only", "UPDATE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("supplier_return_lines", "vetmed_supplier_return_lines_append_only", "DELETE", _APPEND_ONLY_TRIGGER_ACTION),
+    ("supplier_returns", "vetmed_supplier_returns_immutable", "UPDATE",
+     "EXECUTE FUNCTION vetmed_guard_supplier_returns()"),
+    ("supplier_returns", "vetmed_supplier_returns_immutable", "DELETE",
+     "EXECUTE FUNCTION vetmed_guard_supplier_returns()"),
 }
 
 
@@ -76,15 +81,36 @@ def _validate_rls(connection, expected_tables: set[str]) -> list[str]:
 
 def _validate_triggers(connection) -> list[str]:
     rows = connection.execute(text(
-        "SELECT event_object_table, trigger_name, event_manipulation "
+        "SELECT event_object_table, trigger_name, event_manipulation, action_statement "
         "FROM information_schema.triggers "
         "WHERE event_object_schema = 'public' AND action_timing = 'BEFORE'"
     )).all()
-    actual = {(row[0], row[1], row[2]) for row in rows}
+    actual = {(row[0], row[1], row[2], row[3]) for row in rows}
     missing = sorted(REQUIRED_TRIGGER_EVENTS - actual)
     return [
-        f"Required trigger event is missing: {table}.{trigger} ({event})"
-        for table, trigger, event in missing
+        f"Required trigger is missing or points to the wrong function: "
+        f"{table}.{trigger} ({event}; expected {action})"
+        for table, trigger, event, action in missing
+    ]
+
+
+def _validate_direct_grants(connection) -> list[str]:
+    rows = connection.execute(text(
+        "SELECT c.relname, "
+        "CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END AS grantee, "
+        "x.privilege_type "
+        "FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "CROSS JOIN LATERAL aclexplode("
+        "COALESCE(c.relacl, acldefault('r', c.relowner))"
+        ") AS x "
+        "LEFT JOIN pg_roles r ON r.oid = x.grantee "
+        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') "
+        "AND (x.grantee = 0 OR r.rolname IN ('anon', 'authenticated'))"
+    )).all()
+    return [
+        f"Direct table grant found: {table} grants {privilege} to {grantee}"
+        for table, grantee, privilege in rows
     ]
 
 
@@ -116,6 +142,7 @@ def validate_existing_cloud_schema(connection) -> list[str]:
 
     errors.extend(_validate_rls(connection, expected_tables))
     errors.extend(_validate_triggers(connection))
+    errors.extend(_validate_direct_grants(connection))
     return errors
 
 
