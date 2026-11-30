@@ -1,6 +1,6 @@
 """Add a single primary administrator and first-login password enforcement.
 
-Revision ID: 0013_primary_admin_password_policy
+Revision ID: 0013_primary_admin_policy
 Revises: 0012_inventory_unit_conversions
 Create Date: 2026-11-28
 """
@@ -8,7 +8,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0013_primary_admin_password_policy"
+revision = "0013_primary_admin_policy"
 down_revision = "0012_inventory_unit_conversions"
 branch_labels = None
 depends_on = None
