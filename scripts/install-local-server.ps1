@@ -53,6 +53,10 @@ if ($LASTEXITCODE -ne 0 -or [version]$pythonVersionText -lt [version]'3.12') {
 if ($env:VETMED_ENV -ne 'production') {
     throw 'Set VETMED_ENV=production in apps/server/.env before installing the multi-PC Local server.'
 }
+$storageBackend = if ($env:VETMED_STORAGE_BACKEND) { $env:VETMED_STORAGE_BACKEND.Trim().ToLowerInvariant() } else { 'local' }
+if ($storageBackend -ne 'local') {
+    throw 'This installer prepares Local mode only. Set VETMED_STORAGE_BACKEND=local; Cloud deployment is configured separately.'
+}
 
 try {
     $databaseUri = [uri]($env:VETMED_DATABASE_URL -replace '^postgresql\+psycopg://', 'postgresql://')
