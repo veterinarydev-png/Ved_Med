@@ -17,7 +17,7 @@ from app.config import DATABASE_URL  # noqa: E402
 from app.database import Base, engine  # noqa: E402
 from app import models  # noqa: F401,E402
 
-CURRENT_REVISION = "0013_primary_admin_password_policy"
+CURRENT_REVISION = "0013_primary_admin_policy"
 
 _APPEND_ONLY_TRIGGER_ACTION = "EXECUTE FUNCTION vetmed_reject_append_only_mutation()"
 REQUIRED_TRIGGER_EVENTS = {
