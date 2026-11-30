@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; frame-src 'self' blob:; connect-src ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:8765 https://vetmed.local:8765; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+      "csp": "default-src 'self'; frame-src 'self' blob:; connect-src ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:8765 https://vetmed.local:8765 https:; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
     }
   },
   "bundle": {
