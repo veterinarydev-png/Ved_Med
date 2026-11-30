@@ -1,11 +1,76 @@
 import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryUnitConversion, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult, SupplierCreditSettlement } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
+const API_BASE_KEY = 'vetmed.api_base_url';
 const DEVICE_KEY = 'vetmed.device_id';
+const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8765';
 
-export function getToken() { return sessionStorage.getItem(TOKEN_KEY); }
-export function setToken(token: string) { sessionStorage.setItem(TOKEN_KEY, token); }
-export function clearToken() { sessionStorage.removeItem(TOKEN_KEY); }
+export function normalizeApiBase(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error('عنوان الخادم غير صالح. أدخل عنوانًا كاملًا يبدأ بـ https://.');
+  }
+
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('عنوان الخادم يجب أن يستخدم HTTP أو HTTPS فقط.');
+  }
+  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+    throw new Error('أدخل عنوان الخادم فقط دون مسار أو بيانات دخول أو معاملات إضافية.');
+  }
+
+  const host = url.hostname.toLowerCase();
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  if (url.protocol !== 'https:' && !isLoopback) {
+    throw new Error('الاتصال غير المشفر مسموح على هذا الجهاز فقط. استخدم HTTPS لخادم الشبكة أو السحابة.');
+  }
+
+  return url.origin;
+}
+
+export function getApiBase(): string {
+  const stored = localStorage.getItem(API_BASE_KEY);
+  try {
+    return normalizeApiBase(stored || DEFAULT_API_BASE);
+  } catch {
+    localStorage.removeItem(API_BASE_KEY);
+    return normalizeApiBase(DEFAULT_API_BASE);
+  }
+}
+
+export function setApiBase(value: string): string {
+  const normalized = normalizeApiBase(value);
+  localStorage.setItem(API_BASE_KEY, normalized);
+  return normalized;
+}
+
+function tokenStorageKey(): string {
+  return `${TOKEN_KEY}:${getApiBase()}`;
+}
+
+export function getToken() {
+  const scopedKey = tokenStorageKey();
+  const scopedToken = sessionStorage.getItem(scopedKey);
+  if (scopedToken) return scopedToken;
+
+  // Preserve a session created by older desktop builds, but only for the
+  // original default server. Never move that token to a custom endpoint.
+  if (getApiBase() === normalizeApiBase(DEFAULT_API_BASE)) {
+    const legacyToken = sessionStorage.getItem(TOKEN_KEY);
+    if (legacyToken) {
+      sessionStorage.setItem(scopedKey, legacyToken);
+      sessionStorage.removeItem(TOKEN_KEY);
+      return legacyToken;
+    }
+  }
+  return null;
+}
+export function setToken(token: string) { sessionStorage.setItem(tokenStorageKey(), token); }
+export function clearToken() {
+  sessionStorage.removeItem(tokenStorageKey());
+  sessionStorage.removeItem(TOKEN_KEY);
+}
 
 function deviceId() {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -26,7 +91,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(`${apiBase}${path}`, { ...init, headers });
+  const response = await fetch(`${getApiBase()}${path}`, { ...init, headers });
   if (response.status === 401 && path !== '/api/auth/login') clearToken();
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
@@ -45,7 +110,7 @@ async function download(path: string): Promise<Blob> {
   headers.set('X-Device-ID', deviceId());
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(`${apiBase}${path}`, { headers });
+  const response = await fetch(`${getApiBase()}${path}`, { headers });
   if (!response.ok) {
     let message = `Download failed (${response.status})`;
     try { const body = await response.json(); message = body.detail || message; } catch { /* keep status */ }
@@ -179,7 +244,7 @@ export const api = {
     const token = getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(
-      `${apiBase}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
+      `${getApiBase()}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
       { headers, signal },
     );
     if (response.status === 401) clearToken();
