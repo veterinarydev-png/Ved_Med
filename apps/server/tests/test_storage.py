@@ -44,6 +44,26 @@ def test_storage_factory_defaults_to_local_and_rejects_missing_cloud_secrets(tmp
         )
 
 
+@pytest.mark.parametrize(
+    "project_url",
+    [
+        "http://project.supabase.co",
+        "https://project.supabase.co/storage/v1",
+        "https://user:password@project.supabase.co",
+        "https://project.supabase.co?unexpected=true",
+        "https://project.supabase.co#fragment",
+    ],
+)
+def test_supabase_storage_rejects_non_origin_or_unencrypted_urls(project_url):
+    with pytest.raises(StorageError):
+        SupabaseStorage(project_url, "server-only-secret")
+
+
+def test_supabase_storage_requires_a_non_empty_service_role_key():
+    with pytest.raises(StorageError):
+        SupabaseStorage("https://project.supabase.co", "   ")
+
+
 def test_supabase_storage_uses_private_service_headers_and_bucket_allowlist(monkeypatch):
     calls = []
 
@@ -92,6 +112,18 @@ def test_supabase_storage_uses_private_service_headers_and_bucket_allowlist(monk
     storage.delete(ATTACHMENTS_BUCKET, "123.pdf")
 
     assert [call[0].method for call in calls] == ["GET", "POST", "GET", "DELETE"]
+    assert calls[1][0].full_url == (
+        "https://project.supabase.co/storage/v1/object/medical-attachments/123.pdf"
+    )
+    assert calls[1][0].get_header("X-upsert") == "false"
+    assert calls[2][0].full_url == (
+        "https://project.supabase.co/storage/v1/object/authenticated/medical-attachments/123.pdf"
+    )
+    delete_request = calls[3][0]
+    assert delete_request.full_url == (
+        "https://project.supabase.co/storage/v1/object/medical-attachments"
+    )
+    assert json.loads(delete_request.data.decode("utf-8")) == {"prefixes": ["123.pdf"]}
     for request, timeout in calls:
         assert request.get_header("Apikey") == "server-only-secret"
         assert request.get_header("Authorization") == "Bearer server-only-secret"
