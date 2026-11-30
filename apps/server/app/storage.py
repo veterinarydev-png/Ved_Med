@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Mapping
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from .config import DATA_DIR
@@ -94,7 +94,26 @@ class SupabaseStorage:
     is_local = False
 
     def __init__(self, project_url: str, service_role_key: str, timeout: float = 20.0):
-        self.project_url = project_url.rstrip("/")
+        parsed_url = urlsplit(project_url.strip())
+        try:
+            parsed_url.port
+        except ValueError:
+            raise StorageError("SUPABASE_URL must be a valid HTTPS origin") from None
+        if (
+            parsed_url.scheme.lower() != "https"
+            or not parsed_url.hostname
+            or parsed_url.username
+            or parsed_url.password
+            or parsed_url.path not in {"", "/"}
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
+            raise StorageError(
+                "SUPABASE_URL must be an HTTPS origin without credentials, path, query or fragment"
+            )
+        if not service_role_key.strip():
+            raise StorageError("SUPABASE_SERVICE_ROLE_KEY is required")
+        self.project_url = f"https://{parsed_url.netloc}"
         self.service_role_key = service_role_key
         self.timeout = timeout
 
