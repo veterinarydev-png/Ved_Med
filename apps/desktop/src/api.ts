@@ -81,7 +81,7 @@ function deviceId() {
   return id;
 }
 
-export const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8765';
+export const apiBase = getApiBase();
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers || {});
