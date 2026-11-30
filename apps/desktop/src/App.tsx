@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { api, clearToken, getToken, setToken } from './api';
+import { api, clearToken, getApiBase, getToken, setApiBase, setToken } from './api';
 import type { ClinicProfile, MedicalAttachment, Owner, Pet, User, Visit, PetMedicalReport } from './types';
 import UsersPage from './UsersPage';
 import FinancePage from './FinancePage';
@@ -58,6 +58,9 @@ export default function App() {
   const [showVisitForm, setShowVisitForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showBootstrap, setShowBootstrap] = useState(false);
+  const [showConnectionSettings, setShowConnectionSettings] = useState(false);
+  const [apiAddress, setApiAddress] = useState(() => getApiBase());
+  const [connectionError, setConnectionError] = useState('');
   const [showPasswordChange, setShowPasswordChange] = useState(false);
   const [ownerPhotoUrl, setOwnerPhotoUrl] = useState<string | null>(null);
   const [ownerPhotoRefresh, setOwnerPhotoRefresh] = useState(0);
@@ -263,6 +266,17 @@ export default function App() {
       setToken(result.access_token); setUser(result.user);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
+  }
+
+  function saveApiAddress(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setConnectionError('');
+    try {
+      setApiBase(apiAddress);
+      window.location.reload();
+    } catch (e) {
+      setConnectionError((e as Error).message || 'تعذر حفظ عنوان الخادم.');
+    }
   }
 
   async function submitPasswordChange(event: FormEvent<HTMLFormElement>) {
@@ -550,6 +564,19 @@ export default function App() {
     <div className="brand-mark">VM</div><p className="eyebrow">VETERINARY PRACTICE MANAGEMENT</p>
     <h1>Vet med</h1><p className="muted">سجل طبي متكامل لإدارة العيادة البيطرية</p>
     {error && <ErrorNotice>{error}</ErrorNotice>}
+    {!showBootstrap && <div className="connection-settings">
+      <button type="button" className="text-button" aria-expanded={showConnectionSettings} onClick={() => {setShowConnectionSettings(v => !v);setConnectionError('');}}>
+        {showConnectionSettings ? 'إخفاء إعدادات الاتصال' : 'إعداد عنوان الخادم'}
+      </button>
+      {showConnectionSettings && <form onSubmit={saveApiAddress} className="form-stack connection-form">
+        <label>عنوان خادم Vet med
+          <input type="url" required value={apiAddress} onChange={e => setApiAddress(e.target.value)} placeholder="https://your-vetmed-server.example"/>
+        </label>
+        <small className="muted">محليًا على نفس الجهاز: http://127.0.0.1:8765. خادم الشبكة أو السحابة يجب أن يستخدم HTTPS. تغيير العنوان يعيد فتح التطبيق على الخادم الجديد.</small>
+        {connectionError && <ErrorNotice>{connectionError}</ErrorNotice>}
+        <button type="submit" className="secondary full">حفظ عنوان الخادم</button>
+      </form>}
+    </div>}
     {!showBootstrap ? <form onSubmit={submitLogin} className="form-stack">
       <label>اسم المستخدم<input name="username" required autoComplete="username" placeholder="username" /></label>
       <label>كلمة المرور<input name="password" type="password" required autoComplete="current-password" placeholder="••••••••••••" /></label>
