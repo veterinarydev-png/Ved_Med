@@ -47,19 +47,21 @@ if ($env:VETMED_DATABASE_URL -match 'REPLACE_WITH|CHANGE_ME|YOUR_PASSWORD') {
 }
 Require-Command 'py' 'Install Python 3.12+ and enable the Windows py launcher.'
 
+try {
+    $databaseUri = [uri]($env:VETMED_DATABASE_URL -replace '^postgresql\+psycopg://', 'postgresql://')
+} catch {
+    throw 'VETMED_DATABASE_URL is not a valid PostgreSQL connection URL.'
+}
+$databaseHost = $databaseUri.DnsSafeHost
+$databasePort = if ($databaseUri.IsDefaultPort -or $databaseUri.Port -lt 1) { 5432 } else { $databaseUri.Port }
+
 if (!$SkipDockerPostgres) {
     Require-Command 'docker' 'Install Docker Desktop, start it, then rerun this script. To use an already managed PostgreSQL server, pass -SkipDockerPostgres.'
     & docker compose version
     if ($LASTEXITCODE -ne 0) {
         throw 'Docker Compose v2 is unavailable. Update Docker Desktop or use -SkipDockerPostgres with an existing PostgreSQL server.'
     }
-
-    try {
-        $databaseUri = [uri]($env:VETMED_DATABASE_URL -replace '^postgresql\+psycopg://', 'postgresql://')
-    } catch {
-        throw 'VETMED_DATABASE_URL is not a valid PostgreSQL connection URL.'
-    }
-    if ($databaseUri.Host -notin @('127.0.0.1', 'localhost') -or $databaseUri.Port -ne 5432) {
+    if ($databaseHost -notin @('127.0.0.1', 'localhost') -or $databasePort -ne 5432) {
         throw 'Docker PostgreSQL maps to 127.0.0.1:5432. Update VETMED_DATABASE_URL to use localhost/127.0.0.1 port 5432, or pass -SkipDockerPostgres for an external PostgreSQL server.'
     }
 
@@ -72,6 +74,43 @@ if (!$SkipDockerPostgres) {
     & docker compose --env-file $EnvPath -f $ComposeFile up -d postgres
     if ($LASTEXITCODE -ne 0) {
         throw 'PostgreSQL container could not be started. Check Docker Desktop and the POSTGRES_PASSWORD entry in the local .env file.'
+    }
+
+    $databaseUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'vetmed' }
+    $databaseName = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'vetmed' }
+    $databaseReady = $false
+    for ($attempt = 1; $attempt -le 60; $attempt++) {
+        & docker compose --env-file $EnvPath -f $ComposeFile exec -T postgres pg_isready -U $databaseUser -d $databaseName *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $databaseReady = $true
+            break
+        }
+        Start-Sleep -Seconds 5
+    }
+    if (!$databaseReady) {
+        throw 'PostgreSQL did not become ready within five minutes. The container and its data were left in place; inspect Docker Desktop logs before retrying.'
+    }
+} else {
+    Write-Host ('Waiting for PostgreSQL at ' + $databaseHost + ':' + $databasePort + '...') -ForegroundColor Cyan
+    $databaseReady = $false
+    for ($attempt = 1; $attempt -le 60; $attempt++) {
+        $tcp = [System.Net.Sockets.TcpClient]::new()
+        try {
+            $pending = $tcp.BeginConnect($databaseHost, $databasePort, $null, $null)
+            if ($pending.AsyncWaitHandle.WaitOne(3000)) {
+                $tcp.EndConnect($pending)
+                $databaseReady = $true
+                break
+            }
+        } catch {
+            # The server may still be starting; retry without changing its data.
+        } finally {
+            $tcp.Dispose()
+        }
+        Start-Sleep -Seconds 5
+    }
+    if (!$databaseReady) {
+        throw 'The configured PostgreSQL host did not accept TCP connections within five minutes. No database migrations were run.'
     }
 }
 
