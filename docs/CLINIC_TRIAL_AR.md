@@ -34,7 +34,9 @@
 2. غيّر `POSTGRES_PASSWORD` إلى كلمة مرور عشوائية طويلة، وضع القيمة نفسها في `VETMED_DATABASE_URL`.
 3. اضبط `VETMED_DATA_DIR` لمسار بيانات محمي.
 4. اضبط `VETMED_BACKUP_DIR` إلى مسار على قرص منفصل متاح لحساب خدمة Windows؛ لا تضع النسخ على قرص Windows نفسه.
-5. لا ترفع ملف `.env` إلى GitHub ولا ترسله مع ملف EXE.
+5. اترك `VETMED_STORAGE_BACKEND=local` (وهو الوضع الافتراضي) عند تجهيز Local.
+6. استخدم Python 3.12 أو أحدث، واجعل كلمة مرور PostgreSQL URL-safe أو شفّر الرموز المحجوزة داخل `VETMED_DATABASE_URL`.
+7. لا ترفع ملف `.env` إلى GitHub ولا ترسله مع ملف EXE.
 
 شغّل PowerShell كمسؤول من جذر نسخة المصدر:
 
