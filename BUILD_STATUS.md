@@ -2,7 +2,7 @@
 
 **Source candidate:** `0.4.21`  
 **Latest published Windows installer:** `v0.4.20`  
-**Snapshot:** 28 November 2026  
+**Snapshot:** 30 November 2026  
 **Repository:** `veterinarydev-png/Ved_Med`
 
 ## Current Git state
@@ -11,8 +11,17 @@
 - PR #21 — versioned inventory package-unit conversions, immutable receipt/batch snapshots, base-unit cost precision and Arabic manager UI: merged into `main`.
 - PR #22 — administrator-only live staff-activity feed over Server-Sent Events, cursor-based reconnect and audit fallback coverage: merged into `main`. Exact-head workflow run #46113107617 passed all six jobs.
 - PR #23 — primary administrator protection and first-login temporary-password enforcement: open Draft, not merged. Fixed a nullable-user guard and logout state in the desktop password-change screen; hardened migration 0013 for both fresh installs and legacy 0012 databases; added migration regression tests. Latest exact-head run #180 failed before any runner was assigned (`runner_id=0`, no steps); the cause is outside executed workflow steps and remains unconfirmed. Do not merge until all required gates actually execute and pass.
-- Cloud foundation — Supabase project is active with 37/37 public tables protected by RLS and direct-API deny policies, 16 required append-only/immutability trigger events, three private Storage buckets and no clinic records. The `feat/cloud-storage-and-bootstrap` branch adds a server-side Storage adapter, hardened bucket checks, psycopg 3 URL normalization, guarded first-admin Cloud bootstrap and a read-only schema-adoption check. These changes remain unmerged and untested; Render has no service yet. Cloud backup is intentionally blocked; cloud sync and failover are not implemented.
+- Cloud foundation — Supabase project is active with 37/37 public tables protected by RLS and direct-API deny policies, 16 required append-only/immutability trigger events, three private Storage buckets and no clinic records. Base branch `feat/cloud-storage-and-bootstrap` adds the server-side Storage adapter, psycopg 3 URL normalization, guarded first-admin Cloud bootstrap and read-only schema-adoption check. Work branch `work/cloud-readiness-2026-11-30` adds HTTPS-only Supabase Storage URL validation, tests for safe object endpoints, desktop-configurable API origin with endpoint-scoped sessions, accurate Local/Cloud status labels, and Render startup schema adoption followed by pending Alembic upgrades. These work-branch changes are not CI-tested, not merged and not deployed. Cloud backup remains blocked until database and private objects are backed up/restored together; sync and failover remain unimplemented.
 - The latest published Windows installer remains `v0.4.20`; `0.4.21` is a source candidate, not a published release.
+
+## Work branch — Local and Cloud readiness (30 November 2026)
+
+- `scripts/install-local-server.ps1` now provides a single Windows PowerShell entry point for Local server setup: optional Docker Compose PostgreSQL 17 provisioning (default), readiness wait, or an existing PostgreSQL endpoint with `-SkipDockerPostgres`, followed by the existing API Task Scheduler installer.
+- `docs/CLINIC_TRIAL_AR.md` documents the new setup path. The script deliberately does not open LAN firewall access, create the first administrator, or create/deploy cloud services.
+- The desktop login screen can select an API origin. Non-loopback endpoints require HTTPS, and session tokens are scoped to the configured endpoint so changing servers does not send an old token to the new host.
+- Supabase Storage now rejects non-HTTPS origins, URL credentials, paths and query strings before sending the service-role key. Additional mocked endpoint tests were added.
+- Render start command now validates and stamps the existing Supabase schema, then applies pending Alembic migrations before starting Uvicorn.
+- **Verification state:** source reads and GitHub diff were reviewed; no local runner is attached to this session. CI was intentionally not triggered, no service was deployed, and the Supabase database was not modified. Treat the changes as untested until the user authorizes CI and all release gates execute.
 
 ## Implemented product scope
 
