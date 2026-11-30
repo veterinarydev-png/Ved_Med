@@ -149,8 +149,8 @@ The three modes are separate deployment choices, not three labels for the same d
 
 | Mode | Database | File storage | API location | Current status |
 |---|---|---|---|---|
-| Local | PostgreSQL on the clinic server | Local protected data directory | FastAPI on the clinic server; clients connect over clinic LAN/HTTPS | Core local API and LAN scripts exist. PostgreSQL must currently be installed/provisioned separately; the Windows desktop installer does not install the server stack. |
-| Cloud | Supabase PostgreSQL | Private Supabase Storage buckets | FastAPI web service on Render | Supabase schema/buckets exist; the feature branch adds the storage adapter, guarded bootstrap and schema-adoption validation. No Render API service or end-to-end deployment has been accepted. |
+| Local | PostgreSQL on the clinic server | Local protected data directory | FastAPI on the clinic server; clients connect over clinic LAN/HTTPS | Core local API and LAN scripts exist. The new `scripts/install-local-server.ps1` entry point can provision PostgreSQL 17 with Docker Compose or use an existing PostgreSQL server, then register the API with Windows Task Scheduler. It is script-led and not a separate signed server EXE; the Windows desktop installer remains the client only. |
+| Cloud | Supabase PostgreSQL | Private Supabase Storage buckets | FastAPI web service on Render | Supabase schema/buckets exist; the Cloud base branch adds the storage adapter, guarded bootstrap and schema-adoption validation; `work/cloud-readiness-2026-11-30` adds HTTPS enforcement, desktop server selection and a corrected Render migration startup command. These commits are still untested and unmerged. No Render API service or end-to-end deployment has been accepted. |
 | Hybrid | Local PostgreSQL as the local-first operational store, with a separately managed cloud counterpart | Local files plus private cloud objects | Local API remains available; cloud API handles remote access/sync | Not implemented. No record-sync engine, conflict-resolution workflow, or source-switch control exists yet. |
 
 ### Cloud foundation currently prepared
