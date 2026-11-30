@@ -66,6 +66,18 @@ if (!$SkipDockerPostgres) {
     if (!$env:POSTGRES_PASSWORD -or $env:POSTGRES_PASSWORD -match 'REPLACE_WITH|CHANGE_ME|YOUR_PASSWORD') {
         throw 'POSTGRES_PASSWORD is missing or still a placeholder in the local .env file.'
     }
+    $databaseUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'vetmed' }
+    $databaseName = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'vetmed' }
+    $credentialParts = $databaseUri.UserInfo -split ':', 2
+    if ($credentialParts.Count -ne 2) {
+        throw 'VETMED_DATABASE_URL must include the PostgreSQL username and password.'
+    }
+    $urlUser = [uri]::UnescapeDataString($credentialParts[0])
+    $urlPassword = [uri]::UnescapeDataString($credentialParts[1])
+    $urlDatabase = [uri]::UnescapeDataString($databaseUri.AbsolutePath.Trim('/'))
+    if ($urlUser -cne $databaseUser -or $urlPassword -cne $env:POSTGRES_PASSWORD -or $urlDatabase -cne $databaseName) {
+        throw 'POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB must match the username, decoded password and database name in VETMED_DATABASE_URL.'
+    }
     Require-Command 'docker' 'Install Docker Desktop, start it, then rerun this script. To use an already managed PostgreSQL server, pass -SkipDockerPostgres.'
     & docker compose version
     if ($LASTEXITCODE -ne 0) {
@@ -86,8 +98,6 @@ if (!$SkipDockerPostgres) {
         throw 'PostgreSQL container could not be started. Check Docker Desktop and the POSTGRES_PASSWORD entry in the local .env file.'
     }
 
-    $databaseUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'vetmed' }
-    $databaseName = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'vetmed' }
     $databaseReady = $false
     for ($attempt = 1; $attempt -le 60; $attempt++) {
         & docker compose --env-file $EnvPath -f $ComposeFile exec -T postgres pg_isready -U $databaseUser -d $databaseName *> $null
