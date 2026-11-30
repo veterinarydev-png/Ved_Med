@@ -6,7 +6,7 @@ services:
     region: frankfurt
     rootDir: apps/server
     buildCommand: pip install -r requirements.txt
-    startCommand: python scripts/adopt_supabase_schema.py --stamp-current && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    startCommand: python scripts/adopt_supabase_schema.py --stamp-current && python -m alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health/ready
     autoDeployTrigger: off
     envVars:
