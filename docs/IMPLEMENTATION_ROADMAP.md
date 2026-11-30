@@ -41,7 +41,7 @@ Required tests: single/multi-line invoices, mixed manual/catalogue lines, concur
 
 ## Phase 3 — Cloud backup and cloud continuity design
 
-Cloud foundation is partially prepared on `feat/cloud-storage-and-bootstrap`, but is not merged or validated: the Supabase project schema/private buckets exist, and the branch includes a server-side Storage adapter, bucket security checks, guarded Cloud bootstrap and a schema-adoption validator. No Render FastAPI service or end-to-end test exists yet. Continue in this order:
+Cloud foundation is partially prepared on `feat/cloud-storage-and-bootstrap`; `work/cloud-readiness-2026-11-30` adds deployment and desktop readiness fixes, but neither branch is CI-validated or deployed: the Supabase project schema/private buckets exist, and the branch includes a server-side Storage adapter, bucket security checks, guarded Cloud bootstrap and a schema-adoption validator. No Render FastAPI service or end-to-end test exists yet. The Windows local-server setup entry point is script-led, not a signed server EXE. Continue in this order:
 - Encrypted off-site backup/restore first, including key ownership, retention, integrity manifests and deletion policy.
 - Then, only if required, record-level synchronization with conflict/version handling and audit preservation.
 - Define what “switch to cloud” means operationally. A storage bucket alone is not a live failover database.
@@ -49,6 +49,13 @@ Cloud foundation is partially prepared on `feat/cloud-storage-and-bootstrap`, bu
 - Test offline operation, interrupted transfers, duplicate uploads, recovery-point and recovery-time objectives, and full restore to an isolated environment.
 
 No claim of live failover until a tested replicated database/API deployment and cutover procedure exist.
+
+## Phase 3A — Local Windows server setup (work branch; not yet validated)
+
+- A single setup script now provisions the PostgreSQL 17 container by default or accepts an existing PostgreSQL endpoint.
+- It waits for the database endpoint before invoking the existing API installer and Windows Task Scheduler registration.
+- It does not open the Windows firewall, generate/trust TLS certificates, create the primary administrator, or delete data on failure.
+- Required verification before merge: PowerShell syntax/static review on Windows 10/11, fresh Docker install, pre-existing PostgreSQL path, interrupted database startup, migration failure recovery, Task Scheduler restart, ACL checks, and two-client LAN smoke test after explicit TLS/firewall setup.
 
 ## Phase 4 — Duplicate owner/pet reconciliation
 
