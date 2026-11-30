@@ -46,6 +46,13 @@ if ($env:VETMED_DATABASE_URL -match 'REPLACE_WITH|CHANGE_ME|YOUR_PASSWORD') {
     throw 'VETMED_DATABASE_URL still contains a placeholder. Set a real PostgreSQL password in the local .env file.'
 }
 Require-Command 'py' 'Install Python 3.12+ and enable the Windows py launcher.'
+$pythonVersionText = (& py -3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')").Trim()
+if ($LASTEXITCODE -ne 0 -or [version]$pythonVersionText -lt [version]'3.12') {
+    throw "Vet med requires Python 3.12 or newer. Detected: $pythonVersionText"
+}
+if ($env:VETMED_ENV -ne 'production') {
+    throw 'Set VETMED_ENV=production in apps/server/.env before installing the multi-PC Local server.'
+}
 
 try {
     $databaseUri = [uri]($env:VETMED_DATABASE_URL -replace '^postgresql\+psycopg://', 'postgresql://')
@@ -56,6 +63,9 @@ $databaseHost = $databaseUri.DnsSafeHost
 $databasePort = if ($databaseUri.IsDefaultPort -or $databaseUri.Port -lt 1) { 5432 } else { $databaseUri.Port }
 
 if (!$SkipDockerPostgres) {
+    if (!$env:POSTGRES_PASSWORD -or $env:POSTGRES_PASSWORD -match 'REPLACE_WITH|CHANGE_ME|YOUR_PASSWORD') {
+        throw 'POSTGRES_PASSWORD is missing or still a placeholder in the local .env file.'
+    }
     Require-Command 'docker' 'Install Docker Desktop, start it, then rerun this script. To use an already managed PostgreSQL server, pass -SkipDockerPostgres.'
     & docker compose version
     if ($LASTEXITCODE -ne 0) {
