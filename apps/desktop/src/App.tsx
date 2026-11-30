@@ -26,6 +26,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [permissionsReady, setPermissionsReady] = useState(false);
   const [serverOnline, setServerOnline] = useState(false);
+  const [serverStorageBackend, setServerStorageBackend] = useState<'local' | 'supabase' | null>(null);
   const [error, setError] = useState('');
   const [owners, setOwners] = useState<Owner[]>([]);
   const [ownersLoading, setOwnersLoading] = useState(false);
@@ -139,11 +140,21 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!user) { setServerOnline(false); return; }
+    if (!user) { setServerOnline(false); setServerStorageBackend(null); return; }
     let active = true;
     const check = () => api.health()
-      .then(() => { if (active) setServerOnline(true); })
-      .catch(() => { if (active) setServerOnline(false); });
+      .then(result => {
+        if (active) {
+          setServerOnline(true);
+          setServerStorageBackend(result.storage_backend);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setServerOnline(false);
+          setServerStorageBackend(null);
+        }
+      });
     void check();
     const timer = window.setInterval(() => { void check(); }, 15000);
     return () => { active = false; window.clearInterval(timer); };
@@ -589,7 +600,7 @@ export default function App() {
       <button className="primary full" disabled={busy}>{busy ? 'جارٍ الإنشاء…' : 'إنشاء المدير الأول'}</button>
     </form>}
     <button type="button" className="text-button bootstrap-toggle" onClick={() => {setShowBootstrap(v=>!v);setError('');}}>{showBootstrap ? 'العودة لتسجيل الدخول' : 'إعداد المدير لأول مرة'}</button>
-    <small className="muted">الإعداد الأولي يجب أن يتم من جهاز الخادم نفسه باستخدام رمز bootstrap المحلي.</small>
+    <small className="muted">للخادم المحلي استخدم الرمز الموجود على جهاز السيرفر. للخادم السحابي استخدم رمز التهيئة الذي ضبطه مسؤول النشر.</small>
   </section></main>;
 
   return <div className="app-shell">
@@ -611,13 +622,13 @@ export default function App() {
     </aside>
     {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="إغلاق القائمة" onClick={() => setMobileNavOpen(false)} />}
     <main className="main-area">
-      <header className="topbar"><button type="button" className="mobile-menu-toggle" aria-label={mobileNavOpen ? "إغلاق القائمة" : "فتح القائمة"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}><span aria-hidden="true">{mobileNavOpen ? '×' : '☰'}</span></button><div><span className="crumb">Vet med / </span><b>{section === 'overview' ? 'نظرة عامة' : section === 'owners' ? 'أصحاب الحيوانات' : section === 'cases' ? 'الملفات الطبية' : section === 'audit' ? 'سجل التدقيق' : section === 'users' ? 'المستخدمون والصلاحيات' : section === 'inventory' ? 'المخزون والأدوية' : section === 'backups' ? 'النسخ الاحتياطي والاستعادة' : section === 'settings' ? 'إعدادات العيادة' : 'المالية'}</b></div><div className="top-meta"><span className={serverOnline ? "status-dot" : "status-dot offline"}></span> {serverOnline ? "متصل بالخادم المحلي" : "الخادم المحلي غير متصل"} <span className="top-divider"></span><span>{new Date().toLocaleDateString('ar-EG')}</span></div></header>
+      <header className="topbar"><button type="button" className="mobile-menu-toggle" aria-label={mobileNavOpen ? "إغلاق القائمة" : "فتح القائمة"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}><span aria-hidden="true">{mobileNavOpen ? '×' : '☰'}</span></button><div><span className="crumb">Vet med / </span><b>{section === 'overview' ? 'نظرة عامة' : section === 'owners' ? 'أصحاب الحيوانات' : section === 'cases' ? 'الملفات الطبية' : section === 'audit' ? 'سجل التدقيق' : section === 'users' ? 'المستخدمون والصلاحيات' : section === 'inventory' ? 'المخزون والأدوية' : section === 'backups' ? 'النسخ الاحتياطي والاستعادة' : section === 'settings' ? 'إعدادات العيادة' : 'المالية'}</b></div><div className="top-meta"><span className={serverOnline ? "status-dot" : "status-dot offline"}></span> {serverOnline ? (serverStorageBackend === 'supabase' ? "متصل بالخادم السحابي" : "متصل بالخادم المحلي") : "الخادم غير متصل"} <span className="top-divider"></span><span>{new Date().toLocaleDateString('ar-EG')}</span></div></header>
       <div className="content">
         {error && <ErrorNotice>{error}</ErrorNotice>}
         <div className="page-transition" key={section}>
         {section === 'overview' && <>
           <div className="page-heading"><div><p className="eyebrow">CLINIC OVERVIEW</p><h1>مرحبًا، {user.full_name.split(' ')[0]}</h1><p className="muted">ملخص سريع لحركة العيادة والملفات المسجلة.</p></div>{can('owners.create') && <button type="button" className="primary" onClick={() => {navigate('owners'); setShowOwnerForm(true);}}>＋ إضافة مالك جديد</button>}</div>
-          <div className="stats-grid"><div className="stat-card"><span>إجمالي المالكين الظاهرين</span><strong>{owners.length}</strong><small>حسب صلاحيات حسابك</small></div><div className="stat-card"><span>حالة النظام</span><strong className={serverOnline ? "online-text" : "offline-text"}>{serverOnline ? "متصل" : "غير متصل"}</strong><small>{serverOnline ? "API المحلي يستجيب" : "تعذر الوصول إلى API"}</small></div><div className="stat-card"><span>نوع التشغيل</span><strong>LAN</strong><small>لا يحتاج إنترنت للتشغيل المحلي</small></div></div>
+          <div className="stats-grid"><div className="stat-card"><span>إجمالي المالكين الظاهرين</span><strong>{owners.length}</strong><small>حسب صلاحيات حسابك</small></div><div className="stat-card"><span>حالة النظام</span><strong className={serverOnline ? "online-text" : "offline-text"}>{serverOnline ? "متصل" : "غير متصل"}</strong><small>{serverOnline ? (serverStorageBackend === 'supabase' ? "API السحابي يستجيب" : "API المحلي يستجيب") : "تعذر الوصول إلى API"}</small></div><div className="stat-card"><span>نوع التخزين</span><strong>{serverOnline && serverStorageBackend === 'supabase' ? "Cloud" : "Local / LAN"}</strong><small>{serverOnline && serverStorageBackend === 'supabase' ? "قاعدة البيانات والملفات على Supabase" : "الخادم المحلي هو مصدر البيانات"}</small></div></div>
           {can('owners.view') ? <section className="panel"><div className="panel-heading"><div><h2>أحدث ملفات المالكين</h2><p className="muted">انتقل إلى ملف المالك لعرض الحيوانات المرتبطة به.</p></div><div className="heading-actions"><button type="button" className="secondary" onClick={() => void refreshOwners()} disabled={ownersLoading}>{ownersLoading ? 'جارٍ التحديث…' : 'تحديث ↻'}</button><button type="button" className="text-button" onClick={() => navigate('owners')}>عرض الكل ←</button></div></div>{ownersLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المالكين…</div> : <OwnerTable owners={owners.slice(0,6)} onOpen={openOwner}/>}</section> : <section className="panel"><p className="muted">لا يملك حسابك صلاحية عرض ملفات المالكين. اطلب من المدير منح owners.view عند الحاجة.</p></section>}
         </>}
         {section === 'owners' && <>
