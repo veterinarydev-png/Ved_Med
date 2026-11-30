@@ -30,27 +30,27 @@
 
 من جذر نسخة المصدر:
 
-1. انسخ \`.env.example\` إلى \`apps/server/.env\`.
-2. غيّر \`POSTGRES_PASSWORD\` إلى كلمة مرور عشوائية طويلة، وضع القيمة نفسها في \`VETMED_DATABASE_URL\`.
-3. اضبط \`VETMED_DATA_DIR\` لمسار بيانات محمي.
-4. اضبط \`VETMED_BACKUP_DIR\` إلى مسار على قرص منفصل متاح لحساب خدمة Windows؛ لا تضع النسخ على قرص Windows نفسه.
-5. لا ترفع ملف \`.env\` إلى GitHub ولا ترسله مع ملف EXE.
+1. انسخ `.env.example` إلى `apps/server/.env`.
+2. غيّر `POSTGRES_PASSWORD` إلى كلمة مرور عشوائية طويلة، وضع القيمة نفسها في `VETMED_DATABASE_URL`.
+3. اضبط `VETMED_DATA_DIR` لمسار بيانات محمي.
+4. اضبط `VETMED_BACKUP_DIR` إلى مسار على قرص منفصل متاح لحساب خدمة Windows؛ لا تضع النسخ على قرص Windows نفسه.
+5. لا ترفع ملف `.env` إلى GitHub ولا ترسله مع ملف EXE.
 
 شغّل PowerShell كمسؤول من جذر نسخة المصدر:
 
-\`\`\`powershell
-.\\scripts\\install-local-server.ps1
-\`\`\`
+```powershell
+.\scripts\install-local-server.ps1
+```
 
-السكريبت افتراضيًا يشغّل PostgreSQL 17 عبر Docker Compose، ينتظر جاهزية قاعدة البيانات، ثم يجهّز Python والمتطلبات، وينفذ Alembic migrations، ويسجل API في Windows Task Scheduler باسم \`VetMed API\` ليعمل عند إقلاع Windows. لا يفتح منفذ الشبكة ولا ينشئ المدير الأول تلقائيًا.
+السكريبت افتراضيًا يشغّل PostgreSQL 17 عبر Docker Compose، ينتظر جاهزية قاعدة البيانات، ثم يجهّز Python والمتطلبات، وينفذ Alembic migrations، ويسجل API في Windows Task Scheduler باسم `VetMed API` ليعمل عند إقلاع Windows. لا يفتح منفذ الشبكة ولا ينشئ المدير الأول تلقائيًا.
 
 إذا كان لديك PostgreSQL 17 مُدار مسبقًا بدل Docker، استخدم:
 
-\`\`\`powershell
-.\\scripts\\install-local-server.ps1 -SkipDockerPostgres
-\`\`\`
+```powershell
+.\scripts\install-local-server.ps1 -SkipDockerPostgres
+```
 
-يجب أن يكون \`VETMED_DATABASE_URL\` مضبوطًا على قاعدة PostgreSQL المتاحة، ويظل اختبار الاتصال والترحيلات مطلوبًا. في وضع الإنتاج يرفض التطبيق SQLite.
+يجب أن يكون `VETMED_DATABASE_URL` مضبوطًا على قاعدة PostgreSQL المتاحة، ويظل اختبار الاتصال والترحيلات مطلوبًا. في وضع الإنتاج يرفض التطبيق SQLite.
 
 ## 4. إنشاء حساب المدير لأول مرة
 
