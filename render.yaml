@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: vetmed-cloud-test
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./apps/server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/ready
+    autoDeployTrigger: off
+    envVars:
+      - key: VETMED_ENV
+        value: production
+      - key: VETMED_STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_URL
+        value: https://wlfvsjwdupgijmgernye.supabase.co
+      - key: VETMED_STORAGE_TIMEOUT_SECONDS
+        value: "60"
+      - key: VETMED_DATABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: VETMED_BOOTSTRAP_TOKEN
+        sync: false
+      - key: VETMED_BACKUP_STORAGE_BACKEND
+        value: supabase
+      - key: VETMED_BACKUP_SUPABASE_BUCKET
+        value: vetmed-backup-archives
