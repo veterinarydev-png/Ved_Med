@@ -39,20 +39,21 @@ from .config import (
     BACKUP_SUPABASE_BUCKET,
     BOOTSTRAP_TOKEN, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
     DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
+    SYNC_TRANSPORT_ENABLED,
 )
 from .database import Base, engine, get_db
 from .schema_guard import assert_database_schema_current
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
-    InventoryItem, InventoryDispense, InventoryReceipt, InventoryUnitConversion, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
+    InventoryItem, InventoryDispense, InventoryReceipt, InventoryUnitConversion, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, InvoiceStockReturn, InvoiceStockReturnLine, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
     UserProfilePhoto, Vaccination, Visit, VitalSign, SyncNode, SyncPeer, SyncInbox,
     SyncOutbox, SyncCursor, SyncConflict, SyncTombstone,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
-    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryUnitConversionCreate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
+    BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryUnitConversionCreate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, InvoiceStockReturnIn, SupplierCreditSettlementCreate, SupplierReturnCreate,
     SyncPeerCreateIn, SyncPeerConnectionIn, SyncPeerTransportIn, SyncInboxBatchIn, SyncAckIn,
     InvoiceCreate, ChangePasswordIn, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
@@ -196,7 +197,7 @@ async def lifespan(application: FastAPI):
         print(f"Vet med one-time bootstrap token saved to: {BOOTSTRAP_TOKEN_FILE}")
     worker_task = None
     worker_stop = None
-    if not hasattr(application.state, "test_session_factory"):
+    if SYNC_TRANSPORT_ENABLED and not hasattr(application.state, "test_session_factory"):
         worker_stop = asyncio.Event()
         worker_task = asyncio.create_task(sync_transport_loop(SessionLocal, worker_stop, app_env=APP_ENV))
     try:
@@ -2539,6 +2540,24 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
         ).all()
         for movement, batch in movement_rows:
             invoice_stock_movements.setdefault(movement.source_id, []).append((movement, batch))
+    returned_by_movement = {}
+    if invoice_item_ids:
+        return_rows = db.execute(
+            select(
+                InvoiceStockReturnLine.source_movement_id,
+                func.coalesce(func.sum(InvoiceStockReturnLine.quantity), 0),
+            )
+            .join(
+                InvoiceStockReturn,
+                InvoiceStockReturn.id == InvoiceStockReturnLine.return_id,
+            )
+            .where(InvoiceStockReturn.invoice_id == invoice.id)
+            .group_by(InvoiceStockReturnLine.source_movement_id)
+        ).all()
+        returned_by_movement = {
+            int(movement_id): Decimal(quantity)
+            for movement_id, quantity in return_rows
+        }
     log_event(db, request, user, "VIEW_FINANCIAL_DETAIL", "invoice", invoice.id)
     db.commit()
     return {
@@ -2563,8 +2582,13 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
                 "base_units_per_sale_unit": str(row.base_units_per_sale_unit) if row.base_units_per_sale_unit is not None else None,
                 "stock_allocations": [
                     {
-                        "batch_id": movement.batch_id, "batch_number": batch.batch_number,
-                        "quantity": str(movement.quantity), "movement_code": movement.movement_code,
+                        "movement_id": movement.id,
+                        "batch_id": movement.batch_id,
+                        "batch_number": batch.batch_number,
+                        "quantity": str(movement.quantity),
+                        "returned_quantity": str(stock_quantity(returned_by_movement.get(movement.id, Decimal("0")))),
+                        "returnable_quantity": str(stock_quantity(Decimal(movement.quantity) - returned_by_movement.get(movement.id, Decimal("0")))),
+                        "movement_code": movement.movement_code,
                     }
                     for movement, batch in invoice_stock_movements.get(row.id, [])
                 ],
@@ -2639,6 +2663,240 @@ def refund_payment(invoice_id: int, payload: RefundIn, request: Request, user: U
     log_event(db, request, user, "REFUND", "invoice", invoice.id, old_value={"net_paid": str(paid)}, new_value={"net_paid": str(net), "refund": str(amount)})
     db.commit()
     return {"refund_id": row.id, "net_paid": str(net), "outstanding": str(total - net), "status": invoice.status}
+
+
+
+
+def _invoice_stock_return_result(
+    db: Session,
+    return_row: InvoiceStockReturn,
+    *,
+    duplicate_request: bool = False,
+) -> dict:
+    rows = db.scalars(
+        select(InvoiceStockReturnLine)
+        .where(InvoiceStockReturnLine.return_id == return_row.id)
+        .order_by(InvoiceStockReturnLine.id)
+    ).all()
+    return {
+        "return_id": return_row.id,
+        "return_code": return_row.return_code,
+        "invoice_id": return_row.invoice_id,
+        "reason": return_row.reason,
+        "created_at": return_row.created_at,
+        "duplicate_request": duplicate_request,
+        "lines": [
+            {
+                "id": row.id,
+                "invoice_item_id": row.invoice_item_id,
+                "source_movement_id": row.source_movement_id,
+                "batch_id": row.batch_id,
+                "quantity": str(row.quantity),
+                "condition": row.condition,
+                "disposition": row.disposition,
+                "adjustment_id": row.adjustment_id,
+            }
+            for row in rows
+        ],
+    }
+
+
+@app.post("/api/finance/invoices/{invoice_id}/stock-returns")
+def create_invoice_stock_return(
+    invoice_id: int,
+    payload: InvoiceStockReturnIn,
+    request: Request,
+    user: User = Depends(require_permission("inventory.manage")),
+    db: Session = Depends(get_db),
+):
+    # Serialise returns for one invoice so two operators cannot both consume
+    # the same remaining returnable quantity from an original stock movement.
+    invoice = db.scalar(
+        select(Invoice).where(Invoice.id == invoice_id).with_for_update()
+    )
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+
+    canonical_payload = payload.model_dump(mode="json")
+    request_fingerprint = hashlib.sha256(
+        json.dumps(
+            canonical_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    existing_return = db.scalar(
+        select(InvoiceStockReturn).where(
+            InvoiceStockReturn.idempotency_key == payload.idempotency_key
+        )
+    )
+    if existing_return:
+        if (
+            existing_return.invoice_id != invoice.id
+            or existing_return.request_fingerprint != request_fingerprint
+        ):
+            raise HTTPException(409, "Stock return idempotency key was reused with different content")
+        return _invoice_stock_return_result(db, existing_return, duplicate_request=True)
+
+    invoice_items = {
+        row.id: row
+        for row in db.scalars(
+            select(InvoiceItem).where(InvoiceItem.invoice_id == invoice.id)
+        ).all()
+    }
+    requested_item_ids = {line.invoice_item_id for line in payload.lines}
+    if not requested_item_ids.issubset(invoice_items):
+        raise HTTPException(409, "A stock return line does not belong to this invoice")
+
+    movement_ids = sorted(line.source_movement_id for line in payload.lines)
+    movements = {
+        row.id: row
+        for row in db.scalars(
+            select(StockMovement)
+            .where(StockMovement.id.in_(movement_ids))
+            .order_by(StockMovement.id)
+            .with_for_update()
+        ).all()
+    }
+    if len(movements) != len(movement_ids):
+        raise HTTPException(409, "An original invoice stock movement was not found")
+
+    batch_ids = sorted({movements[line.source_movement_id].batch_id for line in payload.lines})
+    batches = {
+        row.id: row
+        for row in db.scalars(
+            select(InventoryBatch)
+            .where(InventoryBatch.id.in_(batch_ids))
+            .order_by(InventoryBatch.id)
+            .with_for_update()
+        ).all()
+    }
+    today = clinic_today()
+    prepared = []
+    maximum_quantity = Decimal("9999999999.999")
+
+    for line in payload.lines:
+        invoice_item = invoice_items[line.invoice_item_id]
+        movement = movements[line.source_movement_id]
+        batch = batches.get(movement.batch_id)
+        if (
+            movement.source_type != "invoice"
+            or movement.direction != "out"
+            or movement.source_id != invoice_item.id
+            or invoice_item.inventory_item_id is None
+            or movement.item_id != invoice_item.inventory_item_id
+            or batch is None
+            or batch.item_id != movement.item_id
+        ):
+            raise HTTPException(409, "The selected movement is not the original sale of this invoice item and batch")
+
+        quantity = stock_quantity(line.quantity)
+        already_returned = db.scalar(
+            select(func.coalesce(func.sum(InvoiceStockReturnLine.quantity), 0)).where(
+                InvoiceStockReturnLine.source_movement_id == movement.id
+            )
+        ) or Decimal("0")
+        returnable = stock_quantity(Decimal(movement.quantity) - Decimal(already_returned))
+        if quantity <= 0 or quantity > returnable:
+            raise HTTPException(
+                409,
+                f"Return quantity exceeds the unreturned quantity from movement {movement.id} ({returnable})",
+            )
+
+        if line.disposition == "restock":
+            if line.condition != "unopened_intact":
+                raise HTTPException(422, "Only unopened, intact stock can be returned to sellable inventory")
+            if batch.expiry_date is not None and batch.expiry_date < today:
+                raise HTTPException(409, "Expired stock cannot be returned to sellable inventory")
+            current = stock_quantity(Decimal(batch.remaining_quantity))
+            if current + quantity > maximum_quantity:
+                raise HTTPException(422, "Returned batch quantity exceeds supported inventory precision")
+
+        prepared.append((line, invoice_item, movement, batch, quantity))
+
+    return_row = InvoiceStockReturn(
+        return_code=f"ISR-{uuid.uuid4().hex[:16].upper()}",
+        invoice_id=invoice.id,
+        idempotency_key=payload.idempotency_key,
+        request_fingerprint=request_fingerprint,
+        reason=payload.reason,
+        created_by=user.id,
+    )
+    db.add(return_row)
+    db.flush()
+
+    result_lines = []
+    for line, invoice_item, original_movement, batch, quantity in prepared:
+        adjustment = None
+        if line.disposition == "restock":
+            adjustment = InventoryAdjustment(
+                batch_id=batch.id,
+                direction="in",
+                quantity=quantity,
+                reason=f"Customer return {return_row.return_code}: {payload.reason}"[:500],
+                created_by=user.id,
+            )
+            db.add(adjustment)
+            db.flush()
+            batch.remaining_quantity = stock_quantity(Decimal(batch.remaining_quantity) + quantity)
+            _create_stock_movement(
+                db,
+                item_id=batch.item_id,
+                batch_id=batch.id,
+                source_type="adjustment",
+                source_id=adjustment.id,
+                direction="in",
+                quantity=quantity,
+                unit_cost=Decimal(batch.unit_cost),
+                reason=f"Restocked from customer return {return_row.return_code}",
+                created_by=user.id,
+                occurred_at=adjustment.occurred_at,
+            )
+
+        return_line = InvoiceStockReturnLine(
+            return_id=return_row.id,
+            invoice_item_id=invoice_item.id,
+            source_movement_id=original_movement.id,
+            batch_id=batch.id,
+            quantity=quantity,
+            condition=line.condition,
+            disposition=line.disposition,
+            adjustment_id=adjustment.id if adjustment else None,
+        )
+        db.add(return_line)
+        result_lines.append({
+            "invoice_item_id": invoice_item.id,
+            "source_movement_id": original_movement.id,
+            "batch_id": batch.id,
+            "quantity": str(quantity),
+            "condition": line.condition,
+            "disposition": line.disposition,
+            "adjustment_id": adjustment.id if adjustment else None,
+        })
+
+    log_event(
+        db,
+        request,
+        user,
+        "INVOICE_STOCK_RETURN",
+        "invoice_stock_return",
+        return_row.id,
+        new_value={
+            "return_code": return_row.return_code,
+            "invoice_id": invoice.id,
+            "reason": payload.reason,
+            "lines": result_lines,
+            "financial_refund_created": False,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Stock return conflicts with an existing return or inventory record") from exc
+
+    return _invoice_stock_return_result(db, return_row)
 
 
 @app.get("/api/finance/expenses")
