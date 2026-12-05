@@ -173,6 +173,18 @@ export const api = {
 
   createExpense: (body: {category:string;description:string;amount:string;method:string;reference?:string;vendor?:string;notes?:string}) => request<{id:number;expense_code:string;amount:string;currency:'EGP'}>('/api/finance/expenses', {method:'POST',body:JSON.stringify(body)}),
   setOpeningBalance: (amount:string,direction:'income'|'expense') => request<{entry_id:number;entry_code:string;amount:string;currency:'EGP'}>('/api/finance/cashbook/opening-balance', {method:'POST',body:JSON.stringify({amount,direction})}),
+  createInvoiceStockReturn: (id:number,body:{
+    idempotency_key:string;reason:string;
+    lines:Array<{
+      invoice_item_id:number;source_movement_id:number;quantity:string;
+      condition:'unopened_intact'|'opened_or_damaged'|'temperature_excursion'|'expired';
+      disposition:'restock'|'quarantine'|'discard';
+    }>;
+  }) => request<{
+    return_id:number;return_code:string;invoice_id:number;reason:string;created_at:string;
+    duplicate_request:boolean;
+    lines:Array<{id:number;invoice_item_id:number;source_movement_id:number;batch_id:number;quantity:string;condition:string;disposition:string;adjustment_id:number|null}>;
+  }>(`/api/finance/invoices/${id}/stock-returns`,{method:'POST',body:JSON.stringify(body)}),
   invoiceDetail: (id:number) => request<InvoiceDetail>(`/api/finance/invoices/${id}`),
   logInvoicePrint: (id:number) => request<{ok:boolean}>(`/api/finance/invoices/${id}/print`, {method:'POST'}),
   createInvoice: (body: {visit_id:number; items:Array<{description:string;quantity:string;unit_price:string;inventory_item_id?:number;unit_conversion_id?:number}>; discount:string; idempotency_key:string}) => request<{id:number;invoice_code:string;subtotal:string;discount:string;total:string;currency:'EGP';status:string;duplicate_request?:boolean;stock_allocations?:Array<Record<string,unknown>>}>('/api/finance/invoices', { method: 'POST', body: JSON.stringify(body) }),
