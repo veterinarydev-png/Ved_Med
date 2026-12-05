@@ -484,9 +484,24 @@ if ($appConnectionExit -ne 0 -or $appConnection -cne 'vetmed_app') {
     throw 'The restricted Vet med runtime database account could not connect to its own database.'
 }
 $runtimeDdlExit = 0
+$runtimeDdlErrorFile = Join-Path $SecretsRoot 'runtime-ddl-denied.stderr'
+$runtimeDdlStdout = @()
+$runtimeDdlStderr = ''
 $env:PGPASSWORD = $runtimePassword
-$runtimeDdlOutput = & $Psql -h 127.0.0.1 -p $PostgresPort -U vetmed_app -d vetmed -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.vetmed_runtime_ddl_must_fail (id INTEGER)' 2>&1
-$runtimeDdlExit = $LASTEXITCODE
+try {
+    # In Windows PowerShell 5.1, native-command stderr can become a terminating
+    # ErrorRecord when ErrorActionPreference is Stop. Capture it to a protected
+    # file so the expected permission-denied result can be asserted below.
+    $runtimeDdlStdout = @(& $Psql -h 127.0.0.1 -p $PostgresPort -U vetmed_app -d vetmed -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.vetmed_runtime_ddl_must_fail (id INTEGER)' 2> $runtimeDdlErrorFile)
+    $runtimeDdlExit = $LASTEXITCODE
+    if (Test-Path -LiteralPath $runtimeDdlErrorFile -PathType Leaf) {
+        $runtimeDdlStderr = Get-Content -LiteralPath $runtimeDdlErrorFile -Raw
+    }
+    $runtimeDdlOutput = @($runtimeDdlStdout) + @($runtimeDdlStderr)
+}
+finally {
+    Remove-Item -LiteralPath $runtimeDdlErrorFile -Force -ErrorAction SilentlyContinue
+}
 if ($runtimeDdlExit -eq 0) {
     $env:PGPASSWORD = $pgSuperPassword
     Invoke-Psql -Arguments @('-h','127.0.0.1','-p',"$PostgresPort",'-U','postgres','-d','vetmed','-c','DROP TABLE IF EXISTS public.vetmed_runtime_ddl_must_fail')
