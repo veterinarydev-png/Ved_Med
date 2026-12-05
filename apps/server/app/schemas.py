@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
+from typing import Literal
+import uuid
 import re
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -23,7 +25,7 @@ class BackupPassphraseIn(BaseModel):
 
 
 class BootstrapIn(BaseModel):
-    token: str
+    token: str = Field(default="", max_length=256)
     username: str = Field(min_length=3, max_length=80)
     full_name: str = Field(min_length=2, max_length=160)
     password: str = Field(min_length=12, max_length=256)
@@ -964,3 +966,88 @@ class ClinicProfileUpdate(BaseModel):
         value = value.strip()
         return value or None
 
+
+
+class SyncPeerCreateIn(BaseModel):
+    peer_node_uid: str = Field(min_length=36, max_length=36)
+    display_name: str = Field(min_length=2, max_length=120)
+    allow_push: bool = True
+    allow_pull: bool = True
+
+    @field_validator("peer_node_uid")
+    @classmethod
+    def valid_peer_node_uid(cls, value: str) -> str:
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as exc:
+            raise ValueError("peer_node_uid must be a UUID") from exc
+
+    @field_validator("display_name")
+    @classmethod
+    def non_blank_peer_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("display_name cannot be blank")
+        return value
+
+    @model_validator(mode="after")
+    def require_a_direction(self):
+        if not self.allow_push and not self.allow_pull:
+            raise ValueError("At least one sync direction must be enabled")
+        return self
+
+
+class SyncPeerConnectionIn(BaseModel):
+    remote_base_url: str = Field(min_length=8, max_length=512)
+    outbound_token: str = Field(min_length=32, max_length=512)
+
+    @field_validator("remote_base_url", "outbound_token", mode="before")
+    @classmethod
+    def strip_peer_connection_values(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SyncPeerTransportIn(BaseModel):
+    enabled: bool
+
+
+class SyncEventIn(BaseModel):
+    source_event_id: int = Field(ge=1)
+    event_uid: str = Field(min_length=36, max_length=36)
+    source_node_uid: str = Field(min_length=36, max_length=36)
+    entity_type: str = Field(min_length=1, max_length=80)
+    sync_uid: str = Field(min_length=36, max_length=36)
+    revision: int = Field(ge=1)
+    operation: Literal["upsert", "delete"]
+    payload: dict
+    occurred_at: datetime
+
+    @field_validator("event_uid", "source_node_uid", "sync_uid")
+    @classmethod
+    def valid_event_uuid(cls, value: str) -> str:
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as exc:
+            raise ValueError("Sync event identifiers must be UUIDs") from exc
+
+    @field_validator("occurred_at")
+    @classmethod
+    def event_timestamp_must_be_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("Sync event timestamp must include a timezone")
+        return value
+
+
+class SyncInboxBatchIn(BaseModel):
+    events: list[SyncEventIn] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def unique_increasing_source_ids(self):
+        ids = [event.source_event_id for event in self.events]
+        if len(ids) != len(set(ids)) or ids != sorted(ids):
+            raise ValueError("Sync source event IDs must be unique and increasing")
+        return self
+
+
+class SyncAckIn(BaseModel):
+    last_event_id: int = Field(ge=0)
