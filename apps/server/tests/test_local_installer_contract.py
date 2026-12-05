@@ -15,6 +15,8 @@ def test_postgres_installer_credentials_are_written_to_a_protected_option_file()
     assert "Set-RestrictedAcl -Path $postgresOptionFile" in script
     assert "superpassword=$pgSuperPassword" in script
     assert "servicepassword=$pgServicePassword" in script
+    assert r"""$wingetOverride = '--mode unattended --unattendedmodeui none --optionfile "' + $postgresOptionFile + '"'""" in script
+    assert '--override $wingetOverride' in script
     assert '--superpassword $pgSuperPassword' not in script
     assert '--servicepassword $pgServicePassword' not in script
     assert r"""$installerArguments = '--mode unattended --unattendedmodeui none --debuglevel 4 --optionfile "' +""" in script
@@ -149,6 +151,7 @@ def test_background_api_only_checks_schema_heads_and_never_applies_migrations():
 
 def test_readiness_requires_current_schema_in_production():
     script = _main_api_script()
+    assert "_assert_production_schema_current" in script
     assert "assert_database_schema_current(db.connection(), server_root)" in script
     assert "if APP_ENV == \"production\":" in script
     assert "database, schema or file storage unavailable" in script
@@ -180,9 +183,8 @@ def test_alembic_online_and_offline_modes_use_migration_database_url():
     assert "os.getenv(\"VETMED_MIGRATION_DATABASE_URL\")" in script
     assert "os.getenv(\"VETMED_DATABASE_URL\")" in script
     assert "config.get_main_option(\"sqlalchemy.url\")" in script
-    assert "migration_url = (" in script
-    assert "context.configure(" in script
-    assert "url=migration_url" in script
+    assert "normalize_database_url(migration_url)" in script
+    assert "context.configure(url=migration_url" in script
     assert "context.configure(url=MIGRATION_DATABASE_URL" not in script
     assert "context.configure(url=DATABASE_URL" not in script
     assert "config.set_main_option(\"sqlalchemy.url\", migration_url.replace(\"%\", \"%%\"))" in script
@@ -241,8 +243,8 @@ def test_first_run_script_creates_local_only_service_environment_and_disables_pe
     assert "VETMED_STORAGE_BACKEND=local" in script
     assert "VETMED_BACKUP_STORAGE_BACKEND=local" in script
     assert "VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:" in script
-    assert "VETMED_SYNC_CREDENTIAL_KEY" not in script
-    assert "VETMED_SYNC_TRANSPORT_ENABLED" not in script
+    assert "VETMED_SYNC_CREDENTIAL_KEY=$syncCredentialKey" in script
+    assert "VETMED_SYNC_TRANSPORT_ENABLED=false" in script
 
 
 def test_local_first_run_acceptance_compares_database_to_bundled_alembic_head():
@@ -254,14 +256,13 @@ def test_local_first_run_acceptance_compares_database_to_bundled_alembic_head():
     assert "0020_sync_transport" not in script
 
 
-def test_first_run_script_is_single_complete_local_only_powershell_program():
+def test_first_run_script_is_single_complete_powershell_program_with_fernet_key_guard():
     script = _first_run_script()
     assert script.rstrip().endswith("Stop-Transcript | Out-Null")
     assert script.count("function New-Secret") == 1
     assert script.count("[READY] Vet med local server is installed and running.") == 1
-    assert "VETMED_SYNC_" not in script
-    assert "syncCredentialKey" not in script
-    assert "VETMED_BACKUP_STORAGE_BACKEND=local" in script
+    assert "$syncCredentialKey -notmatch '^[A-Za-z0-9_-]{43}=$'" in script
+    assert "$decodedSyncCredentialKey.Length -ne 32" in script
     assert not any(line.strip() == ") {" for line in script.splitlines())
 
 
@@ -356,9 +357,7 @@ def test_windows2022_baseline_guard_is_read_only_and_preserves_image_postgres14(
 def test_pg17_downloader_uses_official_edb_checksum_and_authenticode_without_winget():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "download-postgres17-installer.ps1").read_text(encoding="utf-8")
-    assert "$installerVersion = '17.12-3'" in script
-    assert '$installerUrl = "https://get.enterprisedb.com/postgresql/$installerName"' in script
-    assert '$installerName = "postgresql-$installerVersion-windows-x64.exe"' in script
+    assert "https://get.enterprisedb.com/postgresql/postgresql-17.12-3-windows-x64.exe" in script
     assert '$checksumUrl = "$installerUrl.sha256"' in script
     assert "e738477a0391b4c1c65a15ab1fc192b500262dd12a8e8dbeb49676c5ff73544e" in script
     assert "Get-FileHash" in script
