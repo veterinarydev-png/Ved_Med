@@ -12,6 +12,15 @@ from app.models import User, UserPermission
 from app.security import hash_password
 
 
+@pytest.fixture(autouse=True)
+def reset_storage_backend_between_tests():
+    from app.storage import reset_storage_backend
+
+    reset_storage_backend()
+    yield
+    reset_storage_backend()
+
+
 @pytest.fixture()
 def client():
     engine = create_engine(
