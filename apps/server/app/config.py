@@ -72,6 +72,7 @@ BOOTSTRAP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
 BOOTSTRAP_TOKEN = os.getenv("VETMED_BOOTSTRAP_TOKEN", "")
 if BOOTSTRAP_TOKEN and len(BOOTSTRAP_TOKEN) < 32:
     raise RuntimeError("VETMED_BOOTSTRAP_TOKEN must be at least 32 characters")
+SYNC_TRANSPORT_ENABLED = os.getenv("VETMED_SYNC_TRANSPORT_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 APP_ENV = os.getenv("VETMED_ENV", "development")
 CLINIC_NAME = os.getenv("VETMED_CLINIC_NAME", "Vet med Veterinary Clinic")
 # Financial records are fixed to Egyptian Pound in this edition.
