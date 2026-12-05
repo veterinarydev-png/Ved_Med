@@ -1481,18 +1481,19 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
         raise HTTPException(409, "Invoice parent records are unavailable")
     paid, total = _invoice_balances(db, invoice)
     invoice_item_ids = [row.id for row in invoice.items]
-    invoice_stock_movements: dict[int, list[StockMovement]] = {}
+    invoice_stock_movements: dict[int, list[tuple[StockMovement, InventoryBatch]]] = {}
     if invoice_item_ids:
-        movements = db.scalars(
-            select(StockMovement)
+        movement_rows = db.execute(
+            select(StockMovement, InventoryBatch)
+            .join(InventoryBatch, InventoryBatch.id == StockMovement.batch_id)
             .where(
                 StockMovement.source_type == "invoice",
                 StockMovement.source_id.in_(invoice_item_ids),
             )
             .order_by(StockMovement.id.asc())
         ).all()
-        for movement in movements:
-            invoice_stock_movements.setdefault(movement.source_id, []).append(movement)
+        for movement, batch in movement_rows:
+            invoice_stock_movements.setdefault(movement.source_id, []).append((movement, batch))
     log_event(db, request, user, "VIEW_FINANCIAL_DETAIL", "invoice", invoice.id)
     db.commit()
     return {
@@ -1514,12 +1515,15 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
             "inventory_name": row.inventory_name_snapshot,
             "inventory_unit_label": row.inventory_unit_label,
             "base_units_per_sale_unit": str(row.base_units_per_sale_unit) if row.base_units_per_sale_unit is not None else None,
-            "stock_movements": [{
-                "movement_code": movement.movement_code,
+            "stock_allocations": [{
+                "movement_id": movement.id,
                 "batch_id": movement.batch_id,
+                "batch_number": batch.batch_number,
                 "quantity": str(movement.quantity),
-                "direction": movement.direction,
-            } for movement in invoice_stock_movements.get(row.id, [])],
+                "returned_quantity": str(stock_quantity(Decimal("0"))),
+                "returnable_quantity": str(stock_quantity(Decimal(movement.quantity))),
+                "movement_code": movement.movement_code,
+            } for movement, batch in invoice_stock_movements.get(row.id, [])],
         } for row in invoice.items],
         "payments": [{"id": row.id, "amount": str(row.amount), "method": row.method,
                       "reference": row.reference, "kind": row.kind, "paid_at": row.paid_at,
