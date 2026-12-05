@@ -34,36 +34,29 @@ jobs:
         run: npm run build
 
   backend-tests:
-    name: Backend tests and migration smoke test
-    runs-on: ubuntu-latest
+    name: Backend tests in a fresh Python container (no upgrade or dependency cache)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: apps/server/requirements-dev.txt
-      - name: Check release version consistency
-        run: python scripts/check-release-version.py
-      - name: Install API and test dependencies
-        working-directory: apps/server
-        run: python -m pip install -r requirements-dev.txt
-      - name: Run API test suite
-        working-directory: apps/server
-        env:
-          PYTHONPATH: .
-        run: python -m pytest -q
-      - name: Compile Python sources
-        working-directory: apps/server
-        run: python -m compileall -q app migrations tests
-      - name: Verify fresh database migration
-        working-directory: apps/server
-        env:
-          VETMED_DATABASE_URL: sqlite:///./ci_migration_smoke.db
+      - name: Run full backend suite and clean-database migration in a disposable container
+        shell: bash
         run: |
-          python -m alembic upgrade head
-          python -m alembic current
-
+          docker pull python:3.12-slim
+          docker run --rm \
+            --volume "${GITHUB_WORKSPACE}:/workspace" \
+            --workdir /workspace \
+            python:3.12-slim \
+            sh -euc '
+              python -m pip install --no-cache-dir -r apps/server/requirements-dev.txt
+              python scripts/check-release-version.py
+              cd apps/server
+              export PYTHONPATH=.
+              python -m pytest -q
+              python -m compileall -q app migrations tests
+              export VETMED_DATABASE_URL=sqlite:////tmp/vetmed-clean-container.sqlite3
+              python -m alembic upgrade head
+              python -m alembic current
+            '
   postgres-17-acceptance:
     name: PostgreSQL 17 migration and append-only acceptance
     runs-on: ubuntu-latest
