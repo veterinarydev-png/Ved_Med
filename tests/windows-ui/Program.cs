@@ -21,20 +21,42 @@ var deadline = Stopwatch.StartNew();
 Window? window = null;
 AutomationElement? loginButton = null;
 AutomationElement? productHeading = null;
+var observedTitles = new HashSet<string>(StringComparer.Ordinal);
 
 while (deadline.Elapsed < TimeSpan.FromSeconds(40))
 {
     try
     {
-        window ??= app.GetMainWindow(automation);
-        if (window is not null)
+        // Tauri/WebView2 can briefly expose an empty startup window before the
+        // renderer's real top-level window is ready. Re-enumerate every pass
+        // instead of permanently pinning the first handle returned by UIA.
+        foreach (var candidate in app.GetAllTopLevelWindows(automation))
         {
-            loginButton = window.FindFirstDescendant(cf => cf.ByName("تسجيل الدخول"));
-            productHeading = window.FindFirstDescendant(cf => cf.ByName("Vet med"));
-            if (loginButton is not null && productHeading is not null)
+            var title = candidate.Title ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(title) && observedTitles.Add(title))
             {
+                Console.WriteLine($"[INFO] Observed top-level window: {title}");
+            }
+
+            var candidateLoginButton = candidate.FindFirstDescendant(cf => cf.ByName("تسجيل الدخول"));
+            var candidateProductHeading = candidate.FindFirstDescendant(cf => cf.ByName("Vet med"));
+            if (candidateLoginButton is not null && candidateProductHeading is not null)
+            {
+                window = candidate;
+                loginButton = candidateLoginButton;
+                productHeading = candidateProductHeading;
                 break;
             }
+
+            if (window is null || (string.IsNullOrWhiteSpace(window.Title) && !string.IsNullOrWhiteSpace(title)))
+            {
+                window = candidate;
+            }
+        }
+
+        if (loginButton is not null && productHeading is not null)
+        {
+            break;
         }
     }
     catch (Exception ex)
@@ -50,19 +72,23 @@ if (window is null)
     throw new InvalidOperationException("The installed application did not expose a main window through Windows UI Automation.");
 }
 
-Console.WriteLine($"[INFO] Window title: {window.Title}");
+Console.WriteLine($"[INFO] Selected window title: {window.Title}");
 
 if (loginButton is null || productHeading is null)
 {
-    var visibleNames = window.FindAllDescendants()
-        .Select(element => element.Name)
-        .Where(name => !string.IsNullOrWhiteSpace(name))
-        .Distinct()
-        .Take(80);
-    Console.Error.WriteLine("[FAIL] Could not locate expected login controls. Accessible names:");
-    foreach (var name in visibleNames)
+    Console.Error.WriteLine("[FAIL] Could not locate expected login controls. Top-level window diagnostics:");
+    foreach (var candidate in app.GetAllTopLevelWindows(automation))
     {
-        Console.Error.WriteLine($"  - {name}");
+        Console.Error.WriteLine($"  [WINDOW] Title: '{candidate.Title}'");
+        var visibleNames = candidate.FindAllDescendants()
+            .Select(element => element.Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct()
+            .Take(80);
+        foreach (var name in visibleNames)
+        {
+            Console.Error.WriteLine($"    - {name}");
+        }
     }
 
     throw new InvalidOperationException(
