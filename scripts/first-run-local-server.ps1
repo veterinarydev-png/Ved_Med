@@ -484,23 +484,37 @@ if ($appConnectionExit -ne 0 -or $appConnection -cne 'vetmed_app') {
     throw 'The restricted Vet med runtime database account could not connect to its own database.'
 }
 $runtimeDdlExit = 0
-$runtimeDdlErrorFile = Join-Path $SecretsRoot 'runtime-ddl-denied.stderr'
-$runtimeDdlStdout = @()
+$runtimeDdlStdout = ''
 $runtimeDdlStderr = ''
+$runtimeDdlProcess = $null
 $env:PGPASSWORD = $runtimePassword
 try {
-    # In Windows PowerShell 5.1, native-command stderr can become a terminating
-    # ErrorRecord when ErrorActionPreference is Stop. Capture it to a protected
-    # file so the expected permission-denied result can be asserted below.
-    $runtimeDdlStdout = @(& $Psql -h 127.0.0.1 -p $PostgresPort -U vetmed_app -d vetmed -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.vetmed_runtime_ddl_must_fail (id INTEGER)' 2> $runtimeDdlErrorFile)
-    $runtimeDdlExit = $LASTEXITCODE
-    if (Test-Path -LiteralPath $runtimeDdlErrorFile -PathType Leaf) {
-        $runtimeDdlStderr = Get-Content -LiteralPath $runtimeDdlErrorFile -Raw
+    # Use ProcessStartInfo instead of PowerShell's native-command pipeline:
+    # Windows PowerShell 5.1 promotes native stderr to a terminating ErrorRecord
+    # under ErrorActionPreference=Stop even though this denial is expected.
+    $runtimeDdlCommand = 'CREATE TABLE public.vetmed_runtime_ddl_must_fail (id INTEGER)'
+    $runtimeDdlStartInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $runtimeDdlStartInfo.FileName = $Psql
+    $runtimeDdlStartInfo.Arguments = "-h 127.0.0.1 -p $PostgresPort -U vetmed_app -d vetmed -v ON_ERROR_STOP=1 -c `"$runtimeDdlCommand`""
+    $runtimeDdlStartInfo.UseShellExecute = $false
+    $runtimeDdlStartInfo.RedirectStandardOutput = $true
+    $runtimeDdlStartInfo.RedirectStandardError = $true
+    $runtimeDdlStartInfo.CreateNoWindow = $true
+    $runtimeDdlProcess = New-Object System.Diagnostics.Process
+    $runtimeDdlProcess.StartInfo = $runtimeDdlStartInfo
+    if (!$runtimeDdlProcess.Start()) {
+        throw 'Could not start psql to verify the runtime DDL restriction.'
     }
-    $runtimeDdlOutput = @($runtimeDdlStdout) + @($runtimeDdlStderr)
+    $runtimeDdlStdout = $runtimeDdlProcess.StandardOutput.ReadToEnd()
+    $runtimeDdlStderr = $runtimeDdlProcess.StandardError.ReadToEnd()
+    $runtimeDdlProcess.WaitForExit()
+    $runtimeDdlExit = $runtimeDdlProcess.ExitCode
+    $runtimeDdlOutput = @($runtimeDdlStdout, $runtimeDdlStderr)
 }
 finally {
-    Remove-Item -LiteralPath $runtimeDdlErrorFile -Force -ErrorAction SilentlyContinue
+    if ($runtimeDdlProcess) {
+        $runtimeDdlProcess.Dispose()
+    }
 }
 if ($runtimeDdlExit -eq 0) {
     $env:PGPASSWORD = $pgSuperPassword
