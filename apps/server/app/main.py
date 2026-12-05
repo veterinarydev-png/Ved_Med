@@ -1480,6 +1480,19 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
     if not owner or not visit or not pet:
         raise HTTPException(409, "Invoice parent records are unavailable")
     paid, total = _invoice_balances(db, invoice)
+    invoice_item_ids = [row.id for row in invoice.items]
+    invoice_stock_movements: dict[int, list[StockMovement]] = {}
+    if invoice_item_ids:
+        movements = db.scalars(
+            select(StockMovement)
+            .where(
+                StockMovement.source_type == "invoice",
+                StockMovement.source_id.in_(invoice_item_ids),
+            )
+            .order_by(StockMovement.id.asc())
+        ).all()
+        for movement in movements:
+            invoice_stock_movements.setdefault(movement.source_id, []).append(movement)
     log_event(db, request, user, "VIEW_FINANCIAL_DETAIL", "invoice", invoice.id)
     db.commit()
     return {
@@ -1493,8 +1506,21 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
         "clinic_license_number": invoice.clinic_license_number,
         "subtotal": str(invoice.subtotal), "discount": str(invoice.discount), "total": str(total), "paid": str(paid),
         "outstanding": str(total - paid), "status": invoice.status,
-        "items": [{"id": row.id, "description": row.description, "quantity": str(row.quantity),
-                   "unit_price": str(row.unit_price), "line_total": str(row.line_total)} for row in invoice.items],
+        "items": [{
+            "id": row.id, "description": row.description, "quantity": str(row.quantity),
+            "unit_price": str(row.unit_price), "line_total": str(row.line_total),
+            "inventory_item_id": row.inventory_item_id,
+            "inventory_sku": row.inventory_sku_snapshot,
+            "inventory_name": row.inventory_name_snapshot,
+            "inventory_unit_label": row.inventory_unit_label,
+            "base_units_per_sale_unit": str(row.base_units_per_sale_unit) if row.base_units_per_sale_unit is not None else None,
+            "stock_movements": [{
+                "movement_code": movement.movement_code,
+                "batch_id": movement.batch_id,
+                "quantity": str(movement.quantity),
+                "direction": movement.direction,
+            } for movement in invoice_stock_movements.get(row.id, [])],
+        } for row in invoice.items],
         "payments": [{"id": row.id, "amount": str(row.amount), "method": row.method,
                       "reference": row.reference, "kind": row.kind, "paid_at": row.paid_at,
                       "created_by": row.created_by} for row in sorted(invoice.payments, key=lambda item: item.paid_at)],
