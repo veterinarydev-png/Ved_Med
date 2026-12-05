@@ -856,3 +856,53 @@ class SyncTombstone(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InvoiceStockReturn(Base):
+    """An explicitly approved physical return against an invoice stock movement."""
+    __tablename__ = "invoice_stock_returns"
+    __table_args__ = (
+        UniqueConstraint("return_code", name="uq_invoice_stock_returns_code"),
+        UniqueConstraint("idempotency_key", name="uq_invoice_stock_returns_idempotency"),
+        CheckConstraint("length(trim(reason)) > 0", name="ck_invoice_stock_returns_reason"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    return_code: Mapped[str] = mapped_column(String(24), nullable=False)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False, index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class InvoiceStockReturnLine(Base):
+    """An immutable disposition for a quantity previously sold from one exact batch."""
+    __tablename__ = "invoice_stock_return_lines"
+    __table_args__ = (
+        UniqueConstraint("return_id", "source_movement_id", name="uq_invoice_stock_return_movement"),
+        CheckConstraint("quantity > 0", name="ck_invoice_stock_return_line_quantity"),
+        CheckConstraint(
+            "condition IN ('unopened_intact', 'opened_or_damaged', 'temperature_excursion', 'expired')",
+            name="ck_invoice_stock_return_line_condition",
+        ),
+        CheckConstraint(
+            "disposition IN ('restock', 'quarantine', 'discard')",
+            name="ck_invoice_stock_return_line_disposition",
+        ),
+        CheckConstraint(
+            "(disposition = 'restock' AND condition = 'unopened_intact' AND adjustment_id IS NOT NULL) OR "
+            "(disposition IN ('quarantine', 'discard') AND adjustment_id IS NULL)",
+            name="ck_invoice_stock_return_line_adjustment",
+        ),
+        Index("ix_invoice_stock_return_lines_source_movement", "source_movement_id"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    return_id: Mapped[int] = mapped_column(ForeignKey("invoice_stock_returns.id", ondelete="RESTRICT"), nullable=False, index=True)
+    invoice_item_id: Mapped[int] = mapped_column(ForeignKey("invoice_items.id", ondelete="RESTRICT"), nullable=False, index=True)
+    source_movement_id: Mapped[int] = mapped_column(ForeignKey("stock_movements.id", ondelete="RESTRICT"), nullable=False)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
+    condition: Mapped[str] = mapped_column(String(32), nullable=False)
+    disposition: Mapped[str] = mapped_column(String(12), nullable=False)
+    adjustment_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_adjustments.id", ondelete="RESTRICT"), nullable=True)
