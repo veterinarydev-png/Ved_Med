@@ -1,6 +1,3 @@
-    assert r"""$installerArguments = '--mode unattended --unattendedmodeui none --debuglevel 4 --optionfile \"' +""" in script
-    assert "Start-Process -FilePath $PostgresInstallerPath -ArgumentList $installerArguments" in script
-    assert "wingetOverride" not in script
 from __future__ import annotations
 
 from pathlib import Path
