@@ -53,10 +53,13 @@ def main() -> int:
 
         password = "Long-Shared-Clinic-Password-2026!"
         with TestClient(app) as client:
+            bootstrap_token_file = Path(data_root) / "server-data" / "bootstrap.token"
+            bootstrap_token = bootstrap_token_file.read_text(encoding="utf-8").strip()
+            assert len(bootstrap_token) >= 32, "The isolated bootstrap token was not generated securely"
             bootstrap = client.post(
                 "/api/bootstrap",
                 json={
-                    "token": "",
+                    "token": bootstrap_token,
                     "username": "shared-admin",
                     "full_name": "Shared Clinic Administrator",
                     "password": password,
