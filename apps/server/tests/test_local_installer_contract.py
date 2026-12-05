@@ -67,6 +67,10 @@ def test_local_setup_separates_database_owner_and_restricted_runtime_login():
     assert "CREATE TABLE public.vetmed_runtime_ddl_must_fail" in script
     assert "permission denied for schema public" in script
     assert "runtimeDdlOutput" in script
+    assert "$runtimeDdlErrorFile = Join-Path $SecretsRoot 'runtime-ddl-denied.stderr'" in script
+    assert "2> $runtimeDdlErrorFile" in script
+    assert "Get-Content -LiteralPath $runtimeDdlErrorFile -Raw" in script
+    assert "Remove-Item -LiteralPath $runtimeDdlErrorFile" in script
     assert "range(180)" in script
 
 
