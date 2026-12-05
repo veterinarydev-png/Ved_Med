@@ -968,6 +968,54 @@ class ClinicProfileUpdate(BaseModel):
 
 
 
+class InvoiceStockReturnLineIn(BaseModel):
+    invoice_item_id: int = Field(ge=1)
+    source_movement_id: int = Field(ge=1)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+    condition: Literal[
+        "unopened_intact",
+        "opened_or_damaged",
+        "temperature_excursion",
+        "expired",
+    ]
+    disposition: Literal["restock", "quarantine", "discard"]
+
+    @model_validator(mode="after")
+    def require_safe_restock_condition(self):
+        if self.disposition == "restock" and self.condition != "unopened_intact":
+            raise ValueError("Only unopened, intact items may be returned to sellable stock")
+        return self
+
+
+class InvoiceStockReturnIn(BaseModel):
+    idempotency_key: str = Field(min_length=16, max_length=64)
+    reason: str = Field(min_length=3, max_length=500)
+    lines: list[InvoiceStockReturnLineIn] = Field(min_length=1, max_length=100)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def validate_stock_return_idempotency_key(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{16,64}", value):
+            raise ValueError("idempotency_key must contain 16-64 safe ASCII characters")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def non_blank_stock_return_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("reason must contain at least three characters")
+        return value
+
+    @model_validator(mode="after")
+    def unique_original_movements(self):
+        movement_ids = [line.source_movement_id for line in self.lines]
+        if len(movement_ids) != len(set(movement_ids)):
+            raise ValueError("A return request cannot include the same original stock movement twice")
+        return self
+
+
 class SyncPeerCreateIn(BaseModel):
     peer_node_uid: str = Field(min_length=36, max_length=36)
     display_name: str = Field(min_length=2, max_length=120)
