@@ -10,46 +10,76 @@ from io import BytesIO
 import re
 import uuid
 from contextlib import asynccontextmanager
+from starlette.background import BackgroundTask
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text
+from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
 
 from .audit import append_audit, verify_audit_chain
-from .backup_tool import create_backup as create_encrypted_backup, decrypt_backup, sha256 as backup_sha256
+from .backup_tool import create_backup as create_encrypted_backup, decrypt_backup, inspect_backup_payload, sha256 as backup_sha256
+from .backup_storage import BackupArchiveError, S3CompatibleBackupStore, SupabaseBackupArchiveStore
+from .cloud_backup import (
+    cloud_backup_tools_available, create_supabase_backup, verify_supabase_backup_payload,
+)
 from .config import (
-    APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
+    APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BACKUP_STORAGE_BACKEND,
+    BACKUP_S3_ENDPOINT_URL, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID,
+    BACKUP_S3_SECRET_ACCESS_KEY, BACKUP_S3_REGION, BACKUP_S3_PREFIX,
+    BACKUP_SUPABASE_BUCKET,
+    BOOTSTRAP_TOKEN, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
     DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
 )
 from .database import Base, engine, get_db
+from .schema_guard import assert_database_schema_current
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
     InventoryItem, InventoryDispense, InventoryReceipt, InventoryUnitConversion, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, StockMovement, ClinicProfile, Invoice, InvoiceItem, LoginAttempt,
     Owner, Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, User, UserPermission,
-    UserProfilePhoto, Vaccination, Visit, VitalSign,
+    UserProfilePhoto, Vaccination, Visit, VitalSign, SyncNode, SyncPeer, SyncInbox,
+    SyncOutbox, SyncCursor, SyncConflict, SyncTombstone,
 )
 from .schemas import (
     AnesthesiaObservationIn, AnesthesiaRecordCreateIn, AnesthesiaRecordIn, AnesthesiaRecordOut, BootstrapIn, ClinicProfileUpdate, DiagnosisIn, DiagnosticTestIn, DischargeIn, FollowUpIn, HospitalizationIn,
     BackupPassphraseIn, ExpenseCreate, InventoryAdjustmentCreate, InventoryItemCreate, InventoryItemUpdate, InventoryUnitConversionCreate, InventoryReceiptCreate, InventoryReceiptPay, InventoryStocktake, SupplierCreditSettlementCreate, SupplierReturnCreate,
+    SyncPeerCreateIn, SyncPeerConnectionIn, SyncPeerTransportIn, SyncInboxBatchIn, SyncAckIn,
     InvoiceCreate, ChangePasswordIn, LoginIn, MedicalHistoryIn, OpeningBalanceCreate, OwnerCreate, OwnerOut, PaymentIn, PetCreate,
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
-from .schema_guard import assert_database_schema_current
 from .security import (
     get_current_user, hash_password, issue_session, login_throttled,
     record_login_attempt, require_permission, token_digest, verify_password,
 )
 from .models import utcnow
+from .storage import (
+    ATTACHMENTS_BUCKET, PROFILE_PHOTOS_BUCKET, USER_PROFILE_PHOTOS_BUCKET,
+    StorageError, StorageObjectNotFound, get_storage_backend,
+)
+from .sync import (
+    SYNC_ENTITY_CLASSES, SYNC_ENTITY_TABLES, get_sync_node_for_session,
+    register_sync_capture,
+)
+from .sync_credentials import (
+    SyncCredentialKeyUnavailable, SyncCredentialInvalid,
+    decrypt_outbound_token, encrypt_outbound_token, normalize_remote_base_url,
+)
+from .sync_transport import sync_transport_loop
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+register_sync_capture()
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
@@ -83,6 +113,26 @@ async def lifespan(application: FastAPI):
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_single_primary_admin "
                 "ON users (is_primary_admin) WHERE is_primary_admin = TRUE"
             )
+
+        # create_all() does not evolve tables that already exist in local-first
+        # SQLite databases. Keep sync peer credential columns compatible without
+        # requiring a destructive reset or silently dropping registered peers.
+        peer_columns = {column["name"] for column in inspect(engine).get_columns("sync_peers")}
+        with engine.begin() as connection:
+            if "remote_base_url" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN remote_base_url VARCHAR(512)")
+            if "outbound_token_ciphertext" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN outbound_token_ciphertext TEXT")
+            if "transport_enabled" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN transport_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+            if "transport_failure_count" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN transport_failure_count INTEGER NOT NULL DEFAULT 0")
+            if "transport_last_attempt_at" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN transport_last_attempt_at TIMESTAMP WITH TIME ZONE")
+            if "transport_last_success_at" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN transport_last_success_at TIMESTAMP WITH TIME ZONE")
+            if "transport_last_error" not in peer_columns:
+                connection.exec_driver_sql("ALTER TABLE sync_peers ADD COLUMN transport_last_error TEXT")
 
         # Fail closed when a development database contains foreign-currency invoices.
         # Existing values are never relabeled as EGP without an audited FX conversion.
@@ -136,7 +186,7 @@ async def lifespan(application: FastAPI):
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS stock_movements_no_delete BEFORE DELETE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock_movements are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS inventory_dispenses_no_update BEFORE UPDATE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS inventory_dispenses_no_delete BEFORE DELETE ON inventory_dispenses BEGIN SELECT RAISE(ABORT, 'inventory_dispenses are append-only'); END")
-    if not BOOTSTRAP_TOKEN_FILE.exists():
+    if not BOOTSTRAP_TOKEN and not BOOTSTRAP_TOKEN_FILE.exists():
         token = secrets.token_urlsafe(36)
         BOOTSTRAP_TOKEN_FILE.write_text(token, encoding="utf-8")
         try:
@@ -144,11 +194,33 @@ async def lifespan(application: FastAPI):
         except OSError:
             pass
         print(f"Vet med one-time bootstrap token saved to: {BOOTSTRAP_TOKEN_FILE}")
-    yield
+    worker_task = None
+    worker_stop = None
+    if not hasattr(application.state, "test_session_factory"):
+        worker_stop = asyncio.Event()
+        worker_task = asyncio.create_task(sync_transport_loop(SessionLocal, worker_stop, app_env=APP_ENV))
+    try:
+        yield
+    finally:
+        if worker_stop is not None:
+            worker_stop.set()
+        if worker_task is not None:
+            try:
+                await asyncio.wait_for(worker_task, timeout=5)
+            except asyncio.TimeoutError:
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
 
 
 app = FastAPI(
     title="Vet med API", version="0.4.21", description="LAN-first veterinary clinic management API", lifespan=lifespan,
+    # The clinic uses its own audit trail and does not configure OpenTelemetry.
+    # Disable FastAPI's optional native OTel hooks so an unrelated SDK/API
+    # signature change cannot break request handling in production or CI.
+    telemetry={"tracing": False, "metrics": False, "logs": False},
     docs_url=None if APP_ENV == "production" else "/docs",
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
@@ -158,7 +230,7 @@ app.add_middleware(
     allow_origins=["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "X-Device-ID", "X-Bootstrap-Token"],
+    allow_headers=["Authorization", "Content-Type", "X-Device-ID", "X-Bootstrap-Token", "X-VetMed-Sync-Node"],
 )
 
 
@@ -323,32 +395,809 @@ def health():
     return {"status": "ok", "service": "vetmed-api", "version": app.version}
 
 
+def _assert_production_schema_current(db: Session) -> None:
+    """Read-only schema guard: the runtime role must never apply migrations."""
+    server_root = Path(__file__).resolve().parents[1]
+    assert_database_schema_current(db.connection(), server_root)
+
+
 @app.get("/health/ready")
 def readiness():
-    """Readiness probe: verify the configured database and local file store."""
+    """Readiness probe: verify DB, current schema and selected file store."""
     session_factory = getattr(app.state, "test_session_factory", SessionLocal)
     try:
         with session_factory() as db:
             db.execute(sql_text("SELECT 1"))
             if APP_ENV == "production":
-                server_root = Path(__file__).resolve().parents[1]
-                assert_database_schema_current(db.connection(), server_root)
-        uploads = DATA_DIR / "uploads"
-        uploads.mkdir(parents=True, exist_ok=True)
-        if not uploads.is_dir() or not os.access(uploads, os.W_OK):
-            raise OSError("Local upload store is not writable")
+                _assert_production_schema_current(db)
+        storage = get_storage_backend()
+        storage.check_health()
+        if BACKUP_STORAGE_BACKEND == "s3":
+            # Remote R2 read access is checked at startup; writes are validated
+            # only when creating an archive.
+            _get_s3_backup_store().check_read_health()
+        elif BACKUP_STORAGE_BACKEND == "supabase":
+            # Temporary encrypted archives share the project's private Storage
+            # service, but use a dedicated bucket separate from patient files.
+            _get_supabase_backup_store().check_read_health()
     except Exception:
         raise HTTPException(503, "Vet med is not ready: database, schema or file storage unavailable")
-    return {"status": "ready", "service": "vetmed-api", "version": app.version, "database": "reachable", "storage": "writable"}
+    storage_status = "writable" if storage.is_local else "connected"
+    return {
+        "status": "ready", "service": "vetmed-api", "version": app.version,
+        "database": "reachable", "storage": storage_status,
+        "storage_backend": storage.backend_name,
+    }
+
+
+def _sync_peer_auth(request: Request, db: Session, *, direction: str) -> SyncPeer:
+    if APP_ENV == "production" and request.url.scheme.lower() != "https":
+        raise HTTPException(400, "Peer synchronization requires HTTPS")
+    authorization = request.headers.get("authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    peer_uid = request.headers.get("X-VetMed-Sync-Node", "").strip()
+    if scheme.lower() != "bearer" or not token or len(token) > 256:
+        raise HTTPException(401, "Sync peer authentication required")
+    try:
+        peer_uid = str(uuid.UUID(peer_uid))
+    except ValueError:
+        raise HTTPException(401, "Registered sync peer identity is required") from None
+    peer = db.scalar(
+        select(SyncPeer).where(
+            SyncPeer.peer_node_uid == peer_uid,
+            SyncPeer.token_hash == token_digest(token),
+            SyncPeer.is_active.is_(True),
+        )
+    )
+    if not peer:
+        raise HTTPException(401, "Sync peer token is invalid or revoked")
+    if direction == "push" and not peer.allow_push:
+        raise HTTPException(403, "This peer is not allowed to push sync events")
+    if direction == "pull" and not peer.allow_pull:
+        raise HTTPException(403, "This peer is not allowed to pull sync events")
+    peer.last_seen_at = utcnow()
+    return peer
+
+
+def _sync_peer_can_pull(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SyncPeer:
+    return _sync_peer_auth(request, db, direction="pull")
+
+
+def _sync_peer_can_push(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SyncPeer:
+    return _sync_peer_auth(request, db, direction="push")
+
+
+def _sync_cursor_for_peer(db: Session, peer_node_uid: str, direction: str) -> SyncCursor:
+    statement = (
+        select(SyncCursor)
+        .where(
+            SyncCursor.peer_node_uid == peer_node_uid,
+            SyncCursor.direction == direction,
+        )
+        .with_for_update()
+    )
+    cursor = db.scalar(statement)
+    if cursor is not None:
+        return cursor
+
+    values = {
+        "peer_node_uid": peer_node_uid,
+        "direction": direction,
+        "last_event_id": 0,
+        "last_offered_event_id": 0,
+        "updated_at": utcnow(),
+    }
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        db.execute(
+            pg_insert(SyncCursor).values(**values).on_conflict_do_nothing(
+                index_elements=[SyncCursor.peer_node_uid, SyncCursor.direction]
+            )
+        )
+    elif dialect == "sqlite":
+        db.execute(
+            sqlite_insert(SyncCursor).values(**values).on_conflict_do_nothing(
+                index_elements=[SyncCursor.peer_node_uid, SyncCursor.direction]
+            )
+        )
+    else:
+        db.add(SyncCursor(**values))
+        db.flush()
+    cursor = db.scalar(statement)
+    if cursor is None:
+        raise RuntimeError("Could not initialize the sync cursor for this peer")
+    return cursor
+
+def _reset_sync_delivery_markers(db: Session, node_uid: str) -> None:
+    """Require a full replay when a new pull-capable peer joins or returns."""
+    db.execute(
+        update(SyncOutbox)
+        .where(SyncOutbox.source_node_uid == node_uid)
+        .values(published_at=None)
+    )
+    db.execute(
+        update(SyncTombstone)
+        .where(SyncTombstone.source_node_uid == node_uid)
+        .values(acknowledged_at=None)
+    )
+
+
+def _refresh_sync_delivery_markers(db: Session, node_uid: str) -> None:
+    """Mark events delivered only after every active pull peer has acknowledged them.
+
+    Each peer has its own monotonic push cursor. The global published marker is
+    only a summary; a newly registered/reactivated pull peer resets it so historical
+    events and deletion tombstones remain eligible for that peer's initial replay.
+    """
+    # Ensure cursor and peer state changes in this request are visible to the query.
+    db.flush()
+    peer_cursors = db.execute(
+        select(SyncPeer.peer_node_uid, SyncCursor.last_event_id)
+        .outerjoin(
+            SyncCursor,
+            and_(
+                SyncCursor.peer_node_uid == SyncPeer.peer_node_uid,
+                SyncCursor.direction == "push",
+            ),
+        )
+        .where(
+            SyncPeer.is_active.is_(True),
+            SyncPeer.allow_pull.is_(True),
+        )
+    ).all()
+    if not peer_cursors:
+        return
+
+    # A missing cursor is treated as zero, never as an acknowledgement.
+    acknowledged_through = min(int(last_event_id or 0) for _peer_uid, last_event_id in peer_cursors)
+    if acknowledged_through <= 0:
+        return
+
+    now = utcnow()
+    db.execute(
+        update(SyncOutbox)
+        .where(
+            SyncOutbox.source_node_uid == node_uid,
+            SyncOutbox.id <= acknowledged_through,
+            SyncOutbox.published_at.is_(None),
+        )
+        .values(published_at=now)
+    )
+
+    acknowledged_tombstones = (
+        select(SyncTombstone.id)
+        .join(
+            SyncOutbox,
+            and_(
+                SyncOutbox.source_node_uid == SyncTombstone.source_node_uid,
+                SyncOutbox.entity_type == SyncTombstone.entity_type,
+                SyncOutbox.sync_uid == SyncTombstone.sync_uid,
+                SyncOutbox.revision == SyncTombstone.revision,
+            ),
+        )
+        .where(
+            SyncOutbox.source_node_uid == node_uid,
+            SyncOutbox.id <= acknowledged_through,
+            SyncOutbox.operation == "delete",
+        )
+    )
+    db.execute(
+        update(SyncTombstone)
+        .where(
+            SyncTombstone.id.in_(acknowledged_tombstones),
+            SyncTombstone.acknowledged_at.is_(None),
+        )
+        .values(acknowledged_at=now)
+    )
+
+
+@app.get("/api/sync/status")
+def sync_status(
+    user: User = Depends(require_permission("sync.view")),
+    db: Session = Depends(get_db),
+):
+    """Expose truthful sync queue health; inbound events are staged, not applied."""
+    node = get_sync_node_for_session(db)
+    peer_count = db.scalar(select(func.count(SyncPeer.id))) or 0
+    active_peer_count = db.scalar(
+        select(func.count(SyncPeer.id)).where(SyncPeer.is_active.is_(True))
+    ) or 0
+    outbox_pending = db.scalar(
+        select(func.count(SyncOutbox.id)).where(
+            SyncOutbox.source_node_uid == node.node_uid,
+            SyncOutbox.published_at.is_(None),
+        )
+    ) or 0
+    outbox_published = db.scalar(
+        select(func.count(SyncOutbox.id)).where(
+            SyncOutbox.source_node_uid == node.node_uid,
+            SyncOutbox.published_at.is_not(None),
+        )
+    ) or 0
+    open_conflicts = db.scalar(
+        select(func.count(SyncConflict.id)).where(SyncConflict.status == "open")
+    ) or 0
+    inbox_counts = {key: 0 for key in ("received", "applied", "conflict", "rejected")}
+    for status_value, count_value in db.execute(
+        select(SyncInbox.status, func.count(SyncInbox.id)).group_by(SyncInbox.status)
+    ).all():
+        if status_value in inbox_counts:
+            inbox_counts[status_value] = int(count_value)
+    latest_outbox_at = db.scalar(
+        select(func.max(SyncOutbox.occurred_at)).where(SyncOutbox.source_node_uid == node.node_uid)
+    )
+    latest_peer_seen_at = db.scalar(select(func.max(SyncPeer.last_seen_at)))
+    transport_enabled_peer_count = db.scalar(
+        select(func.count(SyncPeer.id)).where(
+            SyncPeer.is_active.is_(True), SyncPeer.transport_enabled.is_(True)
+        )
+    ) or 0
+    db.commit()
+    return {
+        "node_uid": node.node_uid,
+        "node_name": node.node_name,
+        "created_at": node.created_at,
+        "peer_count": int(peer_count),
+        "active_peer_count": int(active_peer_count),
+        "outbox_pending": int(outbox_pending),
+        "outbox_published": int(outbox_published),
+        "inbox_counts": inbox_counts,
+        "open_conflicts": int(open_conflicts),
+        "latest_outbox_at": latest_outbox_at,
+        "latest_peer_seen_at": latest_peer_seen_at,
+        "transport_enabled_peer_count": int(transport_enabled_peer_count),
+        "transport_mode": "staging_only",
+    }
+
+
+@app.get("/api/sync/peers")
+def list_sync_peers(
+    request: Request,
+    user: User = Depends(require_permission("sync.view")),
+    db: Session = Depends(get_db),
+):
+    node = get_sync_node_for_session(db)
+    peers = db.scalars(select(SyncPeer).order_by(SyncPeer.created_at.desc())).all()
+    db.commit()
+    return {
+        "node_uid": node.node_uid,
+        "peers": [
+            {
+                "peer_node_uid": peer.peer_node_uid,
+                "display_name": peer.display_name,
+                "allow_push": peer.allow_push,
+                "allow_pull": peer.allow_pull,
+                "is_active": peer.is_active,
+                "created_at": peer.created_at,
+                "last_seen_at": peer.last_seen_at,
+                "remote_base_url": peer.remote_base_url,
+                "connection_configured": bool(peer.remote_base_url and peer.outbound_token_ciphertext),
+                "transport_enabled": bool(peer.transport_enabled),
+                "transport_failure_count": int(peer.transport_failure_count or 0),
+                "transport_last_attempt_at": peer.transport_last_attempt_at,
+                "transport_last_success_at": peer.transport_last_success_at,
+                "transport_last_error": peer.transport_last_error,
+            }
+            for peer in peers
+        ],
+    }
+
+
+@app.post("/api/sync/peers")
+def create_sync_peer(
+    payload: SyncPeerCreateIn,
+    request: Request,
+    user: User = Depends(require_permission("sync.manage")),
+    db: Session = Depends(get_db),
+):
+    node = get_sync_node_for_session(db)
+    if payload.peer_node_uid == node.node_uid:
+        raise HTTPException(422, "A sync node cannot register itself as a peer")
+    if db.scalar(select(SyncPeer.id).where(SyncPeer.peer_node_uid == payload.peer_node_uid)):
+        raise HTTPException(409, "This sync peer is already registered")
+    token = secrets.token_urlsafe(48)
+    peer = SyncPeer(
+        peer_node_uid=payload.peer_node_uid,
+        display_name=payload.display_name,
+        token_hash=token_digest(token),
+        allow_push=payload.allow_push,
+        allow_pull=payload.allow_pull,
+        created_by_id=user.id,
+    )
+    db.add(peer)
+    db.flush()
+    # Initialize both directional checkpoints when the peer is registered.
+    # A rejected first batch must not roll back the peer's zero-position cursor.
+    db.add_all([
+        SyncCursor(
+            peer_node_uid=payload.peer_node_uid,
+            direction=direction,
+            last_event_id=0,
+            last_offered_event_id=0,
+            updated_at=utcnow(),
+        )
+        for direction in ("push", "pull")
+    ])
+    if peer.allow_pull:
+        # This peer starts at cursor zero and must receive the complete history.
+        _reset_sync_delivery_markers(db, node.node_uid)
+    log_event(
+        db, request, user, "SYNC_PEER_CREATE", "sync_peer", payload.peer_node_uid,
+        new_value={"display_name": peer.display_name, "allow_push": peer.allow_push, "allow_pull": peer.allow_pull},
+    )
+    db.commit()
+    return {
+        "peer_node_uid": peer.peer_node_uid,
+        "display_name": peer.display_name,
+        "token": token,
+        "token_display": "shown_once",
+    }
+
+
+@app.put("/api/sync/peers/{peer_node_uid}/connection")
+def configure_sync_peer_connection(
+    peer_node_uid: str,
+    payload: SyncPeerConnectionIn,
+    request: Request,
+    user: User = Depends(require_permission("sync.manage")),
+    db: Session = Depends(get_db),
+):
+    try:
+        peer_node_uid = str(uuid.UUID(peer_node_uid))
+    except ValueError:
+        raise HTTPException(422, "Invalid peer UUID") from None
+    peer = db.scalar(select(SyncPeer).where(SyncPeer.peer_node_uid == peer_node_uid).with_for_update())
+    if not peer:
+        raise HTTPException(404, "Sync peer not found")
+    if not peer.is_active:
+        raise HTTPException(409, "Reactivate this peer before configuring its connection")
+    try:
+        remote_base_url = normalize_remote_base_url(payload.remote_base_url, app_env=APP_ENV)
+        encrypted_token = encrypt_outbound_token(payload.outbound_token)
+    except SyncCredentialKeyUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except SyncCredentialInvalid as exc:
+        raise HTTPException(422, str(exc)) from exc
+    peer.remote_base_url = remote_base_url
+    peer.outbound_token_ciphertext = encrypted_token
+    # Endpoint or credential edits require explicit manager re-approval.
+    peer.transport_enabled = False
+    peer.transport_failure_count = 0
+    peer.transport_last_attempt_at = None
+    peer.transport_last_success_at = None
+    peer.transport_last_error = None
+    log_event(
+        db, request, user, "SYNC_PEER_CONNECTION_SET", "sync_peer", peer_node_uid,
+        new_value={"remote_base_url": remote_base_url, "credential_encrypted": True},
+    )
+    db.commit()
+    return {
+        "peer_node_uid": peer_node_uid,
+        "remote_base_url": peer.remote_base_url,
+        "connection_configured": True,
+        "credential_storage": "fernet_encrypted",
+        "transport_status": "disabled_until_manager_opt_in",
+    }
+
+
+@app.delete("/api/sync/peers/{peer_node_uid}/connection")
+def clear_sync_peer_connection(
+    peer_node_uid: str,
+    request: Request,
+    user: User = Depends(require_permission("sync.manage")),
+    db: Session = Depends(get_db),
+):
+    try:
+        peer_node_uid = str(uuid.UUID(peer_node_uid))
+    except ValueError:
+        raise HTTPException(422, "Invalid peer UUID") from None
+    peer = db.scalar(select(SyncPeer).where(SyncPeer.peer_node_uid == peer_node_uid).with_for_update())
+    if not peer:
+        raise HTTPException(404, "Sync peer not found")
+    peer.remote_base_url = None
+    peer.outbound_token_ciphertext = None
+    peer.transport_enabled = False
+    peer.transport_failure_count = 0
+    peer.transport_last_attempt_at = None
+    peer.transport_last_success_at = None
+    peer.transport_last_error = None
+    log_event(db, request, user, "SYNC_PEER_CONNECTION_CLEAR", "sync_peer", peer_node_uid)
+    db.commit()
+    return {"ok": True, "connection_configured": False}
+
+
+@app.put("/api/sync/peers/{peer_node_uid}/transport")
+def configure_sync_peer_transport(
+    peer_node_uid: str,
+    payload: SyncPeerTransportIn,
+    request: Request,
+    user: User = Depends(require_permission("sync.manage")),
+    db: Session = Depends(get_db),
+):
+    try:
+        peer_node_uid = str(uuid.UUID(peer_node_uid))
+    except ValueError:
+        raise HTTPException(422, "Invalid peer UUID") from None
+    peer = db.scalar(select(SyncPeer).where(SyncPeer.peer_node_uid == peer_node_uid).with_for_update())
+    if not peer:
+        raise HTTPException(404, "Sync peer not found")
+
+    if payload.enabled:
+        if not peer.is_active:
+            raise HTTPException(409, "Reactivate this peer before enabling transport")
+        if not peer.allow_pull:
+            raise HTTPException(409, "This peer is not allowed to receive outbound events")
+        if not peer.remote_base_url or not peer.outbound_token_ciphertext:
+            raise HTTPException(409, "Configure the peer address and remote-issued credential first")
+        try:
+            normalize_remote_base_url(peer.remote_base_url, app_env=APP_ENV)
+            decrypt_outbound_token(peer.outbound_token_ciphertext)
+        except SyncCredentialKeyUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except SyncCredentialInvalid as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    peer.transport_enabled = payload.enabled
+    peer.transport_failure_count = 0
+    peer.transport_last_attempt_at = None
+    peer.transport_last_error = None
+    log_event(
+        db, request, user,
+        "SYNC_PEER_TRANSPORT_ENABLE" if payload.enabled else "SYNC_PEER_TRANSPORT_DISABLE",
+        "sync_peer", peer_node_uid,
+        new_value={"transport_enabled": payload.enabled},
+    )
+    db.commit()
+    return {
+        "peer_node_uid": peer_node_uid,
+        "transport_enabled": peer.transport_enabled,
+        "status": "enabled" if peer.transport_enabled else "disabled",
+    }
+
+
+@app.post("/api/sync/peers/{peer_node_uid}/rotate-token")
+def rotate_sync_peer_token(
+    peer_node_uid: str,
+    request: Request,
+    user: User = Depends(require_permission("sync.manage")),
+    db: Session = Depends(get_db),
+):
+    try:
+        peer_node_uid = str(uuid.UUID(peer_node_uid))
+    except ValueError:
+        raise HTTPException(422, "Invalid peer UUID") from None
+    peer = db.scalar(select(SyncPeer).where(SyncPeer.peer_node_uid == peer_node_uid).with_for_update())
+    if not peer:
+        raise HTTPException(404, "Sync peer not found")
+    token = secrets.token_urlsafe(48)
+    was_active = peer.is_active
+    peer.token_hash = token_digest(token)
+    peer.is_active = True
+    if not was_active and peer.allow_pull:
+        node = get_sync_node_for_session(db)
+        # A reactivated peer must replay the full outbound history, not resume
+        # from a cursor that predates its deactivation.
+        db.execute(
+            update(SyncCursor)
+            .where(
+                SyncCursor.peer_node_uid == peer_node_uid,
+                SyncCursor.direction == "push",
+            )
+            .values(last_event_id=0, last_offered_event_id=0, updated_at=utcnow())
+        )
+        _reset_sync_delivery_markers(db, node.node_uid)
+    log_event(db, request, user, "SYNC_PEER_TOKEN_ROTATE", "sync_peer", peer_node_uid)
+    db.commit()
+    return {"peer_node_uid": peer_node_uid, "token": token, "token_display": "shown_once"}
+
+
+@app.delete("/api/sync/peers/{peer_node_uid}")
+def deactivate_sync_peer(
+    peer_node_uid: str,
+    request: Request,
+    user: User = Depends(require_permission("sync.manage")),
+    db: Session = Depends(get_db),
+):
+    try:
+        peer_node_uid = str(uuid.UUID(peer_node_uid))
+    except ValueError:
+        raise HTTPException(422, "Invalid peer UUID") from None
+    peer = db.scalar(select(SyncPeer).where(SyncPeer.peer_node_uid == peer_node_uid).with_for_update())
+    if not peer:
+        raise HTTPException(404, "Sync peer not found")
+    peer.is_active = False
+    peer.transport_enabled = False
+    node = get_sync_node_for_session(db)
+    _refresh_sync_delivery_markers(db, node.node_uid)
+    log_event(db, request, user, "SYNC_PEER_DEACTIVATE", "sync_peer", peer_node_uid)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/sync/v1/outbox")
+def export_sync_outbox(
+    request: Request,
+    limit: int = 200,
+    peer: SyncPeer = Depends(_sync_peer_can_pull),
+    db: Session = Depends(get_db),
+):
+    limit = max(1, min(int(limit), 500))
+    node = get_sync_node_for_session(db)
+    cursor = _sync_cursor_for_peer(db, peer.peer_node_uid, "push")
+    events = db.scalars(
+        select(SyncOutbox)
+        .where(
+            SyncOutbox.source_node_uid == node.node_uid,
+            SyncOutbox.id > cursor.last_event_id,
+        )
+        .order_by(SyncOutbox.id)
+        .limit(limit)
+    ).all()
+    payload = [
+        {
+            "source_event_id": row.id,
+            "event_uid": row.event_uid,
+            "source_node_uid": row.source_node_uid,
+            "entity_type": row.entity_type,
+            "sync_uid": row.sync_uid,
+            "revision": row.revision,
+            "operation": row.operation,
+            "payload": row.payload,
+            "occurred_at": row.occurred_at,
+        }
+        for row in events
+    ]
+    next_after = events[-1].id if events else cursor.last_event_id
+    if events:
+        cursor.last_offered_event_id = max(cursor.last_offered_event_id, next_after)
+    db.commit()
+    return {
+        "source_node_uid": node.node_uid,
+        "after_event_id": cursor.last_event_id,
+        "next_after_event_id": next_after,
+        "has_more": len(events) == limit,
+        "events": payload,
+    }
+
+
+@app.post("/api/sync/v1/ack")
+def acknowledge_sync_outbox(
+    payload: SyncAckIn,
+    request: Request,
+    peer: SyncPeer = Depends(_sync_peer_can_pull),
+    db: Session = Depends(get_db),
+):
+    node = get_sync_node_for_session(db)
+    cursor = _sync_cursor_for_peer(db, peer.peer_node_uid, "push")
+    if payload.last_event_id < cursor.last_event_id:
+        raise HTTPException(409, "Sync acknowledgement cannot move backwards")
+    if payload.last_event_id > cursor.last_event_id:
+        if payload.last_event_id > cursor.last_offered_event_id:
+            raise HTTPException(409, "Sync acknowledgement is beyond the last event offered to this peer")
+        exists = db.scalar(
+            select(SyncOutbox.id).where(
+                SyncOutbox.id == payload.last_event_id,
+                SyncOutbox.source_node_uid == node.node_uid,
+            )
+        )
+        if not exists:
+            raise HTTPException(409, "Sync acknowledgement does not match an exported event")
+        cursor.last_event_id = payload.last_event_id
+    _refresh_sync_delivery_markers(db, node.node_uid)
+    db.commit()
+    return {"last_event_id": cursor.last_event_id}
+
+
+@app.post("/api/sync/v1/inbox")
+def receive_sync_inbox(
+    payload: SyncInboxBatchIn,
+    request: Request,
+    peer: SyncPeer = Depends(_sync_peer_can_push),
+    db: Session = Depends(get_db),
+):
+    encoded_size = len(payload.model_dump_json().encode("utf-8"))
+    if encoded_size > 8 * 1024 * 1024:
+        raise HTTPException(413, "Sync batch exceeds the 8 MB limit")
+    get_sync_node_for_session(db)
+    cursor = _sync_cursor_for_peer(db, peer.peer_node_uid, "pull")
+    # Source outbox IDs are database sequences and can have rollback gaps.
+    # The batch schema enforces strictly increasing IDs; durable cursors and
+    # event digests prevent replay and event-identity reuse.
+    new_events = [item for item in payload.events if item.source_event_id > cursor.last_event_id]
+    accepted = 0
+    duplicates = 0
+    conflict_count = 0
+    for event_payload in payload.events:
+        if event_payload.source_node_uid != peer.peer_node_uid:
+            raise HTTPException(403, "Sync event source does not match the authenticated peer")
+        if event_payload.entity_type not in SYNC_ENTITY_TABLES:
+            raise HTTPException(422, "Sync event contains an unsupported entity type")
+        fields = event_payload.payload.get("fields")
+        if event_payload.operation == "upsert":
+            if not isinstance(fields, dict):
+                raise HTTPException(422, "Upsert events require a fields object")
+            model = next((item for item in SYNC_ENTITY_CLASSES if item.__tablename__ == event_payload.entity_type), None)
+            allowed = {column.key for column in model.__table__.columns if not column.primary_key} if model else set()
+            if set(fields) - allowed:
+                raise HTTPException(422, "Sync event contains unsupported model fields")
+        normalized_event = event_payload.model_dump(mode="json")
+        event_digest = hashlib.sha256(
+            json.dumps(
+                normalized_event,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        existing_uid = db.scalar(
+            select(SyncInbox).where(
+                SyncInbox.source_node_uid == peer.peer_node_uid,
+                SyncInbox.event_uid == event_payload.event_uid,
+            )
+        )
+        existing_source_id = db.scalar(
+            select(SyncInbox).where(
+                SyncInbox.source_node_uid == peer.peer_node_uid,
+                SyncInbox.source_event_id == event_payload.source_event_id,
+            )
+        )
+        if existing_uid or existing_source_id:
+            if (
+                not existing_uid or not existing_source_id
+                or existing_uid.id != existing_source_id.id
+                or existing_uid.sync_uid != event_payload.sync_uid
+                or existing_uid.entity_type != event_payload.entity_type
+                or (
+                    existing_uid.payload_sha256
+                    and existing_uid.payload_sha256 != event_digest
+                )
+                or (
+                    not existing_uid.payload_sha256
+                    and existing_uid.payload != normalized_event
+                )
+            ):
+                raise HTTPException(409, "Sync event identity was reused with different content")
+            duplicates += 1
+            continue
+        if event_payload.source_event_id <= cursor.last_event_id:
+            raise HTTPException(409, "Sync event is older than the accepted peer cursor")
+        inbox_row = SyncInbox(
+            source_node_uid=event_payload.source_node_uid,
+            source_event_id=event_payload.source_event_id,
+            event_uid=event_payload.event_uid,
+            entity_type=event_payload.entity_type,
+            sync_uid=event_payload.sync_uid,
+            payload=normalized_event,
+            payload_sha256=event_digest,
+            status="received",
+        )
+        db.add(inbox_row)
+        accepted += 1
+    if accepted:
+        cursor.last_event_id = max(item.source_event_id for item in new_events)
+        cursor.updated_at = utcnow()
+    peer.last_seen_at = utcnow()
+    append_audit(
+        db, actor=None, action="SYNC_INBOX_RECEIVED", entity_type="sync_peer",
+        entity_id=peer.peer_node_uid,
+        new_value={"accepted": accepted, "duplicates": duplicates, "conflicts": conflict_count},
+        device_id=f"SYNC:{peer.peer_node_uid}", ip_address=request.client.host if request.client else "unknown",
+    )
+    db.commit()
+    return {"accepted": accepted, "duplicates": duplicates, "conflicts": conflict_count, "status": "staged_not_applied"}
+
+
+@app.get("/api/sync/inbox")
+def list_sync_inbox(
+    limit: int = 100,
+    status_filter: str | None = None,
+    user: User = Depends(require_permission("sync.view")),
+    db: Session = Depends(get_db),
+):
+    limit = max(1, min(int(limit), 500))
+    statement = select(SyncInbox).order_by(SyncInbox.received_at.desc()).limit(limit)
+    if status_filter in {"received", "applied", "conflict", "rejected"}:
+        statement = statement.where(SyncInbox.status == status_filter)
+    rows = db.scalars(statement).all()
+    return [
+        {
+            "source_node_uid": row.source_node_uid,
+            "source_event_id": row.source_event_id,
+            "event_uid": row.event_uid,
+            "entity_type": row.entity_type,
+            "sync_uid": row.sync_uid,
+            "status": row.status,
+            "received_at": row.received_at,
+            "error": row.error,
+        }
+        for row in rows
+    ]
 
 
 _BACKUP_FILENAME_PATTERN = re.compile(r"VetMed_[0-9]{8}_[0-9]{6}_[0-9]{6}\.vmbak\Z")
 
 
-def _require_backup_storage(*, require_write: bool = True) -> None:
-    # Never fall back to the application data disk when an external target is
-    # missing. A disconnected USB target must fail closed rather than silently
-    # creating a second copy on the same system disk.
+def _cloud_backup_is_supported() -> bool:
+    """Return true only for storage backends that can be snapshotted completely."""
+    try:
+        backend = get_storage_backend()
+        if backend.is_local:
+            return True
+        return (
+            backend.backend_name == "supabase"
+            and callable(getattr(backend, "list_objects", None))
+            and cloud_backup_tools_available()
+        )
+    except StorageError:
+        return False
+
+
+def _get_s3_backup_store() -> S3CompatibleBackupStore:
+    try:
+        return S3CompatibleBackupStore(
+            endpoint_url=BACKUP_S3_ENDPOINT_URL,
+            bucket=BACKUP_S3_BUCKET,
+            access_key_id=BACKUP_S3_ACCESS_KEY_ID,
+            secret_access_key=BACKUP_S3_SECRET_ACCESS_KEY,
+            region=BACKUP_S3_REGION,
+            prefix=BACKUP_S3_PREFIX,
+        )
+    except ValueError:
+        raise HTTPException(
+            503,
+            "S3-compatible backup storage is selected but its endpoint, bucket, or server credentials are incomplete",
+        ) from None
+
+
+def _get_supabase_backup_store() -> SupabaseBackupArchiveStore:
+    try:
+        return SupabaseBackupArchiveStore(
+            storage_backend=get_storage_backend(),
+            database_url=DATABASE_URL,
+            bucket=BACKUP_SUPABASE_BUCKET,
+        )
+    except (ValueError, StorageError):
+        raise HTTPException(
+            503,
+            "Temporary Supabase archive storage requires the configured private Supabase bucket and server credentials",
+        ) from None
+
+
+def _require_backup_storage(*, require_write: bool = True):
+    if not _cloud_backup_is_supported():
+        raise HTTPException(503, "The configured application database or file storage does not support complete encrypted backups")
+
+    if BACKUP_STORAGE_BACKEND == "disabled":
+        raise HTTPException(503, "Encrypted archive storage is disabled until the clinic configures its approved backup destination")
+    if BACKUP_STORAGE_BACKEND == "supabase":
+        store = _get_supabase_backup_store()
+        try:
+            if require_write:
+                store.check_write_health()
+            else:
+                store.check_read_health()
+        except BackupArchiveError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return store
+    if BACKUP_STORAGE_BACKEND == "s3":
+        store = _get_s3_backup_store()
+        try:
+            if require_write:
+                store.check_write_health()
+            else:
+                store.check_read_health()
+        except BackupArchiveError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return store
+
+    if BACKUP_STORAGE_BACKEND != "local":
+        raise HTTPException(503, "Unsupported backup archive storage backend")
     if not BACKUP_DIR_CONFIGURED:
         raise HTTPException(503, "Configure VETMED_BACKUP_DIR on the server before creating or verifying backups")
     if not BACKUP_DIR.is_dir():
@@ -363,12 +1212,85 @@ def _require_backup_storage(*, require_write: bool = True) -> None:
         except OSError as exc:
             raise HTTPException(503, "Could not verify that the backup destination is on a separate volume") from exc
         if same_volume:
-            raise HTTPException(503, "Production backups must be stored on a separate filesystem from the clinic data directory")
+            raise HTTPException(503, "Production local backups must be stored on a separate filesystem from the clinic data directory")
+    return None
 
 
 @app.get("/api/backups")
 def list_backups(user: User = Depends(require_permission("backups.view"))):
-    configured = BACKUP_DIR_CONFIGURED
+    backup_supported = _cloud_backup_is_supported()
+    if BACKUP_STORAGE_BACKEND == "disabled":
+        return {
+            "configured": False,
+            "backup_supported": backup_supported,
+            "storage_backend": "disabled",
+            "destination": None,
+            "directory_available": False,
+            "directory_writable": False,
+            "items": [],
+        }
+    if BACKUP_STORAGE_BACKEND == "supabase":
+        items = []
+        available = writable = False
+        destination = None
+        try:
+            store = _get_supabase_backup_store()
+            store.check_read_health()
+            items = store.list_backups()
+            available = True
+            destination = store.destination
+            try:
+                store.check_write_health()
+                writable = True
+            except (HTTPException, BackupArchiveError):
+                writable = False
+        except (HTTPException, BackupArchiveError):
+            available = writable = False
+        return {
+            "configured": bool(BACKUP_SUPABASE_BUCKET) and backup_supported,
+            "backup_supported": backup_supported,
+            "storage_backend": "supabase",
+            "destination": destination,
+            "directory_available": available,
+            "directory_writable": writable,
+            "items": items,
+        }
+
+    if BACKUP_STORAGE_BACKEND == "s3":
+        configured = bool(
+            BACKUP_S3_ENDPOINT_URL and BACKUP_S3_BUCKET
+            and BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY
+        )
+        items = []
+        available = writable = False
+        destination = None
+        if configured and backup_supported:
+            try:
+                store = _get_s3_backup_store()
+                store.check_read_health()
+                items = store.list_backups()
+                available = True
+                destination = store.destination
+                try:
+                    # Keep viewing/downloading available even when the bucket is
+                    # read-only; disable new backups until write/delete are proven.
+                    store.check_write_health()
+                    writable = True
+                except (HTTPException, BackupArchiveError):
+                    writable = False
+            except (HTTPException, BackupArchiveError):
+                available = writable = False
+        return {
+            "configured": configured and backup_supported,
+            "backup_supported": backup_supported,
+            "storage_backend": "s3",
+            "destination": destination,
+            "directory_available": available,
+            "directory_writable": writable,
+            "items": items,
+        }
+
+    configured = BACKUP_DIR_CONFIGURED and backup_supported
     available = configured and BACKUP_DIR.is_dir() and os.access(BACKUP_DIR, os.R_OK)
     writable = available and os.access(BACKUP_DIR, os.W_OK)
     if available and APP_ENV == "production":
@@ -392,6 +1314,8 @@ def list_backups(user: User = Depends(require_permission("backups.view"))):
         items.sort(key=lambda item: item["modified_at"], reverse=True)
     return {
         "configured": configured,
+        "backup_supported": backup_supported,
+        "storage_backend": "local",
         "destination": str(BACKUP_DIR) if configured else None,
         "directory_available": available,
         "directory_writable": writable,
@@ -406,17 +1330,76 @@ def create_backup_route(
     user: User = Depends(require_permission("backups.create")),
     db: Session = Depends(get_db),
 ):
-    _require_backup_storage()
+    archive_store = _require_backup_storage()
+    storage_backend = get_storage_backend()
     try:
-        output = create_encrypted_backup(BACKUP_DIR, DATABASE_URL, DATA_DIR, payload.passphrase)
+        if archive_store is not None:
+            with tempfile.TemporaryDirectory(prefix="vetmed-backup-upload-") as temp:
+                destination = Path(temp)
+                if storage_backend.backend_name == "supabase":
+                    output = create_supabase_backup(destination, DATABASE_URL, payload.passphrase, storage_backend)
+                else:
+                    output = create_encrypted_backup(destination, DATABASE_URL, DATA_DIR, payload.passphrase)
+                details = archive_store.upload_file(output)
+        else:
+            if storage_backend.backend_name == "supabase":
+                output = create_supabase_backup(BACKUP_DIR, DATABASE_URL, payload.passphrase, storage_backend)
+            else:
+                output = create_encrypted_backup(BACKUP_DIR, DATABASE_URL, DATA_DIR, payload.passphrase)
+            details = {
+                "filename": output.name,
+                "size_bytes": output.stat().st_size,
+                "sha256": backup_sha256(output),
+                "modified_at": datetime.fromtimestamp(output.stat().st_mtime, timezone.utc),
+            }
     except Exception as exc:
         log_event(db, request, user, "BACKUP_CREATE_FAILED", "backup", new_value={"error_type": type(exc).__name__})
         db.commit()
         raise HTTPException(503, "Backup creation failed. Check the server configuration and keep the clinic database unchanged") from exc
-    details = {"size_bytes": output.stat().st_size, "sha256": backup_sha256(output)}
-    log_event(db, request, user, "BACKUP_CREATE", "backup", output.name, new_value=details)
+    log_event(
+        db, request, user, "BACKUP_CREATE", "backup", details["filename"],
+        new_value={"size_bytes": details["size_bytes"], "sha256": details["sha256"]},
+    )
     db.commit()
-    return {"filename": output.name, **details, "modified_at": datetime.fromtimestamp(output.stat().st_mtime, timezone.utc)}
+    return details
+
+
+@app.get("/api/backups/{filename}/download")
+def download_backup_route(
+    filename: str,
+    request: Request,
+    user: User = Depends(require_permission("backups.view")),
+    db: Session = Depends(get_db),
+):
+    archive_store = _require_backup_storage(require_write=False)
+    if not _BACKUP_FILENAME_PATTERN.fullmatch(filename):
+        raise HTTPException(422, "Invalid backup filename")
+    remote_temp = None
+    if archive_store is not None:
+        remote_temp = tempfile.TemporaryDirectory(prefix="vetmed-backup-download-")
+        path = Path(remote_temp.name) / filename
+        try:
+            details = archive_store.download_file(filename, path)
+        except Exception as exc:
+            remote_temp.cleanup()
+            raise HTTPException(404, "Backup file was not found in remote storage") from exc
+    else:
+        path = BACKUP_DIR / filename
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
+            raise HTTPException(404, "Backup file not found")
+        details = {"size_bytes": path.stat().st_size, "sha256": backup_sha256(path)}
+    log_event(db, request, user, "BACKUP_DOWNLOAD", "backup", filename, new_value={
+        "size_bytes": details["size_bytes"], "sha256": details["sha256"],
+    })
+    db.commit()
+    background = BackgroundTask(remote_temp.cleanup) if remote_temp is not None else None
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        filename=filename,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        background=background,
+    )
 
 
 @app.post("/api/backups/{filename}/verify")
@@ -427,34 +1410,60 @@ def verify_backup_route(
     user: User = Depends(require_permission("backups.verify")),
     db: Session = Depends(get_db),
 ):
-    _require_backup_storage(require_write=False)
+    archive_store = _require_backup_storage(require_write=False)
     if not _BACKUP_FILENAME_PATTERN.fullmatch(filename):
         raise HTTPException(422, "Invalid backup filename")
-    path = BACKUP_DIR / filename
-    if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
-        raise HTTPException(404, "Backup file not found")
+    remote_temp = None
+    if archive_store is not None:
+        remote_temp = tempfile.TemporaryDirectory(prefix="vetmed-backup-verify-")
+        path = Path(remote_temp.name) / filename
+        try:
+            archive_details = archive_store.download_file(filename, path)
+        except Exception as exc:
+            remote_temp.cleanup()
+            raise HTTPException(404, "Backup file not found") from exc
+    else:
+        path = BACKUP_DIR / filename
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
+            raise HTTPException(404, "Backup file not found")
+        archive_details = {
+            "size_bytes": path.stat().st_size,
+            "sha256": backup_sha256(path),
+        }
     try:
         with tempfile.TemporaryDirectory(prefix="vetmed-verify-") as temp:
             manifest = decrypt_backup(path, payload.passphrase, Path(temp))
-            info_path = Path(temp) / "payload" / "backup-info.json"
+            payload_root = Path(temp) / "payload"
+            info_path = payload_root / "backup-info.json"
             info = json.loads(info_path.read_text(encoding="utf-8"))
+            storage_object_count = None
+            if info.get("storage_backend") == "supabase":
+                storage_object_count = verify_supabase_backup_payload(payload_root, manifest)
+            restore_preflight = inspect_backup_payload(payload_root, manifest)
         result = {
             "valid": True,
             "created_at": manifest.get("created_at"),
             "file_count": len(manifest.get("files", [])),
             "database_engine": info.get("database_engine"),
-            "size_bytes": path.stat().st_size,
-            "sha256": backup_sha256(path),
+            "size_bytes": archive_details["size_bytes"],
+            "sha256": archive_details["sha256"],
+            "restore_preflight": restore_preflight,
         }
+        if storage_object_count is not None:
+            result["storage_object_count"] = storage_object_count
     except Exception as exc:
         log_event(db, request, user, "BACKUP_VERIFY_FAILED", "backup", filename, new_value={"error_type": type(exc).__name__})
         db.commit()
         raise HTTPException(422, "Backup verification failed. Check the passphrase and file integrity") from exc
-    log_event(db, request, user, "BACKUP_VERIFY", "backup", filename, new_value={"sha256": result["sha256"], "file_count": result["file_count"]})
+    finally:
+        if remote_temp is not None:
+            remote_temp.cleanup()
+    log_event(db, request, user, "BACKUP_VERIFY", "backup", filename, new_value={
+        "sha256": result["sha256"], "file_count": result["file_count"],
+        "restore_preflight": result["restore_preflight"]["status"],
+    })
     db.commit()
     return result
-
-
 def _lock_clinic_profile_for_invoice_snapshot(db: Session) -> None:
     """Serialize clinic-profile edits with invoice creation on PostgreSQL.
 
@@ -541,30 +1550,66 @@ def update_clinic_info(
     return _clinic_profile_payload(db)
 
 
+@app.get("/api/bootstrap/status")
+def bootstrap_status(request: Request, db: Session = Depends(get_db)):
+    """Expose first-run state without exposing the bootstrap secret."""
+    host = request.client.host if request.client else ""
+    is_loopback = host in {"127.0.0.1", "::1", "testclient"}
+    origin = request.headers.get("origin", "")
+    trusted_local_origin = origin in {
+        "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+    }
+    user_exists = bool(db.scalar(select(func.count()).select_from(User)))
+    local_setup_allowed = is_loopback and trusted_local_origin
+    remote_setup_allowed = APP_ENV == "production" and bool(BOOTSTRAP_TOKEN)
+    return {
+        "setup_required": not user_exists,
+        "local_setup_allowed": local_setup_allowed,
+        "remote_setup_allowed": remote_setup_allowed,
+        "token_required": not local_setup_allowed,
+    }
+
+
 @app.post("/api/bootstrap", response_model=UserOut)
 def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_db)):
     host = request.client.host if request.client else ""
-    if host not in {"127.0.0.1", "::1", "testclient"}:
-        raise HTTPException(403, "Bootstrap is restricted to loopback")
-    # Serialize the one-time bootstrap check on PostgreSQL so two local setup
-    # attempts cannot race and create two initial administrators.
+    is_loopback = host in {"127.0.0.1", "::1", "testclient"}
+    origin = request.headers.get("origin", "")
+    trusted_local_origin = origin in {
+        "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+    }
+    local_tokenless_setup = is_loopback and trusted_local_origin and not payload.token.strip()
+    remote_bootstrap_enabled = APP_ENV == "production" and bool(BOOTSTRAP_TOKEN)
+    if not is_loopback and not remote_bootstrap_enabled:
+        raise HTTPException(403, "Bootstrap is restricted to the local application unless a production bootstrap secret is configured")
+    if is_loopback and not local_tokenless_setup and not payload.token.strip():
+        raise HTTPException(403, "A bootstrap token is required for this setup request")
+    # Serialize the one-time bootstrap check on PostgreSQL so two setup attempts
+    # cannot race and create two initial administrators, including in cloud mode.
     if db.get_bind().dialect.name == "postgresql":
         db.execute(sql_text("SELECT pg_advisory_xact_lock(812734892)"))
     if db.scalar(select(func.count()).select_from(User)):
         raise HTTPException(409, "Initial administrator already exists")
-    try:
-        expected = BOOTSTRAP_TOKEN_FILE.read_text(encoding="utf-8").strip()
-    except OSError:
-        raise HTTPException(503, "Bootstrap token unavailable")
-    if not secrets.compare_digest(payload.token, expected):
-        raise HTTPException(403, "Invalid bootstrap token")
+    if not local_tokenless_setup:
+        if BOOTSTRAP_TOKEN:
+            expected = BOOTSTRAP_TOKEN
+        else:
+            try:
+                expected = BOOTSTRAP_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            except OSError:
+                raise HTTPException(503, "Bootstrap token unavailable")
+        if not secrets.compare_digest(payload.token, expected):
+            raise HTTPException(403, "Invalid bootstrap token")
     user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True, is_primary_admin=True, must_change_password=False)
     db.add(user)
     db.flush()
     log_event(db, request, user, "BOOTSTRAP_ADMIN", "user", user.id, new_value={"username": user.username})
     db.commit()
-    # Delete the token only after the administrator transaction has committed.
-    BOOTSTRAP_TOKEN_FILE.unlink(missing_ok=True)
+    # File-backed local tokens are removed only after the administrator transaction
+    # commits. A cloud environment token cannot be erased from process env, but the
+    # database's one-time-user guard makes every later bootstrap attempt fail.
+    if not BOOTSTRAP_TOKEN:
+        BOOTSTRAP_TOKEN_FILE.unlink(missing_ok=True)
     return user
 
 
@@ -1481,7 +2526,7 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
         raise HTTPException(409, "Invoice parent records are unavailable")
     paid, total = _invoice_balances(db, invoice)
     invoice_item_ids = [row.id for row in invoice.items]
-    invoice_stock_movements: dict[int, list[tuple[StockMovement, InventoryBatch]]] = {}
+    invoice_stock_movements = {}
     if invoice_item_ids:
         movement_rows = db.execute(
             select(StockMovement, InventoryBatch)
@@ -1507,24 +2552,25 @@ def invoice_detail(invoice_id: int, request: Request, user: User = Depends(requi
         "clinic_license_number": invoice.clinic_license_number,
         "subtotal": str(invoice.subtotal), "discount": str(invoice.discount), "total": str(total), "paid": str(paid),
         "outstanding": str(total - paid), "status": invoice.status,
-        "items": [{
-            "id": row.id, "description": row.description, "quantity": str(row.quantity),
-            "unit_price": str(row.unit_price), "line_total": str(row.line_total),
-            "inventory_item_id": row.inventory_item_id,
-            "inventory_sku": row.inventory_sku_snapshot,
-            "inventory_name": row.inventory_name_snapshot,
-            "inventory_unit_label": row.inventory_unit_label,
-            "base_units_per_sale_unit": str(row.base_units_per_sale_unit) if row.base_units_per_sale_unit is not None else None,
-            "stock_allocations": [{
-                "movement_id": movement.id,
-                "batch_id": movement.batch_id,
-                "batch_number": batch.batch_number,
-                "quantity": str(movement.quantity),
-                "returned_quantity": str(stock_quantity(Decimal("0"))),
-                "returnable_quantity": str(stock_quantity(Decimal(movement.quantity))),
-                "movement_code": movement.movement_code,
-            } for movement, batch in invoice_stock_movements.get(row.id, [])],
-        } for row in invoice.items],
+        "items": [
+            {
+                "id": row.id, "description": row.description, "quantity": str(row.quantity),
+                "unit_price": str(row.unit_price), "line_total": str(row.line_total),
+                "inventory_item_id": row.inventory_item_id,
+                "inventory_sku": row.inventory_sku_snapshot,
+                "inventory_name": row.inventory_name_snapshot,
+                "inventory_unit_label": row.inventory_unit_label,
+                "base_units_per_sale_unit": str(row.base_units_per_sale_unit) if row.base_units_per_sale_unit is not None else None,
+                "stock_allocations": [
+                    {
+                        "batch_id": movement.batch_id, "batch_number": batch.batch_number,
+                        "quantity": str(movement.quantity), "movement_code": movement.movement_code,
+                    }
+                    for movement, batch in invoice_stock_movements.get(row.id, [])
+                ],
+            }
+            for row in invoice.items
+        ],
         "payments": [{"id": row.id, "amount": str(row.amount), "method": row.method,
                       "reference": row.reference, "kind": row.kind, "paid_at": row.paid_at,
                       "created_by": row.created_by} for row in sorted(invoice.payments, key=lambda item: item.paid_at)],
@@ -3272,6 +4318,56 @@ def discharge_pet(hospitalization_id: int, payload: DischargeIn, request: Reques
     return {"ok": True, "status": row.status, "discharged_at": row.discharged_at}
 
 
+def _store_file_object(bucket: str, stored_name: str, content: bytes, content_type: str) -> None:
+    try:
+        get_storage_backend().put(bucket, stored_name, content, content_type)
+    except StorageError as exc:
+        raise HTTPException(503, "File storage is unavailable; the record was not saved") from exc
+
+
+def _read_file_object(bucket: str, stored_name: str, missing_detail: str) -> bytes:
+    try:
+        return get_storage_backend().get(bucket, stored_name)
+    except StorageObjectNotFound as exc:
+        raise HTTPException(404, missing_detail) from exc
+    except StorageError as exc:
+        raise HTTPException(503, "File storage is temporarily unavailable") from exc
+
+
+def _delete_file_object(bucket: str, stored_name: str) -> None:
+    try:
+        get_storage_backend().delete(bucket, stored_name)
+    except StorageObjectNotFound:
+        return
+    except StorageError as exc:
+        raise HTTPException(503, "File storage cleanup failed") from exc
+
+
+def _best_effort_delete_file_object(bucket: str, stored_name: str) -> None:
+    try:
+        _delete_file_object(bucket, stored_name)
+    except (HTTPException, StorageError):
+        # A failed cleanup leaves an unreferenced object, never a broken DB row.
+        # A later storage reconciliation job can remove such orphaned objects.
+        pass
+
+
+def _stored_file_response(
+    *, bucket: str, stored_name: str, content_type: str, filename: str,
+    expected_sha256: str,
+) -> Response:
+    content = _read_file_object(bucket, stored_name, "Stored file is missing")
+    actual_sha256 = hashlib.sha256(content).hexdigest()
+    if not secrets.compare_digest(actual_sha256, expected_sha256):
+        raise HTTPException(503, "Stored file integrity verification failed")
+    disposition_name = quote(filename, safe="")
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{disposition_name}"},
+    )
+
+
 def _lock_file_storage_for_backup(db: Session) -> None:
     """Coordinate local-file changes with the exclusive PostgreSQL backup lock."""
     if db.get_bind().dialect.name == "postgresql":
@@ -3331,11 +4427,8 @@ async def _store_profile_photo(
     content = await file.read(MAX_PROFILE_IMAGE_SIZE + 1)
     suffix, content_type, content = _validate_profile_image(file, content)
     _lock_file_storage_for_backup(db)
-    upload_dir = DATA_DIR / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored = f"profile-{uuid.uuid4().hex}{suffix}"
-    destination = upload_dir / stored
-    destination.write_bytes(content)
+    await run_in_threadpool(_store_file_object, PROFILE_PHOTOS_BUCKET, stored, content, content_type)
     digest = hashlib.sha256(content).hexdigest()
     query = select(ProfilePhoto).where(ProfilePhoto.owner_id == owner_id) if owner_id is not None else select(ProfilePhoto).where(ProfilePhoto.pet_id == pet_id)
     existing = db.scalar(query.with_for_update())
@@ -3361,12 +4454,10 @@ async def _store_profile_photo(
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        _best_effort_delete_file_object(PROFILE_PHOTOS_BUCKET, stored)
         raise
     if old_stored and old_stored != stored:
-        old_path = upload_dir / old_stored
-        if old_path.parent.resolve() == upload_dir.resolve():
-            old_path.unlink(missing_ok=True)
+        _best_effort_delete_file_object(PROFILE_PHOTOS_BUCKET, old_stored)
     return {"id": photo.id, "sha256": digest, "size_bytes": len(content), "content_type": content_type}
 
 
@@ -3380,11 +4471,8 @@ async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: 
     content = await file.read(MAX_PROFILE_IMAGE_SIZE + 1)
     suffix, content_type, clean = _validate_profile_image(file, content)
     _lock_file_storage_for_backup(db)
-    upload_dir = DATA_DIR / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored = f"user-profile-{uuid.uuid4().hex}{suffix}"
-    destination = upload_dir / stored
-    destination.write_bytes(clean)
+    await run_in_threadpool(_store_file_object, USER_PROFILE_PHOTOS_BUCKET, stored, clean, content_type)
     digest = hashlib.sha256(clean).hexdigest()
     existing = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id).with_for_update())
     old_stored = existing.stored_name if existing else None
@@ -3411,12 +4499,10 @@ async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: 
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        _best_effort_delete_file_object(USER_PROFILE_PHOTOS_BUCKET, stored)
         raise
     if old_stored and old_stored != stored:
-        old_path = upload_dir / old_stored
-        if old_path.parent.resolve() == upload_dir.resolve():
-            old_path.unlink(missing_ok=True)
+        _best_effort_delete_file_object(USER_PROFILE_PHOTOS_BUCKET, old_stored)
     return {"id": photo.id, "user_id": target.id, "sha256": digest, "size_bytes": len(clean), "content_type": content_type}
 
 
@@ -3434,12 +4520,15 @@ def download_user_photo(user_id: int, request: Request, user: User = Depends(req
     photo = db.scalar(select(UserProfilePhoto).where(UserProfilePhoto.user_id == target.id))
     if not photo:
         raise HTTPException(404, "User photo not found")
-    path = DATA_DIR / "uploads" / photo.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "User profile image file missing")
+    stored = photo.stored_name
+    suffix = Path(stored).suffix
     log_event(db, request, user, "VIEW_USER_PROFILE_PHOTO", "user", target.id)
     db.commit()
-    return FileResponse(path, media_type=photo.content_type, filename=f"user-{target.id}-photo{path.suffix}")
+    return _stored_file_response(
+        bucket=USER_PROFILE_PHOTOS_BUCKET, stored_name=stored,
+        content_type=photo.content_type, filename=f"user-{target.id}-photo{suffix}",
+        expected_sha256=photo.sha256,
+    )
 
 
 @app.delete("/api/users/{user_id}/photo")
@@ -3459,9 +4548,7 @@ def delete_user_photo(user_id: int, request: Request, user: User = Depends(requi
               old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
     db.delete(photo)
     db.commit()
-    photo_path = DATA_DIR / "uploads" / stored
-    if photo_path.parent.resolve() == (DATA_DIR / "uploads").resolve():
-        photo_path.unlink(missing_ok=True)
+    _best_effort_delete_file_object(USER_PROFILE_PHOTOS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3488,12 +4575,15 @@ def download_owner_photo(owner_id: int, request: Request, user: User = Depends(r
     photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.owner_id == owner.id))
     if not photo:
         raise HTTPException(404, "Owner photo not found")
-    path = DATA_DIR / "uploads" / photo.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "Profile image file missing")
+    stored = photo.stored_name
+    suffix = Path(stored).suffix
     log_event(db, request, user, "VIEW_PROFILE_PHOTO", "owner", owner.id)
     db.commit()
-    return FileResponse(path, media_type=photo.content_type, filename=f"owner-{owner.id}-photo{path.suffix}")
+    return _stored_file_response(
+        bucket=PROFILE_PHOTOS_BUCKET, stored_name=stored,
+        content_type=photo.content_type, filename=f"owner-{owner.id}-photo{suffix}",
+        expected_sha256=photo.sha256,
+    )
 
 
 @app.post("/api/pets/{pet_id}/photo")
@@ -3515,12 +4605,15 @@ def download_pet_photo(pet_id: int, request: Request, user: User = Depends(requi
     photo = db.scalar(select(ProfilePhoto).where(ProfilePhoto.pet_id == pet.id))
     if not photo:
         raise HTTPException(404, "Pet photo not found")
-    path = DATA_DIR / "uploads" / photo.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "Profile image file missing")
+    stored = photo.stored_name
+    suffix = Path(stored).suffix
     log_event(db, request, user, "VIEW_PROFILE_PHOTO", "pet", pet.id)
     db.commit()
-    return FileResponse(path, media_type=photo.content_type, filename=f"pet-{pet.id}-photo{path.suffix}")
+    return _stored_file_response(
+        bucket=PROFILE_PHOTOS_BUCKET, stored_name=stored,
+        content_type=photo.content_type, filename=f"pet-{pet.id}-photo{suffix}",
+        expected_sha256=photo.sha256,
+    )
 
 
 ALLOWED_ATTACHMENT_TYPES = {
@@ -3538,9 +4631,7 @@ def _delete_entity_profile_photo(*, photo: ProfilePhoto, entity_type: str, entit
               old_value={"sha256": photo.sha256, "size_bytes": photo.size_bytes})
     db.delete(photo)
     db.commit()
-    path = DATA_DIR / "uploads" / stored
-    if path.parent.resolve() == (DATA_DIR / "uploads").resolve():
-        path.unlink(missing_ok=True)
+    _best_effort_delete_file_object(PROFILE_PHOTOS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3598,11 +4689,8 @@ async def upload_attachment(
     signatures = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
     if suffix in signatures and not content.startswith(signatures[suffix]):
         raise HTTPException(415, "File signature is invalid")
-    upload_dir = DATA_DIR / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored = f"{uuid.uuid4().hex}{suffix}"
-    destination = upload_dir / stored
-    destination.write_bytes(content)
+    await run_in_threadpool(_store_file_object, ATTACHMENTS_BUCKET, stored, content, expected_type)
     try:
         row = Attachment(
             pet_id=pet.id, visit_id=visit_id, original_name=Path(file.filename or "attachment").name[:255],
@@ -3616,7 +4704,7 @@ async def upload_attachment(
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        _best_effort_delete_file_object(ATTACHMENTS_BUCKET, stored)
         raise
     return {"id": row.id, "original_name": row.original_name, "size_bytes": row.size_bytes, "sha256": row.sha256}
 
@@ -3634,9 +4722,7 @@ def delete_attachment(attachment_id: int, request: Request, user: User = Depends
     log_event(db, request, user, "DELETE_ATTACHMENT", "attachment", row.id, old_value=old_value)
     db.delete(row)
     db.commit()
-    file_path = DATA_DIR / "uploads" / stored
-    if file_path.parent.resolve() == (DATA_DIR / "uploads").resolve():
-        file_path.unlink(missing_ok=True)
+    _best_effort_delete_file_object(ATTACHMENTS_BUCKET, stored)
     return {"ok": True}
 
 
@@ -3646,12 +4732,13 @@ def download_attachment(attachment_id: int, request: Request, user: User = Depen
     if not row:
         raise HTTPException(404, "Attachment not found")
     pet = ensure_parent_pet_view(db, user, row.pet_id)
-    path = DATA_DIR / "uploads" / row.stored_name
-    if not path.is_file() or path.parent.resolve() != (DATA_DIR / "uploads").resolve():
-        raise HTTPException(404, "Attachment file missing")
     log_event(db, request, user, "DOWNLOAD", "attachment", row.id)
     db.commit()
-    return FileResponse(path, media_type=row.content_type, filename=row.original_name)
+    return _stored_file_response(
+        bucket=ATTACHMENTS_BUCKET, stored_name=row.stored_name,
+        content_type=row.content_type, filename=row.original_name,
+        expected_sha256=row.sha256,
+    )
 
 
 
