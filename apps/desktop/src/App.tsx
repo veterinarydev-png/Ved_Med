@@ -14,6 +14,10 @@ import PatientTimeline from './PatientTimeline';
 
 type Section = 'overview' | 'owners' | 'cases' | 'audit' | 'users' | 'finance' | 'inventory' | 'sync' | 'backups' | 'settings';
 
+// Local V1 ships with sync administration hidden. Set the Vite flag to 'true'
+// only in a future Hybrid build after its acceptance gates have passed.
+const syncUiEnabled = import.meta.env.VITE_VETMED_ENABLE_SYNC_UI === 'true';
+
 function ErrorNotice({ children }: {children: ReactNode}) {
   return <div className="notice error" role="alert">{children}</div>;
 }
@@ -630,7 +634,7 @@ export default function App() {
         {can('users.view') && <button type="button" className={section === 'users' ? 'nav active' : 'nav'} onClick={() => navigate('users')}><span>♙</span> المستخدمون والصلاحيات</button>}
         {can('finance.view') && <button type="button" className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => navigate('finance')}><span>💰</span> المالية</button>}
         {can('inventory.view') && <button type="button" className={section === 'inventory' ? 'nav active' : 'nav'} onClick={() => navigate('inventory')}><span>💊</span> المخزون والأدوية</button>}
-        {can('sync.view') && <button type="button" className={section === 'sync' ? 'nav active' : 'nav'} onClick={() => navigate('sync')}><span>⇄</span> المزامنة والأجهزة</button>}
+        {syncUiEnabled && can('sync.view') && <button type="button" className={section === 'sync' ? 'nav active' : 'nav'} onClick={() => navigate('sync')}><span>⇄</span> المزامنة والأجهزة</button>}
         {can('backups.view') && <button type="button" className={section === 'backups' ? 'nav active' : 'nav'} onClick={() => navigate('backups')}><span>▣</span> النسخ الاحتياطي</button>}
         {can('clinic.manage') && <button type="button" className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => navigate('settings')}><span>⚙</span> إعدادات العيادة</button>}
       </nav>
@@ -683,9 +687,9 @@ export default function App() {
           </> : <EmptyState label="اختر حيوانًا من القائمة لعرض تاريخه الطبي."/>}</section></div>}
         </>}
         {section === 'users' && <><div className="page-heading"><div><p className="eyebrow">TEAM & PERMISSIONS</p><h1>المستخدمون والصلاحيات</h1><p className="muted">تحكم في كل صلاحية بصورة مستقلة لكل مستخدم.</p></div></div><UsersPage isAdmin={user.is_admin} isPrimaryAdmin={user.is_primary_admin} canViewPermissions={user.is_admin || permissions.includes('permissions.view')}/></>}
-        {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} canViewInventory={can('inventory.view') && can('inventory.create')} clinicProfile={clinicProfile}/></>}
+        {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} canViewInventory={can('inventory.view') && can('inventory.create')} canManageInventory={can('inventory.manage')} clinicProfile={clinicProfile}/></>}
         {section === 'inventory' && <InventoryPage canCreate={can('inventory.create')} canManage={can('inventory.manage')} canPay={can('finance.create')} canViewFinance={can('finance.view')}/>}
-        {section === 'sync' && <SyncPage canManage={can('sync.manage')}/>}
+        {section === 'sync' && syncUiEnabled && <SyncPage canManage={can('sync.manage')}/>}
         {section === 'backups' && <BackupPage canCreate={can('backups.create')} canVerify={can('backups.verify')}/>}
         {section === 'settings' && <><div className="page-heading"><div><p className="eyebrow">CLINIC CONFIGURATION</p><h1>إعدادات العيادة</h1><p className="muted">بيانات الهوية التي تظهر في التقارير والإيصالات.</p></div></div><ClinicSettingsPage onSaved={setClinicProfile}/></>}
         {section === 'audit' && <>
