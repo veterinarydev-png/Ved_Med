@@ -2988,3 +2988,191 @@ def test_package_unit_definition_is_immutable_except_deactivation(client, admin_
     assert history.json()[0]["unit_label"] == "Box"
     assert history.json()[0]["base_units_per_package"] == "10.000000"
     assert history.json()[0]["is_active"] is False
+
+
+def test_invoice_inventory_posting_is_fefo_atomic_and_idempotent(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="INV-STOCK-001", name="Invoice Stock Capsule"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Invoice Stock Supplier",
+            "paid": False,
+            "items": [
+                {"inventory_item_id": item["id"], "batch_number": "INV-LATE", "expiry_date": "2027-06-30", "quantity": "5.000", "unit_cost": "2.00"},
+                {"inventory_item_id": item["id"], "batch_number": "INV-EARLY", "expiry_date": "2027-02-28", "quantity": "2.000", "unit_cost": "2.50"},
+            ],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    _, visit = _create_inventory_test_visit(client, admin_headers)
+
+    body = {
+        "visit_id": visit["id"],
+        "items": [{
+            "description": item["name"],
+            "quantity": "4.000",
+            "unit_price": "4.00",
+            "inventory_item_id": item["id"],
+        }],
+        "discount": "0",
+        "idempotency_key": "invoice-stock-idempotency-001",
+    }
+    first = client.post("/api/finance/invoices", headers=admin_headers, json=body)
+    assert first.status_code == 200, first.text
+    result = first.json()
+    assert result["duplicate_request"] is False
+    assert len(result["stock_allocations"]) == 1
+    assert [row["batch_number"] for row in result["stock_allocations"][0]["allocations"]] == ["INV-EARLY", "INV-LATE"]
+    assert [row["quantity"] for row in result["stock_allocations"][0]["allocations"]] == ["2.000", "2.000"]
+
+    # Replaying the same client request must return the same invoice without
+    # posting a second set of stock movements.
+    replay = client.post("/api/finance/invoices", headers=admin_headers, json=body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == result["id"]
+    assert replay.json()["duplicate_request"] is True
+
+    changed_body = {**body, "items": [{**body["items"][0], "quantity": "3.000"}]}
+    conflict = client.post("/api/finance/invoices", headers=admin_headers, json=changed_body)
+    assert conflict.status_code == 409
+
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    remaining = {row["batch_number"]: row["remaining_quantity"] for row in batches}
+    assert remaining == {"INV-EARLY": "0.000", "INV-LATE": "3.000"}
+
+    movements = client.get(
+        f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers
+    ).json()
+    invoice_out = [row for row in movements if row["source_type"] == "invoice" and row["direction"] == "out"]
+    assert len(invoice_out) == 2
+    assert sum(Decimal(row["quantity"]) for row in invoice_out) == Decimal("4.000")
+
+    detail = client.get(f"/api/finance/invoices/{result['id']}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    line = detail.json()["items"][0]
+    assert line["inventory_item_id"] == item["id"]
+    assert line["inventory_name"] == item["name"]
+    assert line["inventory_unit_label"] == item["stock_unit"]
+    assert sum(Decimal(row["quantity"]) for row in line["stock_allocations"]) == Decimal("4.000")
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
+def test_invoice_stock_shortage_does_not_create_invoice_or_partial_movements(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="INV-STOCK-002", name="Invoice Stock Shortage"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Shortage Supplier", "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"], "batch_number": "ONLY-ONE",
+                "expiry_date": "2027-12-31", "quantity": "1.000", "unit_cost": "2.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    _, visit = _create_inventory_test_visit(client, admin_headers)
+    failed = client.post(
+        "/api/finance/invoices",
+        headers=admin_headers,
+        json={
+            "visit_id": visit["id"],
+            "items": [{
+                "description": item["name"], "quantity": "2.000",
+                "unit_price": "5.00", "inventory_item_id": item["id"],
+            }],
+            "idempotency_key": "invoice-stock-shortage-001",
+        },
+    )
+    assert failed.status_code == 409, failed.text
+    assert client.get("/api/finance/invoices", headers=admin_headers).json() == []
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    assert batches[0]["remaining_quantity"] == "1.000"
+    movements = client.get(
+        f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers
+    ).json()
+    assert not any(row["source_type"] == "invoice" for row in movements)
+
+
+
+def test_invoice_inventory_posting_uses_selected_package_conversion(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="INV-PACK-001", name="Invoice Package Antibiotic"
+    )
+    conversion_response = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "علبة", "base_units_per_package": "5.000000"},
+    )
+    assert conversion_response.status_code == 200, conversion_response.text
+    conversion = conversion_response.json()
+
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Package invoice supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion["id"],
+                "batch_number": "PACKAGE-INVOICE-LOT",
+                "expiry_date": "2027-12-31",
+                "quantity": "2.000",
+                "unit_cost": "10.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["batches"][0]["quantity"] == "10.000"
+
+    _, visit = _create_inventory_test_visit(client, admin_headers)
+    invoice = client.post(
+        "/api/finance/invoices",
+        headers=admin_headers,
+        json={
+            "visit_id": visit["id"],
+            "items": [{
+                "description": "Invoice Package Antibiotic (علبة)",
+                "quantity": "2.000",
+                "unit_price": "45.00",
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion["id"],
+            }],
+            "discount": "0",
+            "idempotency_key": "invoice-package-conversion-001",
+        },
+    )
+    assert invoice.status_code == 200, invoice.text
+    allocation = invoice.json()["stock_allocations"][0]
+    assert allocation["sale_unit"] == "علبة"
+    assert allocation["sale_quantity"] == "2.000"
+    assert allocation["base_quantity"] == "10.000"
+    assert allocation["stock_unit"] == item["stock_unit"]
+    assert sum(Decimal(row["quantity"]) for row in allocation["allocations"]) == Decimal("10.000")
+
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    assert batches[0]["remaining_quantity"] == "0.000"
+
+    detail = client.get(f"/api/finance/invoices/{invoice.json()['id']}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    line = detail.json()["items"][0]
+    assert line["inventory_item_id"] == item["id"]
+    assert line["inventory_unit_label"] == "علبة"
+    assert Decimal(line["base_units_per_sale_unit"]) == Decimal("5.000000")
+    assert sum(Decimal(row["quantity"]) for row in line["stock_allocations"]) == Decimal("10.000")
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
