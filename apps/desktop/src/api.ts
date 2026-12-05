@@ -1,11 +1,76 @@
-import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryUnitConversion, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult, SupplierCreditSettlement } from './types';
+import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, StaffUser, PetMedicalReport, PatientTimelineItem, CashbookSnapshot, InventoryItem, InventoryUnitConversion, InventoryBatch, InventoryReceipt, SupplierReturnDocument, StockMovement, BackupsSnapshot, BackupVerifyResult, SupplierCreditSettlement, SyncStatusSnapshot, SyncPeersSnapshot, SyncPeerCreateResult, SyncInboxEvent } from './types';
 
 const TOKEN_KEY = 'vetmed.access_token';
+const API_BASE_KEY = 'vetmed.api_base_url';
 const DEVICE_KEY = 'vetmed.device_id';
+const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8765';
 
-export function getToken() { return sessionStorage.getItem(TOKEN_KEY); }
-export function setToken(token: string) { sessionStorage.setItem(TOKEN_KEY, token); }
-export function clearToken() { sessionStorage.removeItem(TOKEN_KEY); }
+export function normalizeApiBase(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error('عنوان الخادم غير صالح. أدخل عنوانًا كاملًا يبدأ بـ https://.');
+  }
+
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('عنوان الخادم يجب أن يستخدم HTTP أو HTTPS فقط.');
+  }
+  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+    throw new Error('أدخل عنوان الخادم فقط دون مسار أو بيانات دخول أو معاملات إضافية.');
+  }
+
+  const host = url.hostname.toLowerCase();
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  if (url.protocol !== 'https:' && !isLoopback) {
+    throw new Error('الاتصال غير المشفر مسموح على هذا الجهاز فقط. استخدم HTTPS لخادم الشبكة أو السحابة.');
+  }
+
+  return url.origin;
+}
+
+export function getApiBase(): string {
+  const stored = localStorage.getItem(API_BASE_KEY);
+  try {
+    return normalizeApiBase(stored || DEFAULT_API_BASE);
+  } catch {
+    localStorage.removeItem(API_BASE_KEY);
+    return normalizeApiBase(DEFAULT_API_BASE);
+  }
+}
+
+export function setApiBase(value: string): string {
+  const normalized = normalizeApiBase(value);
+  localStorage.setItem(API_BASE_KEY, normalized);
+  return normalized;
+}
+
+function tokenStorageKey(): string {
+  return `${TOKEN_KEY}:${getApiBase()}`;
+}
+
+export function getToken() {
+  const scopedKey = tokenStorageKey();
+  const scopedToken = sessionStorage.getItem(scopedKey);
+  if (scopedToken) return scopedToken;
+
+  // Preserve a session created by older desktop builds, but only for the
+  // original default server. Never move that token to a custom endpoint.
+  if (getApiBase() === normalizeApiBase(DEFAULT_API_BASE)) {
+    const legacyToken = sessionStorage.getItem(TOKEN_KEY);
+    if (legacyToken) {
+      sessionStorage.setItem(scopedKey, legacyToken);
+      sessionStorage.removeItem(TOKEN_KEY);
+      return legacyToken;
+    }
+  }
+  return null;
+}
+export function setToken(token: string) { sessionStorage.setItem(tokenStorageKey(), token); }
+export function clearToken() {
+  sessionStorage.removeItem(tokenStorageKey());
+  sessionStorage.removeItem(TOKEN_KEY);
+}
 
 function deviceId() {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -16,7 +81,7 @@ function deviceId() {
   return id;
 }
 
-export const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8765';
+export const apiBase = getApiBase();
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers || {});
@@ -26,7 +91,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(`${apiBase}${path}`, { ...init, headers });
+  const response = await fetch(`${getApiBase()}${path}`, { ...init, headers });
   if (response.status === 401 && path !== '/api/auth/login') clearToken();
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
@@ -45,7 +110,7 @@ async function download(path: string): Promise<Blob> {
   headers.set('X-Device-ID', deviceId());
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(`${apiBase}${path}`, { headers });
+  const response = await fetch(`${getApiBase()}${path}`, { headers });
   if (!response.ok) {
     let message = `Download failed (${response.status})`;
     try { const body = await response.json(); message = body.detail || message; } catch { /* keep status */ }
@@ -55,10 +120,11 @@ async function download(path: string): Promise<Blob> {
 }
 
 export const api = {
-  health: () => request<{status: string; service: string; version: string}>('/health/ready'),
+  health: () => request<{status: string; service: string; version: string; storage_backend: 'local' | 'supabase'}>('/health/ready'),
   login: (username: string, password: string) => request<{access_token: string; user: User}>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password, device_id: deviceId() }) }),
   changePassword: (body:{current_password:string;new_password:string}) => request<User>('/api/auth/change-password',{method:'POST',body:JSON.stringify(body)}),
-  bootstrap: (body: {token:string; username:string; full_name:string; password:string}) => request<User>('/api/bootstrap', { method: 'POST', body: JSON.stringify(body) }),
+  bootstrapStatus: () => request<{setup_required:boolean;local_setup_allowed:boolean;remote_setup_allowed:boolean;token_required:boolean}>('/api/bootstrap/status'),
+  bootstrap: (body: {token?:string; username:string; full_name:string; password:string}) => request<User>('/api/bootstrap', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => request<{ok: boolean}>('/api/auth/logout', { method: 'POST' }),
   me: () => request<User>('/api/auth/me'),
   publicClinic: () => request<Pick<ClinicProfile, 'name' | 'phone' | 'currency' | 'currency_locked' | 'local_first'>>('/api/public/clinic'),
@@ -179,7 +245,7 @@ export const api = {
     const token = getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(
-      `${apiBase}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
+      `${getApiBase()}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
       { headers, signal },
     );
     if (response.status === 401) clearToken();
@@ -222,7 +288,17 @@ export const api = {
     }
   },
   verifyAudit: () => request<{valid:boolean;first_invalid_event_id:number|null}>('/api/audit/verify'),
+  syncStatus: () => request<SyncStatusSnapshot>('/api/sync/status'),
+  syncPeers: () => request<SyncPeersSnapshot>('/api/sync/peers'),
+  createSyncPeer: (body:{peer_node_uid:string;display_name:string;allow_push:boolean;allow_pull:boolean}) => request<SyncPeerCreateResult>('/api/sync/peers',{method:'POST',body:JSON.stringify(body)}),
+  configureSyncPeerConnection: (peerNodeUid:string, body:{remote_base_url:string;outbound_token:string}) => request<{peer_node_uid:string;remote_base_url:string;connection_configured:boolean;credential_storage:string;transport_status:string}>(`/api/sync/peers/${encodeURIComponent(peerNodeUid)}/connection`,{method:'PUT',body:JSON.stringify(body)}),
+  clearSyncPeerConnection: (peerNodeUid:string) => request<{ok:boolean;connection_configured:boolean}>(`/api/sync/peers/${encodeURIComponent(peerNodeUid)}/connection`,{method:'DELETE'}),
+  setSyncPeerTransport: (peerNodeUid:string, enabled:boolean) => request<{peer_node_uid:string;transport_enabled:boolean;status:string}>(('/api/sync/peers/' + encodeURIComponent(peerNodeUid) + '/transport'),{method:'PUT',body:JSON.stringify({enabled})}),
+  rotateSyncPeerToken: (peerNodeUid:string) => request<{peer_node_uid:string;token:string;token_display:'shown_once'}>(`/api/sync/peers/${encodeURIComponent(peerNodeUid)}/rotate-token`,{method:'POST'}),
+  deactivateSyncPeer: (peerNodeUid:string) => request<{ok:boolean}>(`/api/sync/peers/${encodeURIComponent(peerNodeUid)}`,{method:'DELETE'}),
+  syncInbox: () => request<SyncInboxEvent[]>('/api/sync/inbox?limit=100'),
   backups: () => request<BackupsSnapshot>('/api/backups'),
   createBackup: (passphrase:string) => request<{filename:string;size_bytes:number;sha256:string;modified_at:string}>('/api/backups',{method:'POST',body:JSON.stringify({passphrase})}),
   verifyBackup: (filename:string,passphrase:string) => request<BackupVerifyResult>(`/api/backups/${encodeURIComponent(filename)}/verify`,{method:'POST',body:JSON.stringify({passphrase})}),
+  downloadBackup: (filename:string) => download(`/api/backups/${encodeURIComponent(filename)}/download`),
 };
