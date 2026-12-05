@@ -226,7 +226,7 @@ export type InvoiceDetail = Invoice & {
     id:number;description:string;quantity:string;unit_price:string;line_total:string;
     inventory_item_id?:number|null;inventory_sku?:string|null;inventory_name?:string|null;
     inventory_unit_label?:string|null;base_units_per_sale_unit?:string|null;
-    stock_allocations?:Array<{batch_id:number;batch_number:string;quantity:string;movement_code:string}>;
+    stock_allocations?:Array<{movement_id:number;batch_id:number;batch_number:string;quantity:string;returned_quantity:string;returnable_quantity:string;movement_code:string}>;
   }>;
   payments: Array<{id:number;amount:string;method:string;reference?:string|null;kind:'payment'|'refund';paid_at:string;created_by:number}>;
 };
