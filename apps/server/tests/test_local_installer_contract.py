@@ -38,6 +38,15 @@ def test_local_setup_requires_postgresql_17_client_and_server():
     assert "[int]$serverVersionText -ge 180000" in script
 
 
+def test_first_run_handles_a_missing_database_as_an_empty_psql_result():
+    script = _first_run_script()
+    assert '$dbExistsOutput = @(& $Psql' in script
+    assert '$dbExistsExitCode = $LASTEXITCODE' in script
+    assert '$dbExists = ($dbExistsOutput -join [Environment]::NewLine).Trim()' in script
+    assert '$dbExists -ne \'1\'' in script
+    assert 'empty psql' in script
+
+
 def test_local_setup_separates_database_owner_and_restricted_runtime_login():
     script = _first_run_script()
     assert "SELECT pg_get_userbyid(datdba)" in script
