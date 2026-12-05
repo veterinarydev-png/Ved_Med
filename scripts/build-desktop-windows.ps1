@@ -111,6 +111,12 @@ try {
     if (!(Test-Path 'package-lock.json')) { throw 'Dependency step did not produce package-lock.json.' }
     if (!(Test-Path 'dist\index.html')) { throw 'Vite did not produce dist/index.html.' }
 
+    # Bundle the local API, migrations, TLS and setup scripts into the NSIS package.
+    $PrepareServerBundle = Join-Path $PSScriptRoot 'prepare-server-bundle.ps1'
+    if (!(Test-Path $PrepareServerBundle)) { throw "Server bundle preparation script is missing: $PrepareServerBundle" }
+    & $PrepareServerBundle
+    if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the self-contained local server payload for the NSIS installer.' }
+
     Invoke-Native 'npm' @('run', 'tauri', '--', 'build', '--bundles', 'nsis', '--config', $TempConfig) 'Tauri Windows build failed'
 
     $Installers = @(Get-ChildItem $Output -Filter '*.exe' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
