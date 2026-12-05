@@ -19,6 +19,7 @@ from .models import (
     InventoryReceipt, InventoryUnitConversion, Invoice, InvoiceItem, Owner,
     Payment, Pet, Prescription, ProcedureRecord, ProfilePhoto, StockMovement,
     SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, Vaccination,
+    InvoiceStockReturn, InvoiceStockReturnLine,
     Visit, VitalSign, SyncConflict, SyncCursor, SyncIdentity, SyncInbox,
     SyncNode, SyncOutbox, SyncTombstone, utcnow,
 )
@@ -33,7 +34,7 @@ SYNC_ENTITY_CLASSES = (
     InventoryAdjustment, SupplierReturn, SupplierReturnLine,
     SupplierCreditSettlement, StockMovement, InventoryDispense, FollowUp,
     DiagnosticTest, ProcedureRecord, AnesthesiaRecord, AnesthesiaObservation,
-    Hospitalization, Attachment, ProfilePhoto,
+    Hospitalization, Attachment, ProfilePhoto, InvoiceStockReturn, InvoiceStockReturnLine,
 )
 SYNC_ENTITY_TABLES = frozenset(model.__tablename__ for model in SYNC_ENTITY_CLASSES)
 _REGISTERED = False
