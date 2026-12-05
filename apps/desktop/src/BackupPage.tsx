@@ -115,10 +115,11 @@ VETMED_BACKUP_S3_REGION=auto
 VETMED_BACKUP_S3_PREFIX=vetmed-backups</pre>
         <p>أنشئ Bucket خاصًا ومفتاحًا مقيّدًا به، ثم أعد تشغيل خدمة Vet med API.</p></>}
       </> : <>
-        <p>اضبط المتغير <code>VETMED_BACKUP_DIR</code> في ملف <code>apps/server/.env</code> إلى مجلد موجود على قرص منفصل أو وحدة USB موثوقة، ثم أعد تشغيل خدمة Vet med API.</p>
-        <pre>VETMED_BACKUP_STORAGE_BACKEND=local
-VETMED_BACKUP_DIR=E:/VetMedBackups</pre>
-        <p>أنشئ المجلد مسبقًا وامنح حساب خدمة الخادم صلاحية الكتابة. لا تترك المسار فارغًا ولا تعتمد على مجلد قاعدة البيانات نفسه كنسخة خارجية.</p>
+        <p>على جهاز الخادم، وصّل قرصًا منفصلًا أو USB موثوقًا، ثم افتح PowerShell بصفة مسؤول وشغّل أداة الإعداد. تكتشف الأداة قرصًا منفصلًا مناسبًا تلقائيًا:</p>
+        <pre>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\VetMed\scripts\set-backup-destination.ps1" -AutoDetect</pre>
+        <p>أو حدّد المسار بنفسك، مثل:</p>
+        <pre>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\VetMed\scripts\set-backup-destination.ps1" -Destination "E:\VetMedBackups"</pre>
+        <p>الأداة تتحقق من أن الوجهة على قرص غير قرص Windows، وتمنح LocalService صلاحية الكتابة، وتحدّث إعداد الخادم ثم تعيد تشغيله. عند فصل USB ستتوقف النسخ بدل التحويل إلى قرص النظام.</p>
       </>}
     </div>}
     {snapshot.configured && !snapshot.directory_available && <div className="notice warning backup-config-notice">
@@ -166,10 +167,13 @@ VETMED_BACKUP_DIR=E:/VetMedBackups</pre>
         <pre>python -m app.backup_tool restore --file "VetMed_YYYYMMDD_HHMMSS_ffffff.vmbak" --from-archive --confirm-destructive</pre>
       </> : <>
         <ol>
-          <li>تحقق من سلامة الملف من هذه الصفحة، واحتفظ بنسخة من الحالة الحالية قبل الاستعادة.</li>
+          <li>تحقق من سلامة الملف من هذه الصفحة، واحتفظ بنسخة مستقلة من الحالة الحالية.</li>
           <li>أوقف مهمة Windows باسم <code>VetMed API</code> وتأكد أن المنفذ <code>8765</code> لا يستقبل اتصالات.</li>
-          <li>من مجلد <code>apps/server</code> على جهاز الخادم، شغّل <code>python -m app.backup_tool restore --file "مسار-النسخة.vmbak" --confirm-destructive</code>.</li>
-          <li>اترك API متوقفًا حتى تفحص سجلات المرضى والمرفقات وسلسلة التدقيق، ثم أعد تشغيل الخدمة.</li>
+          <li>من جهاز الخادم افتح PowerShell كمسؤول وشغّل أداة الاستعادة، مع استبدال المسار بمكان ملف النسخة:</li>
+        </ol>
+        <pre>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\VetMed\scripts\restore-backup.ps1" -File "E:\VetMedBackups\VetMed_....vmbak" -ConfirmDestructive</pre>
+        <ol start={4}>
+          <li>اترك API متوقفًا حتى تفحص سجلات المرضى والمرفقات وسلسلة التدقيق. بعد التأكد أعد تشغيل مهمة <code>VetMed API</code>.</li>
         </ol>
       </>}
       <div className="notice warning">لا توجد استعادة مباشرة داخل الجلسة الحالية عمدًا. فشل الاستعادة أو فشل الرجوع التلقائي في PostgreSQL يتطلب بقاء الخادم متوقفًا ومراجعة مسؤول قاعدة البيانات.</div>
