@@ -42,7 +42,7 @@ def test_0013_migration_handles_columns_and_index_already_created_by_initial_met
         assert {"is_primary_admin", "must_change_password"} <= before_columns
         assert "uq_users_single_primary_admin" in before_indexes
 
-        command.upgrade(cfg, "0013_primary_admin_policy")
+        command.upgrade(cfg, "0014_invoice_inventory_posting")
 
         after = inspect(engine)
         after_columns = {column["name"] for column in after.get_columns("users")}
@@ -93,11 +93,11 @@ def test_0013_migration_adds_policy_to_existing_0012_database_and_preserves_user
                     },
                 )
 
-        command.upgrade(cfg, "0013_primary_admin_policy")
+        command.upgrade(cfg, "0014_invoice_inventory_posting")
 
         with engine.connect() as connection:
             version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert version == "0013_primary_admin_policy"
+            assert version == "0014_invoice_inventory_posting"
 
             users = connection.execute(
                 text(
@@ -157,6 +157,6 @@ def test_0013_migration_refuses_to_leave_existing_database_without_active_admin(
             )
 
         with pytest.raises(RuntimeError, match="no active administrator is available"):
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, "0014_invoice_inventory_posting")
     finally:
         engine.dispose()
