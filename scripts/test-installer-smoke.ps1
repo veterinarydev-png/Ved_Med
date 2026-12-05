@@ -42,8 +42,7 @@ $ServerPackage = Join-Path $InstallDir 'resources\server-package'
 $RequiredPayload = @(
     'apps\server\app\main.py',
     'apps\server\migrations\versions\0014_invoice_inventory_posting.py',
-    'apps\server\migrations\versions\0021_invoice_stock_returns.py',
-    'apps\server\requirements.txt',
+        'apps\server\requirements.txt',
     'scripts\first-run-local-server.ps1',
     'scripts\install-api-task.ps1',
     'scripts\run-api-service.ps1',
