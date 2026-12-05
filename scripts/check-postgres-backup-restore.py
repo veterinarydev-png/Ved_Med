@@ -58,7 +58,7 @@ def main() -> None:
         server_version = int(connection.execute(text("SHOW server_version_num")).scalar_one())
         require(170000 <= server_version < 180000, f"Expected PostgreSQL 17, got {server_version}.")
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-        require(revision == "0013_primary_admin_policy", f"Unexpected Alembic revision before backup: {revision!r}")
+        require(revision == "0014_invoice_inventory_posting", f"Unexpected Alembic revision before backup: {revision!r}")
 
     dump_major = command_version("pg_dump")
     restore_major = command_version("pg_restore")
@@ -362,7 +362,7 @@ def main() -> None:
             missing_late_settlement = db.get(SupplierCreditSettlement, late_settlement_id)
             missing_late_cashbook = db.get(CashbookEntry, late_cashbook_id)
 
-            require(revision == "0013_primary_admin_policy", f"Restore changed Alembic revision: {revision!r}.")
+            require(revision == "0014_invoice_inventory_posting", f"Restore changed Alembic revision: {revision!r}.")
             require(restored_owner is not None and restored_owner.id == owner_id, "Original owner row was not restored.")
             require(restored_owner.full_name == original_owner_name, "Owner field did not return to its backup value.")
             require(restored_pet is not None and restored_pet.id == pet_id, "Original patient row was not restored.")
