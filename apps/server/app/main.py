@@ -44,6 +44,7 @@ from .schemas import (
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
+from .schema_guard import assert_database_schema_current
 from .security import (
     get_current_user, hash_password, issue_session, login_throttled,
     record_login_attempt, require_permission, token_digest, verify_password,
@@ -329,12 +330,15 @@ def readiness():
     try:
         with session_factory() as db:
             db.execute(sql_text("SELECT 1"))
+            if APP_ENV == "production":
+                server_root = Path(__file__).resolve().parents[1]
+                assert_database_schema_current(db.connection(), server_root)
         uploads = DATA_DIR / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
         if not uploads.is_dir() or not os.access(uploads, os.W_OK):
             raise OSError("Local upload store is not writable")
     except Exception:
-        raise HTTPException(503, "Vet med is not ready: database or local storage unavailable")
+        raise HTTPException(503, "Vet med is not ready: database, schema or file storage unavailable")
     return {"status": "ready", "service": "vetmed-api", "version": app.version, "database": "reachable", "storage": "writable"}
 
 
