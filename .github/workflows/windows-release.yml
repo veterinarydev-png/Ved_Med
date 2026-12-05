@@ -194,11 +194,28 @@ jobs:
       - name: Re-check restored append-only database guards
         working-directory: apps/server
         run: python ../../scripts/check-postgres-acceptance.py
+      - name: Verify restricted PostgreSQL runtime role
+        working-directory: apps/server
+        env:
+          CI: "true"
+        run: python ../../scripts/check-postgres-runtime-role.py
+
+  windows-existing-postgres-protection:
+    name: Existing PostgreSQL 17 preservation guard
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Assert original Windows 2025 PostgreSQL 17 baseline
+        shell: pwsh
+        run: ./scripts/assert-isolated-windows2025-runner.ps1
+      - name: Verify Vet med refuses to upgrade an existing PostgreSQL 17 installation
+        shell: pwsh
+        run: ./scripts/test-postgres17-install-protection.ps1
 
   windows-installer:
     name: Build Vet med NSIS installer
-    runs-on: windows-latest
-    needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance]
+    runs-on: windows-2022
+    needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance, windows-existing-postgres-protection]
     permissions:
       contents: write
     steps:
@@ -211,6 +228,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - name: Assert isolated Windows 2022 PostgreSQL baseline
+        shell: pwsh
+        run: ./scripts/assert-isolated-windows2022-runner.ps1
+      - name: Download signed PostgreSQL 17 Windows installer
+        shell: pwsh
+        run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment
       - name: Validate PowerShell script syntax
         shell: pwsh
         run: |
@@ -235,13 +258,33 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($api)) { $api = 'https://vetmed.local:8765' }
           ./scripts/build-desktop-windows.ps1 -ApiBaseUrl $api
 
+      - name: Set up .NET SDK for FlaUI
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build FlaUI UI automation smoke test
+        shell: pwsh
+        run: dotnet build ./tests/windows-ui/FlaUI.Smoke.csproj --configuration Release --verbosity minimal
+
       - name: Smoke test NSIS install, launch and uninstall
         shell: pwsh
         run: |
           $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
           $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
           if (-not $installer) { throw "NSIS installer not found in $bundle." }
-          ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName
+          $uiTest = './tests/windows-ui/bin/Release/net10.0-windows/FlaUI.Smoke.dll'
+          if (-not (Test-Path $uiTest -PathType Leaf)) { throw "FlaUI test assembly not found: $uiTest" }
+          ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName -UiSmokeTestDll $uiTest
+
+      - name: Exercise first-run local server setup on a real Windows VM
+        shell: pwsh
+        timeout-minutes: 35
+        run: |
+          $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
+          $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found in $bundle." }
+          ./scripts/test-first-run-windows.ps1 -InstallerPath $installer.FullName -PostgresInstallerPath $env:VETMED_POSTGRES_INSTALLER_PATH
 
       - name: Publish pull request installer as a draft release
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
