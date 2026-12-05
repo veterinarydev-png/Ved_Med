@@ -419,8 +419,15 @@ try {
 finally {
     Remove-Item -LiteralPath $sqlFile -Force -ErrorAction SilentlyContinue
 }
-$dbExists = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'vetmed'").Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Could not check the Vet med database.' }
+$dbExistsOutput = @(& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'vetmed'" 2>&1)
+$dbExistsExitCode = $LASTEXITCODE
+if ($dbExistsExitCode -ne 0) {
+    $dbExistsDetails = ($dbExistsOutput -join [Environment]::NewLine).Trim()
+    throw "Could not check the Vet med database (psql exit code $dbExistsExitCode): $dbExistsDetails"
+}
+# A fresh PostgreSQL cluster has no vetmed database yet. An empty psql
+# result is therefore expected and must not be .Trim()'d as a null value.
+$dbExists = ($dbExistsOutput -join [Environment]::NewLine).Trim()
 if ($dbExists -ne '1') {
     & (Join-Path $PostgresBin 'createdb.exe') -h 127.0.0.1 -p $PostgresPort -U postgres -O vetmed vetmed
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the Vet med database.' }
