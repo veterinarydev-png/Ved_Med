@@ -41,7 +41,7 @@ if (!(Test-Path -LiteralPath $InstallDir -PathType Container)) {
 $ServerPackage = Join-Path $InstallDir 'resources\server-package'
 $RequiredPayload = @(
     'apps\server\app\main.py',
-    'apps\server\migrations\versions\0014_invoice_inventory_posting.py',
+    'apps\server\migrations\versions\0013_primary_admin_password_policy.py',
         'apps\server\requirements.txt',
     'scripts\first-run-local-server.ps1',
     'scripts\install-api-task.ps1',
