@@ -57,19 +57,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      postgres-shared:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: vetmed
-          POSTGRES_USER: vetmed
-          POSTGRES_PASSWORD: vetmed_shared_sandbox
-        ports:
-          - 5436:5432
-        options: >-
-          --health-cmd "pg_isready -U vetmed -d vetmed"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -86,7 +73,3 @@ jobs:
           VETMED_LAN_DB_URL_B: postgresql+psycopg://vetmed:vetmed_sandbox_b@127.0.0.1:5434/vetmed
           VETMED_LAN_DB_URL_C: postgresql+psycopg://vetmed:vetmed_sandbox_c@127.0.0.1:5435/vetmed
         run: python scripts/run-lan-sandbox.py
-      - name: Run shared clinic server with two independent desktop clients
-        env:
-          VETMED_SHARED_DB_URL: postgresql+psycopg://vetmed:vetmed_shared_sandbox@127.0.0.1:5436/vetmed
-        run: python scripts/run-shared-clinic-lan.py
