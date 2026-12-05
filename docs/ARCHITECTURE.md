@@ -143,3 +143,41 @@ flowchart TB
 Buttons that mutate medical or financial data are rendered only when the current account has the matching create/edit/delete/print permission; the API repeats the permission check. The patient timeline only displays event families the caller may view. Audit-chain verification is an explicit action and its result is shown to the authorized operator.
 
 The following operational tools are still script-led rather than in-app buttons: Windows server deployment, USB backup, backup verification and destructive restore. They require a real Windows/PostgreSQL recovery drill before production acceptance.
+## 8. Local, Cloud and Hybrid deployment boundaries
+
+The three modes are separate deployment choices, not three labels for the same database.
+
+| Mode | Database | File storage | API location | Current status |
+|---|---|---|---|---|
+| Local | PostgreSQL on the clinic server | Local protected data directory | FastAPI on the clinic server; clients connect over clinic LAN/HTTPS | Core local API and LAN scripts exist. The new `scripts/install-local-server.ps1` entry point can provision PostgreSQL 17 with Docker Compose or use an existing PostgreSQL server, then register the API with Windows Task Scheduler. It is script-led and not a separate signed server EXE; the Windows desktop installer remains the client only. |
+| Cloud | Supabase PostgreSQL | Private Supabase Storage buckets | FastAPI web service on Render | Supabase schema/buckets exist; the Cloud base branch adds the storage adapter, guarded bootstrap and schema-adoption validation; `work/cloud-readiness-2026-11-30` adds HTTPS enforcement, desktop server selection and a corrected Render migration startup command. These commits are still untested and unmerged. No Render API service or end-to-end deployment has been accepted. |
+| Hybrid | Local PostgreSQL as the local-first operational store, with a separately managed cloud counterpart | Local files plus private cloud objects | Local API remains available; cloud API handles remote access/sync | Not implemented. No record-sync engine, conflict-resolution workflow, or source-switch control exists yet. |
+
+### Cloud foundation currently prepared
+
+- Supabase contains 37 public application tables; RLS is enabled on all 37, with a deny policy for direct `anon`/`authenticated` table access.
+- The required append-only/immutability trigger events are installed and checked by the adoption validator.
+- The three application Storage buckets are private and have explicit file-size/MIME limits.
+- The Cloud feature branch validates bucket privacy/limits, PostgreSQL driver selection, schema compatibility, RLS, direct table grants and trigger-function bindings before it stamps the existing schema at Alembic revision `0013_primary_admin_policy`.
+- The adoption check is designed to validate the existing schema before stamping; it must not replay historical migrations over the pre-created Supabase schema.
+- Cloud backup endpoints remain disabled until one encrypted backup/restore package contains both the PostgreSQL database and every referenced private Storage object.
+
+### Required source-switch and reconciliation procedure
+
+A Local↔Cloud switch must never be implemented as changing one connection string and immediately writing to the other database.
+
+1. Pause writes or put the source into a consistent maintenance snapshot window.
+2. Create a recoverable snapshot of the source database, private/local files, configuration, schema revision, timestamps, and source identity. Include a manifest with record/object counts and SHA-256 checksums.
+3. Inspect both source and destination without modifying either. Compare stable record IDs, relationships, append-only ledgers, file metadata and file content hashes.
+4. Classify differences as `source-only`, `destination-only`, `modified-on-one-side`, `modified-on-both-sides`, `deleted`, or `orphaned-file`.
+5. Produce a dry-run import/merge plan. Add missing records only when relationships and unique constraints validate. Never overwrite a changed record or delete a destination record silently.
+6. Present every two-sided change, deletion, and integrity mismatch for an authorized manager decision. Preserve the original values and audit history for each approved resolution.
+7. Apply the approved plan inside a transaction or staged import, then verify foreign keys, business invariants, record counts, attachment checksums, and audit-chain integrity.
+8. Switch the active source only after verification succeeds. Keep the previous source unchanged and recoverable until the manager accepts the new source.
+9. If the manager chooses a source without synchronizing, record that explicit decision and show a persistent warning that the other source may now be stale. Do not claim the two databases are synchronized.
+
+### Data-model work required before Hybrid implementation
+
+The current schema is an application database, not a replicated database. Before implementing Hybrid, add and migrate a durable change/outbox model with stable event IDs, source IDs, per-record revisions, tombstones for deletions, idempotency keys, parent/child ordering, retry state, and conflict records. Synchronization must preserve append-only financial/inventory/audit history and must not treat a hash-chained audit log as a blind replay queue. Attachments require their own object manifest and checksum-based transfer state.
+
+A manager-only source selector, sync status dashboard, conflict review screen, and rollback workflow are required. Until these exist and pass interrupted-sync, duplicate-delivery, concurrent-edit, restore, and source-switch tests, Hybrid must remain marked unavailable.
