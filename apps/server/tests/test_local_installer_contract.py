@@ -1,3 +1,6 @@
+    assert r"""$installerArguments = '--mode unattended --unattendedmodeui none --debuglevel 4 --optionfile \"' +""" in script
+    assert "Start-Process -FilePath $PostgresInstallerPath -ArgumentList $installerArguments" in script
+    assert "wingetOverride" not in script
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,8 +18,6 @@ def test_postgres_installer_credentials_are_written_to_a_protected_option_file()
     assert "Set-RestrictedAcl -Path $postgresOptionFile" in script
     assert "superpassword=$pgSuperPassword" in script
     assert "servicepassword=$pgServicePassword" in script
-    assert r"""$wingetOverride = '--mode unattended --unattendedmodeui none --optionfile "' + $postgresOptionFile + '"'""" in script
-    assert '--override $wingetOverride' in script
     assert '--superpassword $pgSuperPassword' not in script
     assert '--servicepassword $pgServicePassword' not in script
     assert r"""$installerArguments = '--mode unattended --unattendedmodeui none --debuglevel 4 --optionfile "' +""" in script
@@ -357,7 +358,9 @@ def test_windows2022_baseline_guard_is_read_only_and_preserves_image_postgres14(
 def test_pg17_downloader_uses_official_edb_checksum_and_authenticode_without_winget():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "download-postgres17-installer.ps1").read_text(encoding="utf-8")
-    assert "https://get.enterprisedb.com/postgresql/postgresql-17.12-3-windows-x64.exe" in script
+    assert "$installerVersion = '17.12-3'" in script
+    assert "$installerName = 'postgresql-17.12-3-windows-x64.exe'" in script
+    assert '$installerUrl = "https://get.enterprisedb.com/postgresql/$installerName"' in script
     assert '$checksumUrl = "$installerUrl.sha256"' in script
     assert "e738477a0391b4c1c65a15ab1fc192b500262dd12a8e8dbeb49676c5ff73544e" in script
     assert "Get-FileHash" in script
