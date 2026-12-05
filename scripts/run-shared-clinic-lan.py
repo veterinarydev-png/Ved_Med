@@ -31,6 +31,14 @@ def main() -> int:
 
     sys.path.insert(0, str(server_dir))
 
+    # Initialize the data paths before Alembic imports app.config. Otherwise
+    # the bootstrap-token path is cached from the runner's default directory.
+    bootstrap_data_root = Path(tempfile.mkdtemp(prefix="vetmed-shared-clinic-data-"))
+    server_data_dir = bootstrap_data_root / "server-data"
+    server_data_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["VETMED_DATA_DIR"] = str(server_data_dir)
+    os.environ["VETMED_BOOTSTRAP_TOKEN_FILE"] = str(server_data_dir / "bootstrap.token")
+
     from alembic import command
     from alembic.config import Config
 
@@ -42,7 +50,6 @@ def main() -> int:
     print("[PASS] Shared clinic PostgreSQL database migrated to Alembic head")
 
     with tempfile.TemporaryDirectory(prefix="vetmed-shared-clinic-") as data_root:
-        os.environ["VETMED_DATA_DIR"] = str(Path(data_root) / "server-data")
 
         from fastapi.testclient import TestClient
         from sqlalchemy import select
@@ -53,7 +60,7 @@ def main() -> int:
 
         password = "Long-Shared-Clinic-Password-2026!"
         with TestClient(app) as client:
-            bootstrap_token_file = Path(data_root) / "server-data" / "bootstrap.token"
+            bootstrap_token_file = server_data_dir / "bootstrap.token"
             bootstrap_token = bootstrap_token_file.read_text(encoding="utf-8").strip()
             assert len(bootstrap_token) >= 32, "The isolated bootstrap token was not generated securely"
             bootstrap = client.post(
