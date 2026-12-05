@@ -1158,12 +1158,175 @@ def list_invoices(owner_id: int | None = None, user: User = Depends(require_perm
 
 @app.post("/api/finance/invoices")
 def create_invoice(payload: InvoiceCreate, request: Request, user: User = Depends(require_permission("finance.create")), db: Session = Depends(get_db)):
+    fingerprint_payload = payload.model_dump(mode="json", exclude={"idempotency_key"})
+    request_fingerprint = hashlib.sha256(
+        json.dumps(fingerprint_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    def response_for(existing: Invoice):
+        return {
+            "id": existing.id, "invoice_code": existing.invoice_code,
+            "subtotal": str(existing.subtotal), "discount": str(existing.discount),
+            "total": str(existing.total), "currency": existing.currency,
+            "status": existing.status, "duplicate_request": True,
+        }
+
+    def recover_integrity_conflict(exc: IntegrityError):
+        db.rollback()
+        if payload.idempotency_key:
+            existing = db.scalar(
+                select(Invoice).where(Invoice.idempotency_key == payload.idempotency_key)
+            )
+            if existing:
+                if existing.request_fingerprint != request_fingerprint:
+                    raise HTTPException(
+                        409, "This idempotency key was already used for a different invoice request"
+                    ) from exc
+                return response_for(existing)
+        raise HTTPException(
+            409,
+            "Invoice creation or stock posting conflicted with another transaction; no partial stock change was committed",
+        ) from exc
+
+    if payload.idempotency_key:
+        existing = db.scalar(select(Invoice).where(Invoice.idempotency_key == payload.idempotency_key))
+        if existing:
+            if existing.request_fingerprint != request_fingerprint:
+                raise HTTPException(409, "This idempotency key was already used for a different invoice request")
+            return response_for(existing)
+
     visit = db.get(Visit, payload.visit_id)
     if not visit:
         raise HTTPException(404, "Visit not found")
     pet = db.get(Pet, visit.pet_id)
     if not pet or not db.get(Owner, pet.owner_id):
         raise HTTPException(409, "Invoice parent records are unavailable")
+
+    stock_lines = [line for line in payload.items if line.inventory_item_id is not None]
+    prepared_stock_lines = []
+    if stock_lines:
+        if not user.is_admin and not _has_permission(db, user.id, "inventory.create"):
+            request.state.denied_permission = "inventory.create"
+            raise HTTPException(403, "Inventory create permission is required to post stock from an invoice")
+
+        item_ids = sorted({line.inventory_item_id for line in stock_lines})
+        item_rows = db.scalars(
+            select(InventoryItem)
+            .where(InventoryItem.id.in_(item_ids))
+            .order_by(InventoryItem.id)
+            .with_for_update()
+        ).all()
+        items_by_id = {item.id: item for item in item_rows}
+        # A concurrent request with the same idempotency key may have committed
+        # while this request waited for the inventory-item row lock. Re-check
+        # after acquiring that lock and before stock availability checks, so a
+        # retry can return the original invoice even when its sale exhausted stock.
+        if payload.idempotency_key:
+            concurrent_existing = db.scalar(
+                select(Invoice).where(Invoice.idempotency_key == payload.idempotency_key)
+            )
+            if concurrent_existing:
+                if concurrent_existing.request_fingerprint != request_fingerprint:
+                    raise HTTPException(
+                        409, "This idempotency key was already used for a different invoice request"
+                    )
+                return response_for(concurrent_existing)
+        if len(items_by_id) != len(item_ids) or any(not item.is_active for item in item_rows):
+            raise HTTPException(422, "Every stock-linked invoice line must reference an active inventory item")
+
+        conversion_ids = sorted({
+            line.unit_conversion_id for line in stock_lines if line.unit_conversion_id is not None
+        })
+        conversions_by_id = {}
+        if conversion_ids:
+            conversion_rows = db.scalars(
+                select(InventoryUnitConversion)
+                .where(InventoryUnitConversion.id.in_(conversion_ids))
+                .order_by(InventoryUnitConversion.id)
+                .with_for_update()
+            ).all()
+            conversions_by_id = {row.id: row for row in conversion_rows}
+            if len(conversions_by_id) != len(conversion_ids):
+                raise HTTPException(422, "One or more selected sales units no longer exist")
+
+        required_by_item: dict[int, Decimal] = {}
+        for line in stock_lines:
+            item = items_by_id[line.inventory_item_id]
+            conversion = conversions_by_id.get(line.unit_conversion_id) if line.unit_conversion_id is not None else None
+            if line.unit_conversion_id is not None:
+                if conversion is None or conversion.inventory_item_id != item.id or not conversion.is_active:
+                    raise HTTPException(422, f"Selected sales unit is inactive or does not belong to {item.name}")
+                unit_label = conversion.unit_label
+                factor = Decimal(conversion.base_units_per_package)
+            else:
+                unit_label = item.stock_unit
+                factor = Decimal("1.000000")
+
+            raw_base_quantity = line.quantity * factor
+            base_quantity = stock_quantity(raw_base_quantity)
+            if base_quantity <= 0 or base_quantity != raw_base_quantity:
+                raise HTTPException(
+                    422,
+                    f"Invoice quantity for {item.name} does not convert exactly to the supported 0.001 {item.stock_unit} precision",
+                )
+            if base_quantity > Decimal("999999999.999"):
+                raise HTTPException(422, f"Invoice stock quantity exceeds the supported precision for {item.name}")
+            required_by_item[item.id] = required_by_item.get(item.id, Decimal("0.000")) + base_quantity
+            prepared_stock_lines.append({
+                "line": line, "item": item, "conversion": conversion,
+                "unit_label": unit_label, "factor": factor, "base_quantity": base_quantity,
+            })
+
+        today = clinic_today()
+        valid_expiry = or_(
+            and_(
+                InventoryItem.category.in_(("medication", "vaccine")),
+                InventoryBatch.expiry_date.is_not(None),
+                InventoryBatch.expiry_date >= today,
+            ),
+            and_(
+                InventoryItem.category.not_in(("medication", "vaccine")),
+                or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today),
+            ),
+        )
+        locked_batches = db.scalars(
+            select(InventoryBatch)
+            .join(InventoryItem, InventoryItem.id == InventoryBatch.item_id)
+            .where(
+                InventoryBatch.item_id.in_(item_ids),
+                InventoryBatch.remaining_quantity > 0,
+                valid_expiry,
+            )
+            .order_by(
+                InventoryBatch.item_id.asc(),
+                case((InventoryBatch.expiry_date.is_(None), 1), else_=0),
+                InventoryBatch.expiry_date.asc(),
+                InventoryBatch.received_at.asc(),
+                InventoryBatch.id.asc(),
+            )
+            .with_for_update(of=InventoryBatch)
+        ).all()
+        batches_by_item: dict[int, list[InventoryBatch]] = {item_id: [] for item_id in item_ids}
+        remaining_by_batch: dict[int, Decimal] = {}
+        for batch in locked_batches:
+            batches_by_item[batch.item_id].append(batch)
+            remaining_by_batch[batch.id] = stock_quantity(Decimal(batch.remaining_quantity))
+
+        for item_id, required in required_by_item.items():
+            available = sum(
+                (remaining_by_batch[batch.id] for batch in batches_by_item[item_id]),
+                Decimal("0.000"),
+            )
+            if available < required:
+                item = items_by_id[item_id]
+                raise HTTPException(
+                    409,
+                    f"Insufficient eligible stock for {item.name}: requested {required} {item.stock_unit}, available {available} {item.stock_unit}",
+                )
+        for prepared in prepared_stock_lines:
+            prepared["batches"] = batches_by_item[prepared["item"].id]
+            prepared["remaining_by_batch"] = remaining_by_batch
+
     subtotal = money(sum((money(item.quantity * item.unit_price) for item in payload.items), Decimal("0")))
     discount = money(payload.discount)
     if discount > subtotal:
@@ -1172,21 +1335,129 @@ def create_invoice(payload: InvoiceCreate, request: Request, user: User = Depend
     _lock_clinic_profile_for_invoice_snapshot(db)
     clinic_snapshot = _clinic_profile_payload(db)
     invoice = Invoice(
-        invoice_code=next_code(db, Invoice, "invoice_code", "INV"), visit_id=visit.id,
-        owner_id=pet.owner_id, subtotal=subtotal, discount=discount, total=total,
+        invoice_code=next_code(db, Invoice, "invoice_code", "INV"),
+        visit_id=visit.id, owner_id=pet.owner_id,
+        idempotency_key=payload.idempotency_key,
+        request_fingerprint=request_fingerprint if payload.idempotency_key else None,
+        subtotal=subtotal, discount=discount, total=total,
         currency=clinic_snapshot["currency"], clinic_name=clinic_snapshot["name"],
         clinic_phone=clinic_snapshot["phone"], clinic_email=clinic_snapshot["email"],
         clinic_address=clinic_snapshot["address"], clinic_license_number=clinic_snapshot["license_number"],
         status="unpaid",
     )
     db.add(invoice)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        return recover_integrity_conflict(exc)
     finalize_code(invoice, "invoice_code", "INV")
-    for item in payload.items:
-        db.add(InvoiceItem(invoice_id=invoice.id, description=item.description, quantity=item.quantity, unit_price=item.unit_price, line_total=money(item.quantity * item.unit_price)))
-    log_event(db, request, user, "CREATE", "invoice", invoice.id, new_value={"visit_id": visit.id, "total": str(total)})
-    db.commit()
-    return {"id": invoice.id, "invoice_code": invoice.invoice_code, "subtotal": str(subtotal), "discount": str(discount), "total": str(total), "currency": invoice.currency, "status": invoice.status}
+
+    prepared_by_line = {id(entry["line"]): entry for entry in prepared_stock_lines}
+    stock_result = []
+    for line in payload.items:
+        prepared = prepared_by_line.get(id(line))
+        inventory_item = prepared["item"] if prepared else None
+        conversion = prepared["conversion"] if prepared else None
+        invoice_item = InvoiceItem(
+            invoice_id=invoice.id,
+            description=line.description,
+            quantity=line.quantity,
+            unit_price=line.unit_price,
+            line_total=money(line.quantity * line.unit_price),
+            inventory_item_id=inventory_item.id if inventory_item else None,
+            unit_conversion_id=conversion.id if conversion else None,
+            inventory_sku_snapshot=inventory_item.sku if inventory_item else None,
+            inventory_name_snapshot=inventory_item.name if inventory_item else None,
+            inventory_unit_label=prepared["unit_label"] if prepared else None,
+            base_units_per_sale_unit=prepared["factor"] if prepared else None,
+        )
+        db.add(invoice_item)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            return recover_integrity_conflict(exc)
+
+        if not prepared:
+            continue
+
+        dispense = InventoryDispense(
+            invoice_item_id=invoice_item.id,
+            inventory_item_id=inventory_item.id,
+            dispensed_quantity=prepared["base_quantity"],
+            created_by=user.id,
+        )
+        db.add(dispense)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            return recover_integrity_conflict(exc)
+
+        remaining = prepared["base_quantity"]
+        allocations = []
+        for batch in prepared["batches"]:
+            if remaining <= 0:
+                break
+            batch_available = prepared["remaining_by_batch"][batch.id]
+            taken = min(batch_available, remaining)
+            if taken <= 0:
+                continue
+            new_remaining = stock_quantity(batch_available - taken)
+            batch.remaining_quantity = new_remaining
+            prepared["remaining_by_batch"][batch.id] = new_remaining
+            movement = _create_stock_movement(
+                db, item_id=inventory_item.id, batch_id=batch.id,
+                source_type="invoice", source_id=invoice_item.id,
+                direction="out", quantity=taken, unit_cost=Decimal(batch.unit_cost),
+                reason=f"Sold on invoice {invoice.invoice_code} ({line.quantity} {prepared['unit_label']})",
+                created_by=user.id,
+            )
+            allocations.append({
+                "batch_id": batch.id, "batch_number": batch.batch_number,
+                "quantity": str(taken), "movement_code": movement.movement_code,
+            })
+            remaining = stock_quantity(remaining - taken)
+        if remaining != Decimal("0.000"):
+            raise HTTPException(409, f"Stock changed while issuing the invoice for {inventory_item.name}; no invoice or stock changes were committed")
+        stock_result.append({
+            "invoice_item_id": invoice_item.id,
+            "inventory_item_id": inventory_item.id,
+            "inventory_name": inventory_item.name,
+            "sale_unit": prepared["unit_label"],
+            "sale_quantity": str(line.quantity),
+            "base_quantity": str(prepared["base_quantity"]),
+            "stock_unit": inventory_item.stock_unit,
+            "allocations": allocations,
+        })
+        log_event(
+            db, request, user, "STOCK_DISPENSE", "inventory_dispense", dispense.id,
+            new_value={
+                "source": "invoice", "invoice_id": invoice.id,
+                "invoice_item_id": invoice_item.id, "inventory_item_id": inventory_item.id,
+                "dispensed_quantity": str(prepared["base_quantity"]),
+                "stock_unit": inventory_item.stock_unit, "stock_allocations": allocations,
+            },
+        )
+
+    log_event(
+        db, request, user, "CREATE", "invoice", invoice.id,
+        new_value={
+            "visit_id": visit.id, "total": str(total),
+            "stock_linked_items": len(stock_result),
+            "stock_allocations": stock_result,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        return recover_integrity_conflict(exc)
+
+    return {
+        "id": invoice.id, "invoice_code": invoice.invoice_code,
+        "subtotal": str(subtotal), "discount": str(discount),
+        "total": str(total), "currency": invoice.currency,
+        "status": invoice.status, "duplicate_request": False,
+        "stock_allocations": stock_result,
+    }
 
 
 def _invoice_balances(db: Session, invoice: Invoice) -> tuple[Decimal, Decimal]:
