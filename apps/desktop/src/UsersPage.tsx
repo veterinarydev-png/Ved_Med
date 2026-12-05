@@ -13,7 +13,7 @@ const moduleLabels: Record<string,string> = {
 };
 const actionLabels: Record<string,string> = {view:'عرض',create:'إضافة',edit:'تعديل',delete:'حذف',export:'تصدير',print:'طباعة',manage:'إدارة'};
 
-export default function UsersPage({ isAdmin = false, canViewPermissions = false }: { isAdmin?: boolean; canViewPermissions?: boolean }) {
+export default function UsersPage({ isAdmin = false, isPrimaryAdmin = false, canViewPermissions = false }: { isAdmin?: boolean; isPrimaryAdmin?: boolean; canViewPermissions?: boolean }) {
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [photoUrls, setPhotoUrls] = useState<Record<number, string>>({});
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -27,7 +27,7 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
   const selectionRequest = useRef(0);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [newUser, setNewUser] = useState({username:'',full_name:'',password:''});
+  const [newUser, setNewUser] = useState({username:'',full_name:'',password:'',is_admin:false});
   useEffect(() => {
     if (!creating) return;
     const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !saving) setCreating(false); };
@@ -118,8 +118,8 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
     event.preventDefault(); setSaving(true); setError('');
     try {
       const created = await api.createUser(newUser);
-      setCreating(false); setNewUser({username:'',full_name:'',password:''}); await load(); await choose(created);
-      setMessage('تم إنشاء حساب المستخدم. الصلاحيات الافتراضية للعرض فقط.');
+      setCreating(false); setNewUser({username:'',full_name:'',password:'',is_admin:false}); await load(); await choose(created);
+      setMessage(newUser.is_admin ? 'تم إنشاء حساب المدير. سيُطلب منه تغيير كلمة المرور عند أول دخول.' : 'تم إنشاء حساب الموظف. سيُطلب منه تغيير كلمة المرور عند أول دخول.');
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
@@ -153,18 +153,18 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
   }
 
   async function resetPassword() {
-    if (!selected || selected.is_admin) return;
+    if (!selected || selected.is_primary_admin || (selected.is_admin && !isPrimaryAdmin)) return;
     const password = window.prompt('أدخل كلمة مرور مؤقتة جديدة (12 حرفًا على الأقل):');
     if (!password) return;
     if (password.length < 12) { setError('كلمة المرور يجب ألا تقل عن 12 حرفًا.'); return; }
     setSaving(true);
-    try { await api.resetUserPassword(selected.id, password); setMessage('تم تغيير كلمة المرور وإلغاء جميع الجلسات القديمة.'); }
+    try { await api.resetUserPassword(selected.id, password); setMessage('تم تعيين كلمة مرور مؤقتة. سيُطلب من المستخدم تغييرها عند أول دخول، وأُلغيت جلساته القديمة.'); }
     catch(e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
 
   async function disableSelected() {
-    if (!selected || selected.is_admin || !window.confirm(`تعطيل حساب ${selected.full_name}؟ سيتم إنهاء جلساته الحالية.`)) return;
+    if (!selected || selected.is_primary_admin || (selected.is_admin && !isPrimaryAdmin) || !window.confirm(`تعطيل حساب ${selected.full_name}؟ سيتم إنهاء جلساته الحالية.`)) return;
     setSaving(true);
     try { await api.disableUser(selected.id); await load(); setSelected(null); setValues({}); setMessage('تم تعطيل الحساب وإلغاء جلساته.'); }
     catch(e) { setError((e as Error).message); }
@@ -174,12 +174,12 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
   return <div className="users-layout">
     <section className="panel staff-panel">
       <div className="panel-heading"><div><h2>حسابات الفريق</h2><p className="muted">إدارة الحسابات وحالة الدخول.</p></div><div className="heading-actions"><button type="button" className="secondary" onClick={() => void load()} disabled={loading}>{loading ? 'جارٍ التحميل…' : 'تحديث ↻'}</button>{isAdmin && <button type="button" className="primary" onClick={() => setCreating(true)}>＋ مستخدم</button>}</div></div>
-      {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل حسابات الفريق…</div> : users.length ? users.map(u => <button key={u.id} type="button" className={`staff-row ${selected?.id === u.id ? 'selected' : ''}`} onClick={() => void choose(u)}><span className="avatar pale staff-avatar">{photoUrls[u.id] ? <img src={photoUrls[u.id]} alt={`صورة ${u.full_name}`}/> : u.full_name.slice(0,1)}</span><span className="staff-name"><b>{u.full_name}</b><small>{u.username} · {u.is_admin ? 'مدير' : 'مستخدم'}</small></span><span className={u.is_active ? 'active-pill' : 'inactive-pill'}>{u.is_active ? 'نشط' : 'معطل'}</span></button>) : <div className="empty-state compact"><p>لا توجد حسابات مستخدمين.</p></div>}
+      {loading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل حسابات الفريق…</div> : users.length ? users.map(u => <button key={u.id} type="button" className={`staff-row ${selected?.id === u.id ? 'selected' : ''}`} onClick={() => void choose(u)}><span className="avatar pale staff-avatar">{photoUrls[u.id] ? <img src={photoUrls[u.id]} alt={`صورة ${u.full_name}`}/> : u.full_name.slice(0,1)}</span><span className="staff-name"><b>{u.full_name}</b><small>{u.username} · {u.is_primary_admin ? 'المدير الرئيسي' : u.is_admin ? 'مدير' : 'موظف'}</small></span><span className={!u.is_active ? 'inactive-pill' : u.must_change_password ? 'inactive-pill' : 'active-pill'}>{!u.is_active ? 'معطل' : u.must_change_password ? 'تغيير كلمة المرور مطلوب' : 'نشط'}</span></button>) : <div className="empty-state compact"><p>لا توجد حسابات مستخدمين.</p></div>}
     </section>
     <section className="panel permission-panel">
       {!selected ? <div className="empty-state"><div className="empty-icon">♙</div><h3>اختر مستخدمًا</h3><p>ستظهر صلاحياته الفردية هنا.</p></div> : <>
-        <div className="panel-heading staff-detail-heading"><div className="staff-detail-identity"><span className="avatar staff-detail-avatar">{photoUrls[selected.id] ? <img src={photoUrls[selected.id]} alt={`صورة ${selected.full_name}`}/> : selected.full_name.slice(0,1)}</span><div><p className="eyebrow">INDIVIDUAL ACCESS CONTROL</p><h2>{selected.full_name}</h2><p className="muted">{selected.username} · {selected.is_admin ? 'مدير النظام' : 'مستخدم عادي'}</p></div></div><div className="heading-actions">{isAdmin && <><label className="photo-picker">{photoBusy ? 'جارٍ التحديث…' : 'تغيير الصورة'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={e => { const file=e.currentTarget.files?.[0]; void uploadPhoto(file); e.currentTarget.value=''; }}/></label>{selected.photo_available && <button type="button" className="danger-outline" onClick={removePhoto} disabled={photoBusy}>حذف الصورة</button>}</>}{isAdmin && !selected.is_admin && <><button type="button" className="secondary" onClick={resetPassword} disabled={saving}>تغيير كلمة المرور</button><button type="button" className="danger-outline" onClick={disableSelected} disabled={saving}>تعطيل الحساب</button></>}</div></div>
-        {selected.is_admin ? <div className="notice">حساب المدير يمتلك جميع الصلاحيات تلقائيًا. لا يمكن خفض صلاحيات المدير من هذه الشاشة.</div> : <>
+        <div className="panel-heading staff-detail-heading"><div className="staff-detail-identity"><span className="avatar staff-detail-avatar">{photoUrls[selected.id] ? <img src={photoUrls[selected.id]} alt={`صورة ${selected.full_name}`}/> : selected.full_name.slice(0,1)}</span><div><p className="eyebrow">INDIVIDUAL ACCESS CONTROL</p><h2>{selected.full_name}</h2><p className="muted">{selected.username} · {selected.is_primary_admin ? 'المدير الرئيسي' : selected.is_admin ? 'مدير نظام' : 'موظف'}</p></div></div><div className="heading-actions">{isAdmin && <><label className="photo-picker">{photoBusy ? 'جارٍ التحديث…' : 'تغيير الصورة'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={e => { const file=e.currentTarget.files?.[0]; void uploadPhoto(file); e.currentTarget.value=''; }}/></label>{selected.photo_available && <button type="button" className="danger-outline" onClick={removePhoto} disabled={photoBusy}>حذف الصورة</button>}</>}{isAdmin && !selected.is_primary_admin && (!selected.is_admin || isPrimaryAdmin) && <><button type="button" className="secondary" onClick={resetPassword} disabled={saving}>إعادة تعيين كلمة المرور</button><button type="button" className="danger-outline" onClick={disableSelected} disabled={saving}>تعطيل الحساب</button></>}</div></div>
+        {selected.is_primary_admin ? <div className="notice">هذا هو حساب المدير الرئيسي. لا يمكن تعطيله أو إعادة تعيين كلمة مروره من حساب آخر.</div> : selected.is_admin ? <div className="notice">حساب المدير يمتلك جميع الصلاحيات تلقائيًا. إنشاء مدراء آخرين وإدارة حساباتهم متاحان للمدير الرئيسي فقط.</div> : <>
           {!isAdmin && !canViewPermissions && <div className="notice">يمكنك عرض قائمة الحسابات، لكن ليس لديك صلاحية عرض تفاصيل صلاحياتها.</div>}
           {!isAdmin && canViewPermissions && <div className="notice">عرض فقط: تعديل الحسابات والصلاحيات متاح لمدير النظام.</div>}
           {canViewPermissions && <><div className="permission-toolbar"><span>الصلاحيات مستقلة لكل قسم ولكل عملية.</span><span>{changed.length} تغييرات غير محفوظة</span></div>
@@ -188,7 +188,7 @@ export default function UsersPage({ isAdmin = false, canViewPermissions = false 
         </>}
       </>}
     </section>
-    {creating && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setCreating(false)}}><section className="modal" role="dialog" aria-modal="true" aria-label="إنشاء حساب جديد"><div className="modal-heading"><h2>إنشاء حساب جديد</h2><button type="button" onClick={() => setCreating(false)}>×</button></div><form className="form-stack" onSubmit={create}><label>الاسم الكامل<input required value={newUser.full_name} onChange={e=>setNewUser(v=>({...v,full_name:e.target.value}))}/></label><label>اسم المستخدم<input required minLength={3} value={newUser.username} onChange={e=>setNewUser(v=>({...v,username:e.target.value}))}/></label><label>كلمة المرور<input required minLength={12} type="password" value={newUser.password} onChange={e=>setNewUser(v=>({...v,password:e.target.value}))}/></label><p className="muted">تبدأ الحسابات بصلاحيات عرض طبية فقط، ولا تحصل على المالية أو التعديل إلا بقرار المدير.</p><button className="primary full" disabled={saving}>إنشاء المستخدم</button></form></section></div>}
+    {creating && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setCreating(false)}}><section className="modal" role="dialog" aria-modal="true" aria-label="إنشاء حساب جديد"><div className="modal-heading"><h2>إنشاء حساب جديد</h2><button type="button" onClick={() => setCreating(false)}>×</button></div><form className="form-stack" onSubmit={create}><label>الاسم الكامل<input required value={newUser.full_name} onChange={e=>setNewUser(v=>({...v,full_name:e.target.value}))}/></label><label>اسم المستخدم<input required minLength={3} value={newUser.username} onChange={e=>setNewUser(v=>({...v,username:e.target.value}))}/></label><label>كلمة مرور مؤقتة<input required minLength={12} type="password" value={newUser.password} onChange={e=>setNewUser(v=>({...v,password:e.target.value}))}/></label>{isPrimaryAdmin && <label className="permission-switch"><span>إنشاء الحساب كمدير نظام</span><input type="checkbox" checked={newUser.is_admin} onChange={e=>setNewUser(v=>({...v,is_admin:e.target.checked}))}/><i /></label>}<p className="muted">سيُطلب من المستخدم تغيير كلمة المرور عند أول دخول. الحسابات العادية تبدأ بصلاحيات عرض طبية فقط، وتُمنح صلاحيات إضافية من المدير.</p><button className="primary full" disabled={saving}>إنشاء المستخدم</button></form></section></div>}
     {message && <div className="inline-success">{message}</div>}{error && <div className="notice error">{error}</div>}
   </div>;
 }

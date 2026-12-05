@@ -249,11 +249,18 @@ class LoginIn(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
 class UserOut(ORMModel):
     id: int
     username: str
     full_name: str
     is_admin: bool
+    is_primary_admin: bool
+    must_change_password: bool
     is_active: bool
     photo_available: bool = False
 

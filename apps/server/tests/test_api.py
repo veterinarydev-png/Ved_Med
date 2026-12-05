@@ -192,6 +192,146 @@ def test_admin_audit_stream_emits_staff_activity_as_server_sent_event(client, ad
     assert event["action"] == "CREATE"
 
 
+def test_new_staff_must_change_temporary_password_before_clinic_access(client, admin_headers):
+    created = client.post(
+        "/api/users",
+        headers=admin_headers,
+        json={"username": "firstday", "full_name": "First Day Staff", "password": "TempStaffPass!2026"},
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["must_change_password"] is True
+    assert created.json()["is_primary_admin"] is False
+
+    login = client.post(
+        "/api/auth/login",
+        json={"username": "firstday", "password": "TempStaffPass!2026", "device_id": "FIRSTDAY-PC"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    me = client.get("/api/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["must_change_password"] is True
+    blocked = client.get("/api/owners", headers=headers)
+    assert blocked.status_code == 403
+    assert client.get("/api/auth/me/permissions", headers=headers).status_code == 403
+    assert "change your temporary password" in blocked.json()["detail"]
+
+    wrong_current_password = client.post(
+        "/api/auth/change-password",
+        headers=headers,
+        json={"current_password": "NotTheTemporaryPassword", "new_password": "StaffSecurePass!2026"},
+    )
+    assert wrong_current_password.status_code == 400
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+    changed = client.post(
+        "/api/auth/change-password",
+        headers=headers,
+        json={"current_password": "TempStaffPass!2026", "new_password": "StaffSecurePass!2026"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["must_change_password"] is False
+    assert client.get("/api/owners", headers=headers).status_code == 200
+    assert client.post(
+        "/api/auth/login",
+        json={"username": "firstday", "password": "TempStaffPass!2026", "device_id": "OLD-PASSWORD"},
+    ).status_code == 401
+
+
+def test_only_primary_admin_can_create_admins_or_manage_admin_accounts(client, admin_headers):
+    created = client.post(
+        "/api/users",
+        headers=admin_headers,
+        json={
+            "username": "secondary-admin",
+            "full_name": "Secondary Administrator",
+            "password": "TempAdminPass!2026",
+            "is_admin": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["is_admin"] is True
+    assert created.json()["is_primary_admin"] is False
+    assert created.json()["must_change_password"] is True
+
+    login = client.post(
+        "/api/auth/login",
+        json={"username": "secondary-admin", "password": "TempAdminPass!2026", "device_id": "ADMIN-PC"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    changed = client.post(
+        "/api/auth/change-password",
+        headers=headers,
+        json={"current_password": "TempAdminPass!2026", "new_password": "SecondaryAdminPass!2026"},
+    )
+    assert changed.status_code == 200, changed.text
+
+    denied_create = client.post(
+        "/api/users",
+        headers=headers,
+        json={"username": "another-admin", "full_name": "Another Admin", "password": "AnotherAdminPass!2026", "is_admin": True},
+    )
+    assert denied_create.status_code == 403
+
+    primary = next(row for row in client.get("/api/users", headers=admin_headers).json() if row["is_primary_admin"])
+    assert client.put(
+        f"/api/users/{primary['id']}/permissions",
+        headers=headers,
+        json=[{"permission_key": "users.view", "allowed": False}],
+    ).status_code == 400
+    assert client.patch(f"/api/users/{primary['id']}/disable", headers=headers).status_code == 403
+    assert client.post(
+        f"/api/users/{primary['id']}/reset-password",
+        headers=headers,
+        json={"new_password": "BlockedResetPass!2026"},
+    ).status_code == 403
+
+
+def test_password_reset_forces_the_employee_to_change_password(client, admin_headers):
+    staff = next(row for row in client.get("/api/users", headers=admin_headers).json() if row["username"] == "staff")
+    reset = client.post(
+        f"/api/users/{staff['id']}/reset-password",
+        headers=admin_headers,
+        json={"new_password": "TempResetPass!2026"},
+    )
+    assert reset.status_code == 200, reset.text
+
+    login = client.post(
+        "/api/auth/login",
+        json={"username": "staff", "password": "TempResetPass!2026", "device_id": "RESET-PC"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/owners", headers=headers).status_code == 403
+    changed = client.post(
+        "/api/auth/change-password",
+        headers=headers,
+        json={"current_password": "TempResetPass!2026", "new_password": "StaffAfterReset!2026"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["must_change_password"] is False
+
+
+def test_database_allows_only_one_primary_administrator(client, admin_headers):
+    from sqlalchemy.exc import IntegrityError
+    from app.models import User
+
+    factory = client.app.state.test_session_factory
+    with factory() as db:
+        db.add(User(
+            username="duplicate-primary",
+            full_name="Duplicate Primary",
+            password_hash="not-used-in-test",
+            is_admin=True,
+            is_primary_admin=True,
+        ))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+
 def test_untracked_authenticated_api_actions_are_audited(client, admin_headers, staff_headers):
     response = client.get("/api/auth/me", headers=staff_headers)
     assert response.status_code == 200, response.text

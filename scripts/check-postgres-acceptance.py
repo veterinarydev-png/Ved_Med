@@ -35,7 +35,7 @@ from app.models import (
     Visit,
 )
 
-EXPECTED_REVISION = "0012_inventory_unit_conversions"
+EXPECTED_REVISION = "0013_primary_admin_policy"
 
 
 def require(condition: bool, message: str) -> None:
@@ -358,7 +358,7 @@ def main() -> None:
             require(conversion_rejected == 4, f"Expected 4 rejected package-unit definition mutations, received {conversion_rejected}.")
             session.rollback()
 
-        print("PostgreSQL 17 migration: PASS (Alembic head 0012_inventory_unit_conversions)")
+        print("PostgreSQL 17 migration: PASS (Alembic head 0013_primary_admin_policy)")
         print("PostgreSQL append-only guards: PASS (16 UPDATE/DELETE attempts rejected across 7 protected ledger tables)")
         print("PostgreSQL package-unit immutability: PASS (3 definition mutations rejected)")
         print("PostgreSQL acceptance: PASS")
