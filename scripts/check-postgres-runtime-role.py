@@ -197,7 +197,7 @@ def main() -> None:
 
     print("PostgreSQL 17 runtime role: PASS (SELECT/INSERT/UPDATE/DELETE allowed)")
     print("PostgreSQL 17 runtime role: PASS (CREATE TABLE and ALTER TABLE denied)")
-    print("PostgreSQL 17 RLS bypass: PASS (backend can read policy-protected application rows)")
+    print("PostgreSQL 17 RLS bypass: PASS (backend can read policy-protected sync rows)")
     print("PostgreSQL 17 encrypted-backup prerequisite: PASS (pg_dump succeeds with runtime role)")
 
 
