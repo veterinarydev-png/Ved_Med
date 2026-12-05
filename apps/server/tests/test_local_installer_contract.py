@@ -356,7 +356,7 @@ def test_pg17_downloader_uses_official_edb_checksum_and_authenticode_without_win
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "download-postgres17-installer.ps1").read_text(encoding="utf-8")
     assert "$installerVersion = '17.12-3'" in script
-    assert "$installerName = 'postgresql-17.12-3-windows-x64.exe'" in script
+    assert '$installerName = "postgresql-$installerVersion-windows-x64.exe"' in script
     assert '$installerUrl = "https://get.enterprisedb.com/postgresql/$installerName"' in script
     assert '$checksumUrl = "$installerUrl.sha256"' in script
     assert "e738477a0391b4c1c65a15ab1fc192b500262dd12a8e8dbeb49676c5ff73544e" in script
