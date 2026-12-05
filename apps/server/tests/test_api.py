@@ -954,7 +954,9 @@ def _sample_profile_png() -> bytes:
 def test_admin_can_upload_replace_view_and_delete_staff_profile_photo(client, admin_headers, tmp_path, monkeypatch):
     from pathlib import Path
     from app import main as main_module
-    monkeypatch.setattr(main_module, "DATA_DIR", tmp_path / "vetmed-data")
+    from app import storage as storage_module
+    storage_root = tmp_path / "vetmed-data"
+    monkeypatch.setattr(main_module, "get_storage_backend", lambda: storage_module.create_storage_backend(data_dir=storage_root, environ={"VETMED_STORAGE_BACKEND": "local"}))
     users = client.get("/api/users", headers=admin_headers)
     assert users.status_code == 200, users.text
     staff = next(row for row in users.json() if row["username"] == "staff")
@@ -1011,7 +1013,9 @@ def test_staff_profile_photo_rejects_mismatched_image_format(client, admin_heade
 
 def test_attachment_delete_requires_delete_permission_and_removes_file(client, admin_headers, staff_headers, tmp_path, monkeypatch):
     from app import main as main_module
-    monkeypatch.setattr(main_module, "DATA_DIR", tmp_path / "vetmed-data")
+    from app import storage as storage_module
+    storage_root = tmp_path / "vetmed-data"
+    monkeypatch.setattr(main_module, "get_storage_backend", lambda: storage_module.create_storage_backend(data_dir=storage_root, environ={"VETMED_STORAGE_BACKEND": "local"}))
     owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Delete File Owner", "phone": "+201055555555"}).json()
     pet = client.post(f"/api/owners/{owner['id']}/pets", headers=admin_headers, json={"name": "Delete File Pet", "species": "Dog"}).json()
     upload = client.post(f"/api/pets/{pet['id']}/attachments", headers=admin_headers,
@@ -1023,7 +1027,7 @@ def test_attachment_delete_requires_delete_permission_and_removes_file(client, a
     with factory() as db:
         record = db.get(Attachment, attachment_id)
         stored = record.stored_name
-    stored_path = main_module.DATA_DIR / "uploads" / stored
+    stored_path = storage_root / "uploads" / stored
     assert stored_path.exists()
 
     denied = client.delete(f"/api/attachments/{attachment_id}", headers=staff_headers)
@@ -1037,7 +1041,9 @@ def test_attachment_delete_requires_delete_permission_and_removes_file(client, a
 
 def test_owner_and_pet_profile_photos_can_be_deleted_with_module_permissions(client, admin_headers, tmp_path, monkeypatch):
     from app import main as main_module
-    monkeypatch.setattr(main_module, "DATA_DIR", tmp_path / "vetmed-data")
+    from app import storage as storage_module
+    storage_root = tmp_path / "vetmed-data"
+    monkeypatch.setattr(main_module, "get_storage_backend", lambda: storage_module.create_storage_backend(data_dir=storage_root, environ={"VETMED_STORAGE_BACKEND": "local"}))
     owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Photo Delete Owner", "phone": "+201066666666"}).json()
     pet = client.post(f"/api/owners/{owner['id']}/pets", headers=admin_headers, json={"name": "Photo Delete Pet", "species": "Cat"}).json()
     png = _sample_profile_png()
