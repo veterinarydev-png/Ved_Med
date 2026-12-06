@@ -639,11 +639,11 @@ try {
     if ($trustedCertificates.Count -eq 0) {
         throw 'Windows did not retain the clinic root certificate after the import operation.'
     }
-    Write-Host "[Vet med] Clinic CA is trusted in LocalMachine\\Root (thumbprint $($caCertificate.Thumbprint))." -ForegroundColor Green
+    Write-Host "[Vet med] Clinic CA is trusted in CurrentUser\\Root (thumbprint $($caCertificate.Thumbprint))." -ForegroundColor Green
 }
 catch {
     $trustError = $_.Exception.GetBaseException().Message
-    throw "Could not trust the local Vet med HTTPS certificate in LocalMachine\\Root: $trustError"
+    throw "Could not trust the local Vet med HTTPS certificate in CurrentUser\\Root: $trustError"
 }
 finally {
     if ($rootStoreOpened -and $rootStore) { $rootStore.Close() }
