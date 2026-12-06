@@ -233,6 +233,37 @@ if ($setup.ExitCode -ne 0) {
     throw "First-run provisioning failed with exit code $($setup.ExitCode)."
 }
 
+$clinicCaPath = Join-Path $ServerRoot 'certs\vetmed-root-ca.cer'
+if (!(Test-Path -LiteralPath $clinicCaPath -PathType Leaf)) {
+    throw "The first-run setup did not leave the public clinic CA certificate at $clinicCaPath."
+}
+$clinicCa = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($clinicCaPath)
+$machineRootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+    [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+    [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
+)
+try {
+    $machineRootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $machineMatches = $machineRootStore.Certificates.Find(
+        [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+        $clinicCa.Thumbprint,
+        $false
+    )
+    $expectedCaBytes = [Convert]::ToBase64String($clinicCa.RawData)
+    $exactMachineMatches = @($machineMatches | Where-Object {
+        [Convert]::ToBase64String($_.RawData) -ceq $expectedCaBytes
+    })
+    if ($exactMachineMatches.Count -lt 1) {
+        throw "The exact clinic CA certificate is not present in LocalMachine\Root (thumbprint $($clinicCa.Thumbprint))."
+    }
+    Write-Host '[PASS] Clinic CA is installed in LocalMachine\Root; trust is machine-wide, not limited to the installer account.' -ForegroundColor Green
+}
+finally {
+    $machineRootStore.Close()
+    $machineRootStore.Dispose()
+    $clinicCa.Dispose()
+}
+
 $service = Get-Service -Name $PostgresServiceName -ErrorAction Stop
 if ($service.Status -ne 'Running') {
     throw "The provisioned PostgreSQL service is not running: $($service.Status)."
