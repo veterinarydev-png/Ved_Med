@@ -433,6 +433,16 @@ def test_pg17_downloader_uses_official_edb_checksum_and_authenticode_without_win
     assert "$DownloadDirectory = Join-Path $env:ProgramData 'VetMed\\downloads'" in script
 
 
+def test_first_run_sets_explicit_acl_on_clinic_join_zip_before_hashing():
+    script = _first_run_script()
+    directory_acl = script.index("& icacls.exe $joinDirectory")
+    file_acl = script.index("& icacls.exe $joinPackage")
+    package_hash = script.index("$joinPackageHash = (Get-FileHash")
+    assert directory_acl < file_acl < package_hash
+    assert "Could not set explicit read permissions on the clinic join ZIP" in script
+    assert "'*S-1-5-32-545:R'" in script
+
+
 def test_first_run_uses_a_dedicated_postgres17_install_root_and_refuses_unmanaged_pg17_upgrade():
     script = _first_run_script()
     assert "PostgresInstallRoot = (Join-Path $env:ProgramFiles 'VetMedPostgreSQL17')" in script
