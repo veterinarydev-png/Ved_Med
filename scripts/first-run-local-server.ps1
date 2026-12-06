@@ -754,8 +754,17 @@ for _ in range(180):
 print(f"Local API did not become ready after a 6-minute probe: {last}", file=sys.stderr)
 raise SystemExit(1)
 '@
-& $VenvPython -c $probe
-if ($LASTEXITCODE -ne 0) { throw 'Vet med server setup completed, but the API readiness check failed.' }
+$probePath = Join-Path $env:TEMP ("VetMed-Readiness-" + [guid]::NewGuid().ToString('N') + '.py')
+try {
+    # Pass the probe as a file. Windows PowerShell 5.1 can strip nested quotes
+    # when forwarding a multiline -c argument to a native executable.
+    [IO.File]::WriteAllText($probePath, $probe, (New-Object System.Text.UTF8Encoding($false)))
+    & $VenvPython $probePath
+    if ($LASTEXITCODE -ne 0) { throw 'Vet med server setup completed, but the API readiness check failed.' }
+}
+finally {
+    Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host ''
 Write-Host '[READY] Vet med local server is installed and running.' -ForegroundColor Green
