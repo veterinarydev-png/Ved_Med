@@ -1,3 +1,4 @@
+#requires -RunAsAdministrator
 [CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$File,
@@ -28,7 +29,21 @@ if ($ApiTask -and $ApiTask.State -eq 'Running') {
   throw 'The VetMed API scheduled task is still running. Stop it with Stop-ScheduledTask -TaskName ''VetMed API'' and rerun the restore.'
 }
 
-Set-Location $Server
-& $Python -m app.backup_tool restore --file $BackupPath --confirm-destructive
-if ($LASTEXITCODE -ne 0) { throw 'Restore failed. Keep the server offline and inspect the restore log before restarting.' }
+$MigrationSecretFile = Join-Path (Join-Path $Root 'secrets') 'database-migration-url.secret'
+if (!(Test-Path -LiteralPath $MigrationSecretFile -PathType Leaf)) {
+  throw 'The protected migration credential is missing. Refusing to run a destructive PostgreSQL restore with the restricted application account.'
+}
+$MigrationUrl = (Get-Content -LiteralPath $MigrationSecretFile -Raw).Trim()
+if (!$MigrationUrl.StartsWith('postgresql')) { throw 'The protected migration database URL is invalid.' }
+$PreviousDatabaseUrl = $env:VETMED_DATABASE_URL
+try {
+  $env:VETMED_DATABASE_URL = $MigrationUrl
+  Set-Location $Server
+  & $Python -m app.backup_tool restore --file $BackupPath --confirm-destructive
+  if ($LASTEXITCODE -ne 0) { throw 'Restore failed. Keep the server offline and inspect the restore log before restarting.' }
+}
+finally {
+  $env:VETMED_DATABASE_URL = $PreviousDatabaseUrl
+  $MigrationUrl = $null
+}
 Write-Host 'Restore command completed. Keep the API stopped until the database, attachment store and audit chain have been checked.' -ForegroundColor Yellow

@@ -1,3 +1,4 @@
+#requires -RunAsAdministrator
 # Run once from an elevated PowerShell window on the clinic server PC.
 param([string]$EnvFile = 'apps/server/.env')
 $ErrorActionPreference = 'Stop'
@@ -5,6 +6,26 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Server = Join-Path $Root 'apps\server'
 $EnvPath = Join-Path $Root $EnvFile
 if (!(Test-Path $EnvPath)) { throw "Missing $EnvPath. Copy .env.example to apps/server/.env and set the database password." }
+
+# Stop the existing API before pip can replace libraries loaded by its process.
+$EarlyExistingTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
+if ($EarlyExistingTask -and $EarlyExistingTask.State -eq 'Running') {
+  Write-Host 'Stopping VetMed API before updating Python dependencies...' -ForegroundColor Cyan
+  Stop-ScheduledTask -TaskName 'VetMed API'
+  $EarlyStopConfirmed = $false
+  for ($attempt = 1; $attempt -le 30; $attempt++) {
+    $CurrentTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
+    if (!$CurrentTask -or $CurrentTask.State -ne 'Running') {
+      $EarlyStopConfirmed = $true
+      break
+    }
+    Start-Sleep -Seconds 1
+  }
+  if (!$EarlyStopConfirmed) {
+    throw 'The existing VetMed API did not stop within 30 seconds. Python dependencies were not updated.'
+  }
+}
+
 if (!(Get-Command py -ErrorAction SilentlyContinue)) { throw 'Install Python 3.12+ and enable the py launcher first.' }
 if (!(Test-Path (Join-Path $Server '.venv'))) { py -3 -m venv (Join-Path $Server '.venv') }
 $Python = Join-Path $Server '.venv\Scripts\python.exe'
@@ -21,9 +42,30 @@ New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'uploads') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'logs') | Out-Null
 
-# The in-app backup target must be explicitly configured and accessible to the
-# LocalSystem account used by Task Scheduler. Never create a silent fallback on
-# the Windows system drive.
+# Stop an existing API process before applying migrations or replacing the
+# scheduled task. This keeps schema changes away from live clinic requests and
+# makes re-running the installer after a TLS/configuration change deterministic.
+$ExistingTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
+if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
+  Write-Host 'Stopping the existing VetMed API task before updating the server...' -ForegroundColor Cyan
+  Stop-ScheduledTask -TaskName 'VetMed API'
+  $Stopped = $false
+  for ($attempt = 1; $attempt -le 30; $attempt++) {
+    $CurrentTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
+    if (!$CurrentTask -or $CurrentTask.State -ne 'Running') {
+      $Stopped = $true
+      break
+    }
+    Start-Sleep -Seconds 1
+  }
+  if (!$Stopped) {
+    throw 'The existing VetMed API task did not stop within 30 seconds. No database migration was started.'
+  }
+}
+
+# The in-app backup target must be explicitly configured and writable by the
+# restricted LocalService API identity. Never create a silent fallback on the
+# Windows system drive.
 if ($env:VETMED_BACKUP_DIR) {
   try { $BackupDir = [IO.Path]::GetFullPath($env:VETMED_BACKUP_DIR) }
   catch { throw "Invalid VETMED_BACKUP_DIR: $($env:VETMED_BACKUP_DIR)" }
@@ -38,29 +80,65 @@ if ($env:VETMED_BACKUP_DIR) {
     if (!$BackupDrive.IsReady) { throw "Backup drive $BackupDriveRoot is not ready. Connect it before installing the API task." }
   }
   New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-  & icacls.exe $BackupDir /grant 'SYSTEM:(OI)(CI)M' /T /C | Out-Null
+  & icacls.exe $BackupDir /grant '*S-1-5-19:(OI)(CI)M' /T /C | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    Write-Warning 'Could not change backup-folder ACLs. Confirm that LocalSystem can write to VETMED_BACKUP_DIR; exFAT/removable filesystems may not support Windows ACLs.'
+    Write-Warning 'Could not grant the VetMed API LocalService identity access to the backup folder. Confirm that LocalService can write to VETMED_BACKUP_DIR; exFAT/removable filesystems may not support Windows ACLs.'
   }
 } else {
   Write-Warning 'VETMED_BACKUP_DIR is not configured. In-app backup creation remains disabled until a separate backup destination is configured and the API task is restarted.'
 }
 
-# Scheduled task runs as LocalSystem: read/execute application files and modify only data/log files.
-& icacls.exe $Server /grant 'SYSTEM:(OI)(CI)RX' /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not grant the service account read access to the server files.' }
-& icacls.exe $DataDir /grant 'SYSTEM:(OI)(CI)M' /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not grant the service account write access to the data directory.' }
+# Run the API as the built-in, non-administrative LocalService identity rather
+# than LocalSystem. Grant it only path traversal, read/execute on program files,
+# and modify access to clinic data/logs and the configured backup destination.
+$ServiceSid = '*S-1-5-19' # NT AUTHORITY\LOCAL SERVICE
+$AppsRoot = Join-Path $Root 'apps'
+foreach ($Directory in @($Root, $AppsRoot)) {
+  & icacls.exe $Directory /grant "${ServiceSid}:(RX)" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not grant LocalService directory traversal access to $Directory." }
+}
+& icacls.exe $Server /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService read access to the server files.' }
+& icacls.exe $PSScriptRoot /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService read access to the service scripts.' }
+& icacls.exe $DataDir /grant "${ServiceSid}:(OI)(CI)M" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService write access to the clinic data and log directory.' }
+
+# The API needs the TLS server key, but must never be able to read the clinic
+# CA signing key. An explicit deny overrides the broader server read grant.
+$CaPrivateKey = Join-Path $Server 'certs\vetmed-root-ca.key.pem'
+if (Test-Path -LiteralPath $CaPrivateKey -PathType Leaf) {
+  & icacls.exe $CaPrivateKey /deny "${ServiceSid}:R" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not keep the clinic CA signing key inaccessible to the API service identity.' }
+}
 
 Set-Location $Server
-& $Python -m alembic upgrade head
-if ($LASTEXITCODE -ne 0) { throw 'Database migration failed. Check PostgreSQL connectivity and credentials.' }
+$MigrationSecretFile = Join-Path (Join-Path $Root 'secrets') 'database-migration-url.secret'
+if (Test-Path -LiteralPath $MigrationSecretFile -PathType Leaf) {
+  $MigrationUrl = (Get-Content -LiteralPath $MigrationSecretFile -Raw).Trim()
+  if (!$MigrationUrl.StartsWith('postgresql')) { throw 'The protected migration database URL is invalid.' }
+  $PreviousMigrationUrl = $env:VETMED_MIGRATION_DATABASE_URL
+  try {
+    $env:VETMED_MIGRATION_DATABASE_URL = $MigrationUrl
+    & $Python -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw 'Database migration failed using the protected migration credential.' }
+  }
+  finally {
+    $env:VETMED_MIGRATION_DATABASE_URL = $PreviousMigrationUrl
+    $MigrationUrl = $null
+  }
+} elseif ($env:VETMED_ENV -eq 'production') {
+  throw 'The protected migration credential is missing. Refusing to run production database migrations as the runtime API user.'
+} else {
+  & $Python -m alembic upgrade head
+  if ($LASTEXITCODE -ne 0) { throw 'Database migration failed. Check PostgreSQL connectivity and credentials.' }
+}
 $ServiceScript = Join-Path $PSScriptRoot 'run-api-service.ps1'
 $Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $ServiceScript + '" -EnvFile "' + $EnvFile + '"'
 $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $Arguments
 $Trigger = New-ScheduledTaskTrigger -AtStartup
-$Principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-$Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 2) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+$Principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\LOCAL SERVICE' -LogonType ServiceAccount -RunLevel Limited
+$Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 2) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'VetMed API' -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description 'Starts the local-first Vet med clinic API after Windows boots.' -Force | Out-Null
 Start-ScheduledTask -TaskName 'VetMed API'
 Start-Sleep -Seconds 4

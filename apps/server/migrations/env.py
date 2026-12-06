@@ -1,21 +1,33 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.config import DATABASE_URL
+from app.config import normalize_database_url
 from app.database import Base
 from app import models  # noqa: F401 — registers metadata
 
 config = context.config
-config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
+# Explicit environment credentials are authoritative in production/CI. When
+# absent, preserve the URL supplied by the caller's Alembic Config (including
+# isolated per-test SQLite databases and admin maintenance commands).
+migration_url = (
+    os.getenv("VETMED_MIGRATION_DATABASE_URL")
+    or os.getenv("VETMED_DATABASE_URL")
+    or config.get_main_option("sqlalchemy.url")
+)
+if not migration_url:
+    raise RuntimeError("Alembic database URL is not configured")
+migration_url = normalize_database_url(migration_url)
+config.set_main_option("sqlalchemy.url", migration_url.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 target_metadata = Base.metadata
 
 
 def run_migrations_offline():
-    context.configure(url=DATABASE_URL, target_metadata=target_metadata, literal_binds=True, compare_type=True, dialect_opts={"paramstyle": "named"})
+    context.configure(url=migration_url, target_metadata=target_metadata, literal_binds=True, compare_type=True, dialect_opts={"paramstyle": "named"})
     with context.begin_transaction():
         context.run_migrations()
 

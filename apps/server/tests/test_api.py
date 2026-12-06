@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from datetime import datetime, timezone
+import uuid
 
 import pytest
 from sqlalchemy import delete, select, update
@@ -8,8 +10,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.audit import verify_audit_chain
 from app.database import get_db
+from app import main
 from app.main import app
-from app.models import InventoryUnitConversion
+from app.models import InventoryUnitConversion, Owner, SyncInbox, SyncCursor, SyncOutbox, SyncTombstone
 
 
 def test_health(client):
@@ -21,6 +24,183 @@ def test_health(client):
     assert ready.json()["status"] == "ready"
     assert ready.json()["database"] == "reachable"
     assert ready.json()["storage"] == "writable"
+
+
+def test_backup_verify_reports_non_destructive_restore_preflight(
+    client, admin_headers, tmp_path, monkeypatch
+):
+    import sqlite3
+    import app.backup_tool as backup_tool
+
+    database = tmp_path / "clinic.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE preflight_probe (value TEXT NOT NULL)")
+        connection.execute("INSERT INTO preflight_probe(value) VALUES ('valid')")
+    data_dir = tmp_path / "data"
+    uploads = data_dir / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "patient.txt").write_text("attachment", encoding="utf-8")
+    backup_dir = tmp_path / "backups"
+    backup = backup_tool.create_backup(
+        backup_dir,
+        f"sqlite:///{database.as_posix()}",
+        data_dir,
+        "Long-Clinic-Backup-Passphrase-2026",
+    )
+
+    monkeypatch.setattr(main, "BACKUP_DIR", backup_dir)
+    monkeypatch.setattr(main, "BACKUP_DIR_CONFIGURED", True)
+    monkeypatch.setattr(main, "BACKUP_STORAGE_BACKEND", "local")
+    monkeypatch.setattr(backup_tool, "DATABASE_URL", f"sqlite:///{database.as_posix()}")
+
+    response = client.post(
+        f"/api/backups/{backup.name}/verify",
+        headers=admin_headers,
+        json={"passphrase": "Long-Clinic-Backup-Passphrase-2026"},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["valid"] is True
+    assert result["restore_preflight"]["ready"] is True
+    assert result["restore_preflight"]["status"] == "preflight_passed"
+    assert result["restore_preflight"]["database_check"] == "sqlite_integrity_ok"
+    assert result["restore_preflight"]["storage_file_count"] == 1
+
+
+def test_backup_download_requires_view_permission_and_is_audited(
+    client, admin_headers, staff_headers, tmp_path, monkeypatch
+):
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    filename = "VetMed_20261201_123456_123456.vmbak"
+    payload = b"encrypted-backup-placeholder"
+    (backup_dir / filename).write_bytes(payload)
+
+    monkeypatch.setattr(main, "BACKUP_DIR", backup_dir)
+    monkeypatch.setattr(main, "BACKUP_DIR_CONFIGURED", True)
+    monkeypatch.setattr(main, "APP_ENV", "development")
+    monkeypatch.setattr(main, "_cloud_backup_is_supported", lambda: True)
+
+    denied = client.get(f"/api/backups/{filename}/download", headers=staff_headers)
+    assert denied.status_code == 403
+
+    response = client.get(f"/api/backups/{filename}/download", headers=admin_headers)
+    assert response.status_code == 200, response.text
+    assert response.content == payload
+    assert filename in response.headers.get("content-disposition", "")
+    assert response.headers.get("cache-control") == "no-store"
+
+    events = client.get("/api/audit/events?limit=100", headers=admin_headers)
+    assert events.status_code == 200, events.text
+    assert any(
+        row.get("action") == "BACKUP_DOWNLOAD"
+        and row.get("entity_type") == "backup"
+        and row.get("entity_id") == filename
+        for row in events.json()
+    )
+
+
+
+
+def test_s3_backup_archive_store_create_list_and_download_api(
+    client, admin_headers, tmp_path, monkeypatch
+):
+    import hashlib
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    class MemoryArchiveStore:
+        destination = "s3://vetmed-private-backups/vetmed/clinic-a/"
+
+        def __init__(self):
+            self.items = {}
+
+        def check_health(self):
+            return None
+
+        def check_read_health(self):
+            return None
+
+        def check_write_health(self):
+            return None
+
+        def upload_file(self, source):
+            data = Path(source).read_bytes()
+            name = Path(source).name
+            self.items[name] = data
+            return {
+                "filename": name,
+                "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "modified_at": datetime.now(timezone.utc),
+            }
+
+        def list_backups(self):
+            return [
+                {
+                    "filename": name,
+                    "size_bytes": len(data),
+                    "modified_at": datetime.now(timezone.utc),
+                }
+                for name, data in self.items.items()
+            ]
+
+        def download_file(self, filename, destination):
+            Path(destination).parent.mkdir(parents=True, exist_ok=True)
+            Path(destination).write_bytes(self.items[filename])
+            return {
+                "filename": filename,
+                "size_bytes": len(self.items[filename]),
+                "sha256": hashlib.sha256(self.items[filename]).hexdigest(),
+                "modified_at": datetime.now(timezone.utc),
+            }
+
+    store = MemoryArchiveStore()
+    monkeypatch.setattr(main, "BACKUP_STORAGE_BACKEND", "s3")
+    monkeypatch.setattr(main, "BACKUP_S3_ENDPOINT_URL", "https://account-id.r2.cloudflarestorage.com")
+    monkeypatch.setattr(main, "BACKUP_S3_BUCKET", "vetmed-private-backups")
+    monkeypatch.setattr(main, "BACKUP_S3_ACCESS_KEY_ID", "server-access-key")
+    monkeypatch.setattr(main, "BACKUP_S3_SECRET_ACCESS_KEY", "server-secret-key")
+    monkeypatch.setattr(main, "_cloud_backup_is_supported", lambda: True)
+    monkeypatch.setattr(main, "_get_s3_backup_store", lambda: store)
+    monkeypatch.setattr(main, "_require_backup_storage", lambda **kwargs: store)
+    monkeypatch.setattr(
+        main, "get_storage_backend",
+        lambda: type("LocalBackend", (), {"backend_name": "local", "is_local": True})(),
+    )
+
+    def fake_create(destination, database_url, data_dir, passphrase):
+        output = Path(destination) / "VetMed_20261201_123456_123456.vmbak"
+        output.write_bytes(b"VMBK02-encrypted-placeholder")
+        return output
+
+    monkeypatch.setattr(main, "create_encrypted_backup", fake_create)
+
+    created = client.post(
+        "/api/backups",
+        headers=admin_headers,
+        json={"passphrase": "Long-Clinic-Backup-Passphrase-2026"},
+    )
+    assert created.status_code == 200, created.text
+    filename = created.json()["filename"]
+    assert filename in store.items
+
+    listed = client.get("/api/backups", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["storage_backend"] == "s3"
+    assert listed.json()["destination"] == store.destination
+    assert listed.json()["items"][0]["filename"] == filename
+    assert "server-secret-key" not in listed.text
+    assert "server-access-key" not in listed.text
+
+    downloaded = client.get(
+        f"/api/backups/{filename}/download",
+        headers=admin_headers,
+    )
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.content == b"VMBK02-encrypted-placeholder"
+    assert downloaded.headers.get("cache-control") == "no-store"
 
 
 def test_owner_pet_visit_clinical_flow(client, staff_headers):
@@ -942,6 +1122,17 @@ def test_anesthesia_initial_observation_is_atomic_and_report_respects_module_per
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 
+def _use_temporary_local_storage(tmp_path, monkeypatch):
+    from app import main as main_module
+    from app import storage as storage_module
+
+    data_dir = tmp_path / "vetmed-data"
+    monkeypatch.setattr(main_module, "DATA_DIR", data_dir)
+    monkeypatch.setattr(storage_module, "DATA_DIR", data_dir)
+    storage_module.reset_storage_backend()
+    return data_dir
+
+
 def _sample_profile_png() -> bytes:
     from io import BytesIO
     from PIL import Image
@@ -953,8 +1144,7 @@ def _sample_profile_png() -> bytes:
 
 def test_admin_can_upload_replace_view_and_delete_staff_profile_photo(client, admin_headers, tmp_path, monkeypatch):
     from pathlib import Path
-    from app import main as main_module
-    monkeypatch.setattr(main_module, "DATA_DIR", tmp_path / "vetmed-data")
+    data_dir = _use_temporary_local_storage(tmp_path, monkeypatch)
     users = client.get("/api/users", headers=admin_headers)
     assert users.status_code == 200, users.text
     staff = next(row for row in users.json() if row["username"] == "staff")
@@ -1010,8 +1200,7 @@ def test_staff_profile_photo_rejects_mismatched_image_format(client, admin_heade
 
 
 def test_attachment_delete_requires_delete_permission_and_removes_file(client, admin_headers, staff_headers, tmp_path, monkeypatch):
-    from app import main as main_module
-    monkeypatch.setattr(main_module, "DATA_DIR", tmp_path / "vetmed-data")
+    data_dir = _use_temporary_local_storage(tmp_path, monkeypatch)
     owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Delete File Owner", "phone": "+201055555555"}).json()
     pet = client.post(f"/api/owners/{owner['id']}/pets", headers=admin_headers, json={"name": "Delete File Pet", "species": "Dog"}).json()
     upload = client.post(f"/api/pets/{pet['id']}/attachments", headers=admin_headers,
@@ -1023,7 +1212,7 @@ def test_attachment_delete_requires_delete_permission_and_removes_file(client, a
     with factory() as db:
         record = db.get(Attachment, attachment_id)
         stored = record.stored_name
-    stored_path = main_module.DATA_DIR / "uploads" / stored
+    stored_path = data_dir / "uploads" / stored
     assert stored_path.exists()
 
     denied = client.delete(f"/api/attachments/{attachment_id}", headers=staff_headers)
@@ -1036,8 +1225,7 @@ def test_attachment_delete_requires_delete_permission_and_removes_file(client, a
 
 
 def test_owner_and_pet_profile_photos_can_be_deleted_with_module_permissions(client, admin_headers, tmp_path, monkeypatch):
-    from app import main as main_module
-    monkeypatch.setattr(main_module, "DATA_DIR", tmp_path / "vetmed-data")
+    data_dir = _use_temporary_local_storage(tmp_path, monkeypatch)
     owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Photo Delete Owner", "phone": "+201066666666"}).json()
     pet = client.post(f"/api/owners/{owner['id']}/pets", headers=admin_headers, json={"name": "Photo Delete Pet", "species": "Cat"}).json()
     png = _sample_profile_png()
@@ -2988,3 +3176,660 @@ def test_package_unit_definition_is_immutable_except_deactivation(client, admin_
     assert history.json()[0]["unit_label"] == "Box"
     assert history.json()[0]["base_units_per_package"] == "10.000000"
     assert history.json()[0]["is_active"] is False
+
+
+
+def test_invoice_inventory_posting_is_fefo_atomic_and_idempotent(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="INV-STOCK-001", name="Invoice Stock Capsule"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Invoice Stock Supplier",
+            "paid": False,
+            "items": [
+                {"inventory_item_id": item["id"], "batch_number": "INV-LATE", "expiry_date": "2027-06-30", "quantity": "5.000", "unit_cost": "2.00"},
+                {"inventory_item_id": item["id"], "batch_number": "INV-EARLY", "expiry_date": "2027-02-28", "quantity": "2.000", "unit_cost": "2.50"},
+            ],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    _, visit = _create_inventory_test_visit(client, admin_headers)
+
+    body = {
+        "visit_id": visit["id"],
+        "items": [{
+            "description": item["name"],
+            "quantity": "4.000",
+            "unit_price": "4.00",
+            "inventory_item_id": item["id"],
+        }],
+        "discount": "0",
+        "idempotency_key": "invoice-stock-idempotency-001",
+    }
+    first = client.post("/api/finance/invoices", headers=admin_headers, json=body)
+    assert first.status_code == 200, first.text
+    result = first.json()
+    assert result["duplicate_request"] is False
+    assert len(result["stock_allocations"]) == 1
+    assert [row["batch_number"] for row in result["stock_allocations"][0]["allocations"]] == ["INV-EARLY", "INV-LATE"]
+    assert [row["quantity"] for row in result["stock_allocations"][0]["allocations"]] == ["2.000", "2.000"]
+
+    # Replaying the same client request must return the same invoice without
+    # posting a second set of stock movements.
+    replay = client.post("/api/finance/invoices", headers=admin_headers, json=body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == result["id"]
+    assert replay.json()["duplicate_request"] is True
+
+    changed_body = {**body, "items": [{**body["items"][0], "quantity": "3.000"}]}
+    conflict = client.post("/api/finance/invoices", headers=admin_headers, json=changed_body)
+    assert conflict.status_code == 409
+
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    remaining = {row["batch_number"]: row["remaining_quantity"] for row in batches}
+    assert remaining == {"INV-EARLY": "0.000", "INV-LATE": "3.000"}
+
+    movements = client.get(
+        f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers
+    ).json()
+    invoice_out = [row for row in movements if row["source_type"] == "invoice" and row["direction"] == "out"]
+    assert len(invoice_out) == 2
+    assert sum(Decimal(row["quantity"]) for row in invoice_out) == Decimal("4.000")
+
+    detail = client.get(f"/api/finance/invoices/{result['id']}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    line = detail.json()["items"][0]
+    assert line["inventory_item_id"] == item["id"]
+    assert line["inventory_name"] == item["name"]
+    assert line["inventory_unit_label"] == item["stock_unit"]
+    assert sum(Decimal(row["quantity"]) for row in line["stock_allocations"]) == Decimal("4.000")
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
+def test_invoice_stock_shortage_does_not_create_invoice_or_partial_movements(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="INV-STOCK-002", name="Invoice Stock Shortage"
+    )
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Shortage Supplier", "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"], "batch_number": "ONLY-ONE",
+                "expiry_date": "2027-12-31", "quantity": "1.000", "unit_cost": "2.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    _, visit = _create_inventory_test_visit(client, admin_headers)
+    failed = client.post(
+        "/api/finance/invoices",
+        headers=admin_headers,
+        json={
+            "visit_id": visit["id"],
+            "items": [{
+                "description": item["name"], "quantity": "2.000",
+                "unit_price": "5.00", "inventory_item_id": item["id"],
+            }],
+            "idempotency_key": "invoice-stock-shortage-001",
+        },
+    )
+    assert failed.status_code == 409, failed.text
+    assert client.get("/api/finance/invoices", headers=admin_headers).json() == []
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    assert batches[0]["remaining_quantity"] == "1.000"
+    movements = client.get(
+        f"/api/inventory/movements?item_id={item['id']}", headers=admin_headers
+    ).json()
+    assert not any(row["source_type"] == "invoice" for row in movements)
+
+
+
+def test_invoice_inventory_posting_uses_selected_package_conversion(client, admin_headers):
+    item = _create_inventory_item(
+        client, admin_headers, sku="INV-PACK-001", name="Invoice Package Antibiotic"
+    )
+    conversion_response = client.post(
+        f"/api/inventory/items/{item['id']}/unit-conversions",
+        headers=admin_headers,
+        json={"unit_label": "علبة", "base_units_per_package": "5.000000"},
+    )
+    assert conversion_response.status_code == 200, conversion_response.text
+    conversion = conversion_response.json()
+
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Package invoice supplier",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion["id"],
+                "batch_number": "PACKAGE-INVOICE-LOT",
+                "expiry_date": "2027-12-31",
+                "quantity": "2.000",
+                "unit_cost": "10.00",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["batches"][0]["quantity"] == "10.000"
+
+    _, visit = _create_inventory_test_visit(client, admin_headers)
+    invoice = client.post(
+        "/api/finance/invoices",
+        headers=admin_headers,
+        json={
+            "visit_id": visit["id"],
+            "items": [{
+                "description": "Invoice Package Antibiotic (علبة)",
+                "quantity": "2.000",
+                "unit_price": "45.00",
+                "inventory_item_id": item["id"],
+                "unit_conversion_id": conversion["id"],
+            }],
+            "discount": "0",
+            "idempotency_key": "invoice-package-conversion-001",
+        },
+    )
+    assert invoice.status_code == 200, invoice.text
+    allocation = invoice.json()["stock_allocations"][0]
+    assert allocation["sale_unit"] == "علبة"
+    assert allocation["sale_quantity"] == "2.000"
+    assert allocation["base_quantity"] == "10.000"
+    assert allocation["stock_unit"] == item["stock_unit"]
+    assert sum(Decimal(row["quantity"]) for row in allocation["allocations"]) == Decimal("10.000")
+
+    batches = client.get(
+        f"/api/inventory/batches?item_id={item['id']}&include_depleted=true",
+        headers=admin_headers,
+    ).json()
+    assert batches[0]["remaining_quantity"] == "0.000"
+
+    detail = client.get(f"/api/finance/invoices/{invoice.json()['id']}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    line = detail.json()["items"][0]
+    assert line["inventory_item_id"] == item["id"]
+    assert line["inventory_unit_label"] == "علبة"
+    assert Decimal(line["base_units_per_sale_unit"]) == Decimal("5.000000")
+    assert sum(Decimal(row["quantity"]) for row in line["stock_allocations"]) == Decimal("10.000")
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
+def test_sync_peer_token_rotation_and_deactivation_revoke_previous_credentials(
+    client, admin_headers, staff_headers
+):
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={"peer_node_uid": peer_uid, "display_name": "Token lifecycle peer"},
+    )
+    assert created.status_code == 200, created.text
+    original_token = created.json()["token"]
+    peer_headers = {
+        "Authorization": f"Bearer {original_token}",
+        "X-VetMed-Sync-Node": peer_uid,
+    }
+    assert client.get("/api/sync/v1/outbox", headers=peer_headers).status_code == 200
+
+    denied_rotation = client.post(
+        f"/api/sync/peers/{peer_uid}/rotate-token",
+        headers=staff_headers,
+    )
+    assert denied_rotation.status_code == 403
+
+    rotated = client.post(
+        f"/api/sync/peers/{peer_uid}/rotate-token",
+        headers=admin_headers,
+    )
+    assert rotated.status_code == 200, rotated.text
+    new_token = rotated.json()["token"]
+    assert new_token != original_token
+    assert rotated.json()["token_display"] == "shown_once"
+    assert client.get("/api/sync/v1/outbox", headers=peer_headers).status_code == 401
+
+    new_peer_headers = {
+        "Authorization": f"Bearer {new_token}",
+        "X-VetMed-Sync-Node": peer_uid,
+    }
+    assert client.get("/api/sync/v1/outbox", headers=new_peer_headers).status_code == 200
+
+    denied_deactivation = client.delete(
+        f"/api/sync/peers/{peer_uid}",
+        headers=staff_headers,
+    )
+    assert denied_deactivation.status_code == 403
+
+    deactivated = client.delete(
+        f"/api/sync/peers/{peer_uid}",
+        headers=admin_headers,
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    assert client.get("/api/sync/v1/outbox", headers=new_peer_headers).status_code == 401
+    peers = client.get("/api/sync/peers", headers=admin_headers)
+    assert peers.status_code == 200, peers.text
+    assert peers.json()["peers"][0]["is_active"] is False
+
+
+def test_sync_status_reports_outbox_and_staged_inbox_without_claiming_active_sync(client, admin_headers):
+    initial = client.get("/api/sync/status", headers=admin_headers)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["transport_mode"] == "staging_only"
+    assert initial.json()["outbox_pending"] == 0
+    local_uid = initial.json()["node_uid"]
+
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={"peer_node_uid": peer_uid, "display_name": "Status peer"},
+    )
+    assert created.status_code == 200, created.text
+    peer_token = created.json()["token"]
+
+    with app.state.test_session_factory() as db:
+        db.add(Owner(
+            owner_code="OWN-SYNC-STATUS-001",
+            full_name="Outbox Status Owner",
+            phone="+201000000019",
+        ))
+        db.commit()
+
+    staged_event = {
+        "source_event_id": 1,
+        "event_uid": str(uuid.uuid4()),
+        "source_node_uid": peer_uid,
+        "entity_type": "owners",
+        "sync_uid": str(uuid.uuid4()),
+        "revision": 1,
+        "operation": "delete",
+        "payload": {"source_local_id": 7},
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    received = client.post(
+        "/api/sync/v1/inbox",
+        headers={
+            "Authorization": f"Bearer {peer_token}",
+            "X-VetMed-Sync-Node": peer_uid,
+        },
+        json={"events": [staged_event]},
+    )
+    assert received.status_code == 200, received.text
+
+    status_response = client.get("/api/sync/status", headers=admin_headers)
+    assert status_response.status_code == 200, status_response.text
+    data = status_response.json()
+    assert data["node_uid"] == local_uid
+    assert data["peer_count"] == 1
+    assert data["active_peer_count"] == 1
+    assert data["outbox_pending"] >= 1
+    assert data["inbox_counts"]["received"] == 1
+    assert data["transport_mode"] == "staging_only"
+
+
+def test_sync_peer_pairing_outbox_ack_and_idempotent_inbox(client, admin_headers):
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={
+            "peer_node_uid": peer_uid,
+            "display_name": "Cloud node",
+            "allow_push": True,
+            "allow_pull": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    token = created.json()["token"]
+    assert len(token) >= 48
+    assert "token_hash" not in created.text
+
+    peers = client.get("/api/sync/peers", headers=admin_headers)
+    assert peers.status_code == 200, peers.text
+    local_uid = peers.json()["node_uid"]
+    assert local_uid != peer_uid
+    assert peers.json()["peers"][0]["peer_node_uid"] == peer_uid
+    assert "token_hash" not in peers.text
+    assert token not in peers.text
+
+    with app.state.test_session_factory() as db:
+        owner = Owner(
+            owner_code="OWN-SYNC-API-001",
+            full_name="Sync API Owner",
+            phone="+201000000007",
+        )
+        db.add(owner)
+        db.commit()
+
+    peer_headers = {
+        "Authorization": f"Bearer {token}",
+        "X-VetMed-Sync-Node": peer_uid,
+    }
+    exported = client.get("/api/sync/v1/outbox", headers=peer_headers)
+    assert exported.status_code == 200, exported.text
+    assert exported.json()["source_node_uid"] == local_uid
+    events = exported.json()["events"]
+    assert any(
+        row["entity_type"] == "owners"
+        and row["payload"]["fields"]["owner_code"] == "OWN-SYNC-API-001"
+        for row in events
+    )
+    last_source_id = events[-1]["source_event_id"]
+
+    ack = client.post(
+        "/api/sync/v1/ack",
+        headers=peer_headers,
+        json={"last_event_id": last_source_id},
+    )
+    assert ack.status_code == 200, ack.text
+    empty = client.get("/api/sync/v1/outbox", headers=peer_headers)
+    assert empty.status_code == 200
+    assert empty.json()["events"] == []
+
+    inbound = {
+        "source_event_id": 1,
+        "event_uid": str(uuid.uuid4()),
+        "source_node_uid": peer_uid,
+        "entity_type": "owners",
+        "sync_uid": str(uuid.uuid4()),
+        "revision": 1,
+        "operation": "upsert",
+        "payload": {
+            "source_local_id": 91,
+            "fields": {
+                "owner_code": "OWN-REMOTE-001",
+                "full_name": "Remote Owner",
+                "phone": "+201000000008",
+                "email": None,
+                "address": None,
+                "notes": None,
+                "archived": False,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            },
+        },
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    received = client.post(
+        "/api/sync/v1/inbox",
+        headers=peer_headers,
+        json={"events": [inbound]},
+    )
+    assert received.status_code == 200, received.text
+    assert received.json()["accepted"] == 1
+    assert received.json()["status"] == "staged_not_applied"
+
+    duplicate = client.post(
+        "/api/sync/v1/inbox",
+        headers=peer_headers,
+        json={"events": [inbound]},
+    )
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["accepted"] == 0
+    assert duplicate.json()["duplicates"] == 1
+
+    tampered = dict(inbound)
+    tampered["payload"] = {
+        **inbound["payload"],
+        "fields": {**inbound["payload"]["fields"], "full_name": "Changed after acceptance"},
+    }
+    rejected = client.post(
+        "/api/sync/v1/inbox",
+        headers=peer_headers,
+        json={"events": [tampered]},
+    )
+    assert rejected.status_code == 409
+
+    with app.state.test_session_factory() as db:
+        row = db.query(SyncInbox).filter_by(
+            source_node_uid=peer_uid,
+            event_uid=inbound["event_uid"],
+        ).one()
+        assert row.status == "received"
+        assert row.payload["sync_uid"] == inbound["sync_uid"]
+        cursor = db.query(SyncCursor).filter_by(
+            peer_node_uid=peer_uid,
+            direction="pull",
+        ).one()
+        assert cursor.last_event_id == 1
+
+
+def test_sync_transport_rejects_wrong_peer_identity_and_future_ack(client, admin_headers):
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={"peer_node_uid": peer_uid, "display_name": "Trusted peer"},
+    )
+    assert created.status_code == 200
+    token = created.json()["token"]
+
+    wrong_identity = client.get(
+        "/api/sync/v1/outbox",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-VetMed-Sync-Node": str(uuid.uuid4()),
+        },
+    )
+    assert wrong_identity.status_code == 401
+
+    future_ack = client.post(
+        "/api/sync/v1/ack",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-VetMed-Sync-Node": peer_uid,
+        },
+        json={"last_event_id": 999999},
+    )
+    assert future_ack.status_code == 409
+
+
+def test_sync_inbox_accepts_sparse_source_ids_from_rolled_back_outbox_sequences(
+    client, admin_headers
+):
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={"peer_node_uid": peer_uid, "display_name": "Sparse sequence peer"},
+    )
+    assert created.status_code == 200
+    token = created.json()["token"]
+    event_payload = {
+        "source_event_id": 2,
+        "event_uid": str(uuid.uuid4()),
+        "source_node_uid": peer_uid,
+        "entity_type": "owners",
+        "sync_uid": str(uuid.uuid4()),
+        "revision": 1,
+        "operation": "delete",
+        "payload": {"source_local_id": 22},
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    response = client.post(
+        "/api/sync/v1/inbox",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-VetMed-Sync-Node": peer_uid,
+        },
+        json={"events": [event_payload]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["accepted"] == 1
+    with app.state.test_session_factory() as db:
+        cursor = db.query(SyncCursor).filter_by(
+            peer_node_uid=peer_uid, direction="pull"
+        ).one()
+        assert cursor.last_event_id == 2
+        assert db.query(SyncInbox).filter_by(source_node_uid=peer_uid).count() == 1
+
+
+def test_sync_ack_cannot_skip_outbox_events_that_were_never_offered(
+    client, admin_headers
+):
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={"peer_node_uid": peer_uid, "display_name": "Ack peer"},
+    )
+    assert created.status_code == 200
+    token = created.json()["token"]
+
+    with app.state.test_session_factory() as db:
+        db.add(Owner(
+            owner_code="OWN-SYNC-UNOFFered-001",
+            full_name="Not Yet Offered",
+            phone="+201000000009",
+        ))
+        db.commit()
+        event_id = db.query(SyncOutbox).order_by(SyncOutbox.id.desc()).first().id
+
+    response = client.post(
+        "/api/sync/v1/ack",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-VetMed-Sync-Node": peer_uid,
+        },
+        json={"last_event_id": event_id},
+    )
+    assert response.status_code == 409
+
+
+def test_sync_ack_delivery_state_waits_for_every_active_pull_peer_and_replays_history(client, admin_headers):
+    def register_peer(display_name):
+        peer_uid = str(uuid.uuid4())
+        response = client.post(
+            "/api/sync/peers",
+            headers=admin_headers,
+            json={"peer_node_uid": peer_uid, "display_name": display_name, "allow_pull": True},
+        )
+        assert response.status_code == 200, response.text
+        return peer_uid, {
+            "Authorization": f"Bearer {response.json()['token']}",
+            "X-VetMed-Sync-Node": peer_uid,
+        }
+
+    first_uid, first_headers = register_peer("First delivery peer")
+    with app.state.test_session_factory() as db:
+        owner = Owner(
+            owner_code="OWN-SYNC-DELIVERY-001",
+            full_name="Delivery Marker Owner",
+            phone="+201000000029",
+        )
+        db.add(owner)
+        db.commit()
+        db.delete(owner)
+        db.commit()
+
+        tombstone = db.scalar(select(SyncTombstone).where(SyncTombstone.entity_type == "owners"))
+        assert tombstone is not None
+        assert tombstone.acknowledged_at is None
+
+    first_export = client.get("/api/sync/v1/outbox", headers=first_headers)
+    assert first_export.status_code == 200, first_export.text
+    first_events = first_export.json()["events"]
+    assert [event["operation"] for event in first_events] == ["upsert", "delete"]
+    first_ack = client.post(
+        "/api/sync/v1/ack",
+        headers=first_headers,
+        json={"last_event_id": first_events[-1]["source_event_id"]},
+    )
+    assert first_ack.status_code == 200, first_ack.text
+
+    status_after_first_ack = client.get("/api/sync/status", headers=admin_headers).json()
+    assert status_after_first_ack["outbox_pending"] == 0
+    assert status_after_first_ack["outbox_published"] == 2
+    with app.state.test_session_factory() as db:
+        tombstone = db.scalar(select(SyncTombstone).where(SyncTombstone.entity_type == "owners"))
+        assert tombstone.acknowledged_at is not None
+
+    # A newly registered peer starts at zero, so old events and tombstones must
+    # become pending again until that peer has received the complete history.
+    second_uid, second_headers = register_peer("Second delivery peer")
+    assert second_uid != first_uid
+    status_after_second_peer = client.get("/api/sync/status", headers=admin_headers).json()
+    assert status_after_second_peer["outbox_pending"] == 2
+    assert status_after_second_peer["outbox_published"] == 0
+    with app.state.test_session_factory() as db:
+        tombstone = db.scalar(select(SyncTombstone).where(SyncTombstone.entity_type == "owners"))
+        assert tombstone.acknowledged_at is None
+
+    second_export = client.get("/api/sync/v1/outbox", headers=second_headers)
+    assert second_export.status_code == 200, second_export.text
+    second_events = second_export.json()["events"]
+    assert [event["event_uid"] for event in second_events] == [
+        event["event_uid"] for event in first_events
+    ]
+    second_ack = client.post(
+        "/api/sync/v1/ack",
+        headers=second_headers,
+        json={"last_event_id": second_events[-1]["source_event_id"]},
+    )
+    assert second_ack.status_code == 200, second_ack.text
+
+    final_status = client.get("/api/sync/status", headers=admin_headers).json()
+    assert final_status["outbox_pending"] == 0
+    assert final_status["outbox_published"] == 2
+    with app.state.test_session_factory() as db:
+        outbox_rows = db.scalars(select(SyncOutbox).order_by(SyncOutbox.id)).all()
+        tombstone = db.scalar(select(SyncTombstone).where(SyncTombstone.entity_type == "owners"))
+        assert len(outbox_rows) == 2
+        assert all(row.published_at is not None for row in outbox_rows)
+        assert tombstone.acknowledged_at is not None
+
+
+def test_reactivating_a_pull_peer_resets_delivery_markers_for_full_replay(client, admin_headers):
+    peer_uid = str(uuid.uuid4())
+    created = client.post(
+        "/api/sync/peers",
+        headers=admin_headers,
+        json={"peer_node_uid": peer_uid, "display_name": "Reactivation peer", "allow_pull": True},
+    )
+    assert created.status_code == 200, created.text
+    peer_headers = {
+        "Authorization": f"Bearer {created.json()['token']}",
+        "X-VetMed-Sync-Node": peer_uid,
+    }
+
+    with app.state.test_session_factory() as db:
+        db.add(Owner(
+            owner_code="OWN-SYNC-REACTIVATE-001",
+            full_name="Reactivation Owner",
+            phone="+201000000030",
+        ))
+        db.commit()
+
+    exported = client.get("/api/sync/v1/outbox", headers=peer_headers)
+    assert exported.status_code == 200, exported.text
+    event_id = exported.json()["events"][-1]["source_event_id"]
+    ack = client.post("/api/sync/v1/ack", headers=peer_headers, json={"last_event_id": event_id})
+    assert ack.status_code == 200, ack.text
+    assert client.get("/api/sync/status", headers=admin_headers).json()["outbox_pending"] == 0
+
+    deactivated = client.delete(f"/api/sync/peers/{peer_uid}", headers=admin_headers)
+    assert deactivated.status_code == 200, deactivated.text
+    rotated = client.post(f"/api/sync/peers/{peer_uid}/rotate-token", headers=admin_headers)
+    assert rotated.status_code == 200, rotated.text
+    reactivated_headers = {
+        "Authorization": f"Bearer {rotated.json()['token']}",
+        "X-VetMed-Sync-Node": peer_uid,
+    }
+    status = client.get("/api/sync/status", headers=admin_headers).json()
+    assert status["outbox_pending"] == 1
+    assert status["outbox_published"] == 0
+    replay = client.get("/api/sync/v1/outbox", headers=reactivated_headers)
+    assert replay.status_code == 200, replay.text
+    assert len(replay.json()["events"]) == 1
+

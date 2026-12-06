@@ -9,7 +9,7 @@ const moduleLabels: Record<string,string> = {
   prescriptions: 'الوصفات العلاجية', vaccinations: 'التطعيمات', diagnostics: 'الفحوصات',
   procedures: 'الإجراءات والعمليات', hospitalization: 'الإقامة بالمستشفى', followups: 'المتابعة',
   attachments: 'المرفقات', finance: 'المالية', users: 'المستخدمون', permissions: 'الصلاحيات',
-  audit: 'سجل التدقيق', backups: 'النسخ الاحتياطي', reports: 'التقارير', clinic: 'بيانات العيادة',
+  audit: 'سجل التدقيق', backups: 'النسخ الاحتياطي', reports: 'التقارير', clinic: 'بيانات العيادة', sync: 'المزامنة والأجهزة',
 };
 const actionLabels: Record<string,string> = {view:'عرض',create:'إضافة',edit:'تعديل',delete:'حذف',export:'تصدير',print:'طباعة',manage:'إدارة'};
 

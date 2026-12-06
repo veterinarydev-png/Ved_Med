@@ -11,7 +11,7 @@ import pytest
 from cryptography.exceptions import InvalidTag
 
 import app.backup_tool as backup_tool
-from app.backup_tool import _atomic_restore_copy, _extract_verified_tar, create_backup, decrypt_backup, restore_backup
+from app.backup_tool import _atomic_restore_copy, _extract_verified_tar, create_backup, decrypt_backup, inspect_backup_payload, restore_backup
 
 
 PASSPHRASE = "VetMed-Backup-Restore-Test-2026"
@@ -52,6 +52,120 @@ def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
     with tempfile.TemporaryDirectory(prefix="vetmed-test-wrong-") as temporary:
         with pytest.raises(InvalidTag):
             decrypt_backup(backup, "Wrong-Backup-Passphrase-2026", Path(temporary))
+
+
+def test_backup_restore_preflight_validates_sqlite_dump_and_uploads(tmp_path, monkeypatch):
+    database = tmp_path / "clinic.sqlite"
+    _set_value(database, "preflight-snapshot")
+    data_dir = tmp_path / "data"
+    uploads = data_dir / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "patient.txt").write_text("attachment", encoding="utf-8")
+    backup = create_backup(tmp_path / "backups", f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
+
+    monkeypatch.setattr(backup_tool, "DATABASE_URL", f"sqlite:///{database.as_posix()}")
+    with tempfile.TemporaryDirectory(prefix="vetmed-preflight-") as temporary:
+        manifest = decrypt_backup(backup, PASSPHRASE, Path(temporary))
+        result = inspect_backup_payload(Path(temporary) / "payload", manifest)
+
+    assert result["ready"] is True
+    assert result["status"] == "preflight_passed"
+    assert result["database_check"] == "sqlite_integrity_ok"
+    assert result["storage_file_count"] == 1
+    assert result["storage_size_bytes"] == len("attachment")
+
+
+def test_backup_restore_preflight_blocks_postgresql_without_pg_restore(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_tool, "DATABASE_URL", "postgresql+psycopg://vetmed:test@localhost/vetmed")
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "database.dump").write_bytes(b"opaque-postgresql-dump")
+    (payload / "backup-info.json").write_text(
+        json.dumps({"database_file": "database.dump", "database_engine": "postgresql"}),
+        encoding="utf-8",
+    )
+    (payload / "uploads").mkdir()
+    manifest = {"files": []}
+    for file in (payload / "database.dump", payload / "backup-info.json"):
+        manifest["files"].append({
+            "path": file.relative_to(payload).as_posix(),
+            "size": file.stat().st_size,
+            "sha256": backup_tool.sha256(file),
+        })
+    monkeypatch.setattr(backup_tool.shutil, "which", lambda name: None)
+
+    result = inspect_backup_payload(payload, manifest)
+
+    assert result["ready"] is False
+    assert result["status"] == "pg_restore_unavailable"
+    assert result["database_check"] == "pg_restore_unavailable"
+
+
+def test_backup_restore_preflight_rejects_unreadable_postgresql_dump(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_tool, "DATABASE_URL", "postgresql+psycopg://vetmed:test@localhost/vetmed")
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "database.dump").write_bytes(b"invalid-postgresql-dump")
+    (payload / "backup-info.json").write_text(
+        json.dumps({"database_file": "database.dump", "database_engine": "postgresql"}),
+        encoding="utf-8",
+    )
+    (payload / "uploads").mkdir()
+    manifest = {"files": []}
+    for file in (payload / "database.dump", payload / "backup-info.json"):
+        manifest["files"].append({
+            "path": file.relative_to(payload).as_posix(),
+            "size": file.stat().st_size,
+            "sha256": backup_tool.sha256(file),
+        })
+    monkeypatch.setattr(backup_tool.shutil, "which", lambda name: "/usr/bin/pg_restore")
+    monkeypatch.setattr(
+        backup_tool.subprocess, "run",
+        lambda *args, **kwargs: backup_tool.subprocess.CompletedProcess(args[0], 1, stdout="", stderr="invalid dump"),
+    )
+
+    result = inspect_backup_payload(payload, manifest)
+
+    assert result["ready"] is False
+    assert result["status"] == "postgresql_dump_invalid"
+
+
+def test_backup_restore_preflight_supports_supabase_storage_payload(tmp_path, monkeypatch):
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "database-public.dump").write_bytes(b"postgresql-dump")
+    (payload / "backup-info.json").write_text(
+        json.dumps({
+            "database_file": "database-public.dump",
+            "database_engine": "postgresql",
+            "storage_backend": "supabase",
+        }),
+        encoding="utf-8",
+    )
+    storage = payload / "supabase-storage" / "clinic-files"
+    storage.mkdir(parents=True)
+    (storage / "patient-attachment.bin").write_bytes(b"private storage content")
+    manifest = {"files": []}
+    for file in [payload / "database-public.dump", payload / "backup-info.json", storage / "patient-attachment.bin"]:
+        manifest["files"].append({
+            "path": file.relative_to(payload).as_posix(),
+            "size": file.stat().st_size,
+            "sha256": backup_tool.sha256(file),
+        })
+    monkeypatch.setattr(backup_tool, "DATABASE_URL", "postgresql+psycopg://vetmed:test@localhost/vetmed")
+    monkeypatch.setattr(backup_tool.shutil, "which", lambda name: "/usr/bin/pg_restore")
+    monkeypatch.setattr(
+        backup_tool.subprocess, "run",
+        lambda *args, **kwargs: backup_tool.subprocess.CompletedProcess(args[0], 0, stdout="TABLE public.owners", stderr=""),
+    )
+
+    result = inspect_backup_payload(payload, manifest)
+
+    assert result["ready"] is True
+    assert result["database_check"] == "postgresql_dump_readable"
+    assert result["storage_file_count"] == 1
+    assert result["storage_size_bytes"] == len(b"private storage content")
+
 
 
 def test_sqlite_restore_recovers_database_and_uploads(tmp_path):
@@ -167,3 +281,34 @@ def test_backup_extractor_rejects_path_traversal(tmp_path):
     with pytest.raises(ValueError, match="Unsafe path"):
         _extract_verified_tar(archive_path, tmp_path / "extracted")
     assert not (tmp_path / "escape.txt").exists()
+
+
+def test_postgresql_restore_and_rollback_are_single_transaction():
+    import inspect
+
+    source = inspect.getsource(backup_tool.restore_backup)
+    assert source.count('"--single-transaction"') == 2
+
+
+def test_backup_refuses_insufficient_destination_space_without_publishing_partial_archive(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "records.txt").write_text("clinic backup payload", encoding="utf-8")
+    destination = tmp_path / "backups"
+    destination.mkdir()
+    output = destination / "VetMed_20261201_123456_123456.vmbak"
+
+    monkeypatch.setattr(
+        backup_tool.shutil,
+        "disk_usage",
+        lambda _path: SimpleNamespace(total=1024, used=1024, free=0),
+    )
+
+    with pytest.raises(RuntimeError, match="Insufficient free space on the backup destination"):
+        backup_tool.pack_backup(PASSPHRASE, payload, output)
+
+    assert not output.exists()
+    assert list(destination.glob(f".{output.name}.*.tmp")) == []
+

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -34,6 +35,10 @@ def test_0012_migration_backfills_legacy_batches_and_restores_ledger_guards(tmp_
     engine = create_engine(database_url)
     try:
         with Session(engine) as db:
+            # This is a historical pre-sync schema. Disable the process-wide
+            # transactional outbox hook so ORM writes do not query sync_nodes
+            # before migrations 0015+ create that table.
+            db.info["vetmed_sync_capture_disabled"] = True
             user = User(
                 username="migration-legacy-user",
                 full_name="Migration Legacy User",
@@ -105,11 +110,12 @@ def test_0012_migration_backfills_legacy_batches_and_restores_ledger_guards(tmp_
             db.commit()
             item_id = item.id
 
-        command.upgrade(alembic_cfg, "0012_inventory_unit_conversions")
+        command.upgrade(alembic_cfg, "head")
 
         with engine.connect() as connection:
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert revision == "0012_inventory_unit_conversions"
+            expected_heads = set(ScriptDirectory.from_config(alembic_cfg).get_heads())
+            assert {revision} == expected_heads
 
             row = connection.execute(
                 text(

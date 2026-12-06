@@ -1,0 +1,412 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def _first_run_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    path = repository_root / "scripts" / "first-run-local-server.ps1"
+    return path.read_text(encoding="utf-8")
+
+
+def test_postgres_installer_credentials_are_written_to_a_protected_option_file():
+    script = _first_run_script()
+    assert "postgres-install-options.ini" in script
+    assert "Set-RestrictedAcl -Path $postgresOptionFile" in script
+    assert "superpassword=$pgSuperPassword" in script
+    assert "servicepassword=$pgServicePassword" in script
+    assert '--superpassword $pgSuperPassword' not in script
+    assert '--servicepassword $pgServicePassword' not in script
+    assert r"""$installerArguments = '--mode unattended --unattendedmodeui none --debuglevel 4 --optionfile "' +""" in script
+    assert 'Start-Process -FilePath $PostgresInstallerPath' in script
+    assert 'RedirectStandardOutput $installerStdout' in script
+    assert 'RedirectStandardError $installerStderr' in script
+    assert '--debugtrace "' in script
+    assert '$installerProcess.ExitCode' in script
+    assert 'Diagnostics are retained under the protected folder' in script
+    assert 'for ($attempt = 1; $attempt -le 40; $attempt++)' in script
+    assert "--superpassword $pgSuperPassword" not in script
+    assert "--servicepassword $pgServicePassword" not in script
+    assert "Remove-Item -LiteralPath $postgresOptionFile" in script
+
+
+def test_local_setup_requires_postgresql_17_client_and_server():
+    script = _first_run_script()
+    assert r"$psqlClientVersion -notmatch '\(PostgreSQL\)\s+17\.'" in script
+    assert "SHOW server_version_num" in script
+    assert "[int]$serverVersionText -lt 170000" in script
+    assert "[int]$serverVersionText -ge 180000" in script
+
+
+def test_first_run_handles_a_missing_database_as_an_empty_psql_result():
+    script = _first_run_script()
+    assert '$dbExistsOutput = @(& $Psql' in script
+    assert '$dbExistsExitCode = $LASTEXITCODE' in script
+    assert '$dbExists = ($dbExistsOutput -join [Environment]::NewLine).Trim()' in script
+    assert '$dbExists -ne \'1\'' in script
+    assert 'empty psql' in script
+
+
+def test_local_setup_separates_database_owner_and_restricted_runtime_login():
+    script = _first_run_script()
+    assert "SELECT pg_get_userbyid(datdba)" in script
+    assert "$dbOwner -cne 'vetmed'" in script
+    assert "database-app.secret" in script
+    assert "database-runtime.secret" in script
+    assert "database-migration-url.secret" in script
+    assert "CREATE ROLE vetmed_app" in script
+    assert "NOINHERIT BYPASSRLS" in script
+    assert "vetmed_app WITH LOGIN" in script
+    assert "-U vetmed_app -d vetmed" in script
+    assert "SELECT current_user" in script
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES" in script
+    assert "GRANT USAGE, SELECT ON ALL SEQUENCES" in script
+    assert "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM vetmed_app" in script
+    assert "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM vetmed_app" in script
+    assert "GRANT EXECUTE ON ALL FUNCTIONS" not in script
+    assert "CREATE TABLE public.vetmed_runtime_ddl_must_fail" in script
+    assert "permission denied for schema public" in script
+    assert "runtimeDdlOutput" in script
+    assert "$runtimeDdlStartInfo = New-Object System.Diagnostics.ProcessStartInfo" in script
+    assert "$runtimeDdlStartInfo.RedirectStandardError = $true" in script
+    assert "$runtimeDdlStartInfo.RedirectStandardOutput = $true" in script
+    assert "$runtimeDdlProcess.WaitForExit()" in script
+    assert "$runtimeDdlExit = $runtimeDdlProcess.ExitCode" in script
+    assert "$runtimeDdlStderr = $runtimeDdlProcess.StandardError.ReadToEnd()" in script
+    assert "range(180)" in script
+
+
+def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
+    script = _first_run_script()
+    assert "$certificatePresent -notcontains $true" in script
+    assert "$certificatePresent -contains $false" in script
+    assert "avoid silently replacing the clinic CA" in script
+
+
+def test_local_setup_imports_and_verifies_clinic_ca_in_machine_root_store():
+    script = _first_run_script()
+    assert "X509Store]::new(" in script
+    assert "StoreName]::Root" in script
+    assert "StoreLocation]::LocalMachine" in script
+    assert "X509FindType]::FindByThumbprint" in script
+    assert "The generated clinic root certificate is not marked as a CA certificate." in script
+    assert "Windows did not retain the clinic root certificate after the import operation." in script
+    assert "Could not trust the local Vet med HTTPS certificate in LocalMachine\\\\Root:" in script
+    assert "certutil.exe -addstore" not in script
+
+
+def _join_clinic_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    path = repository_root / "scripts" / "join-clinic.ps1"
+    return path.read_text(encoding="utf-8")
+
+
+def test_join_client_is_marked_ready_only_after_successful_api_probe():
+    script = _join_clinic_script()
+    assert "$apiReady = $false" in script
+    assert "$apiReady = $true" in script
+    assert "if ($Health.status -eq 'ready')" in script
+    assert "if ($apiReady)" in script
+    assert "[CONFIGURED - NOT VERIFIED]" in script
+    assert "exit 2" in script
+    assert script.index("if ($apiReady)") < script.index("[READY]")
+
+
+def test_local_setup_removes_sensitive_sql_file_even_when_psql_fails():
+    script = _first_run_script()
+    assert "try {\n    Invoke-Psql -Arguments" in script
+    assert "finally {\n    Remove-Item -LiteralPath $sqlFile -Force -ErrorAction SilentlyContinue\n}" in script
+
+
+def _api_task_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    path = repository_root / "scripts" / "install-api-task.ps1"
+    return path.read_text(encoding="utf-8")
+
+
+def test_local_api_task_uses_restricted_local_service_not_localsystem():
+    script = _api_task_script()
+    assert "$ServiceSid = '*S-1-5-19'" in script
+    assert "NT AUTHORITY\\LOCAL SERVICE" in script
+    assert "-RunLevel Limited" in script
+    assert "-UserId 'NT AUTHORITY\\LOCAL SERVICE'" in script
+    assert "-UserId 'NT AUTHORITY\\SYSTEM'" not in script
+
+
+def test_api_service_has_scoped_file_permissions_and_cannot_read_ca_signing_key():
+    script = _api_task_script()
+    assert '$Server /grant "${ServiceSid}:(OI)(CI)RX"' in script
+    assert '$DataDir /grant "${ServiceSid}:(OI)(CI)M"' in script
+    assert "vetmed-root-ca.key.pem" in script
+    assert '/deny "${ServiceSid}:R"' in script
+    assert "VetMed API LocalService identity" in script
+
+
+def _run_api_service_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    return (repository_root / "scripts" / "run-api-service.ps1").read_text(encoding="utf-8")
+
+
+def _restore_backup_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    return (repository_root / "scripts" / "restore-backup.ps1").read_text(encoding="utf-8")
+
+
+def _main_api_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    return (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+
+
+def test_migrations_use_protected_owner_credential_not_runtime_password():
+    task = _api_task_script()
+    assert task.startswith("#requires -RunAsAdministrator")
+    assert "database-migration-url.secret" in task
+    assert "$env:VETMED_MIGRATION_DATABASE_URL = $MigrationUrl" in task
+    assert "$Python -m alembic upgrade head" in task
+    assert "Refusing to run production database migrations as the runtime API user" in task
+
+
+def test_background_api_only_checks_schema_heads_and_never_applies_migrations():
+    script = _run_api_service_script()
+    assert "assert_database_schema_current(connection, Path.cwd())" in script
+    assert "app.schema_guard" in script
+    assert "python -m alembic upgrade head" not in script
+    assert "Database schema is not current" in script
+
+
+def test_readiness_requires_current_schema_in_production():
+    script = _main_api_script()
+    assert "_assert_production_schema_current" in script
+    assert "assert_database_schema_current(db.connection(), server_root)" in script
+    assert "if APP_ENV == \"production\":" in script
+    assert "database, schema or file storage unavailable" in script
+
+
+def test_destructive_restore_requires_admin_and_protected_migration_credential():
+    script = _restore_backup_script()
+    assert script.startswith("#requires -RunAsAdministrator")
+    assert "database-migration-url.secret" in script
+    assert "$env:VETMED_DATABASE_URL = $MigrationUrl" in script
+    assert "$Python -m app.backup_tool restore" in script
+    assert "restricted application account" in script
+
+
+def test_runtime_role_acceptance_runs_against_postgresql_17_ci_service():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "check-postgres-runtime-role.py").read_text(encoding="utf-8")
+    assert "BYPASSRLS" in script
+    assert "SELECT, INSERT, UPDATE, DELETE" in script
+    assert "CREATE TABLE" in script
+    assert "ALTER TABLE" in script
+    assert "pg_dump" in script
+    assert 'os.getenv("CI", "").lower() != "true"' in script
+
+
+def test_alembic_online_and_offline_modes_use_migration_database_url():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "apps" / "server" / "migrations" / "env.py").read_text(encoding="utf-8")
+    assert "os.getenv(\"VETMED_MIGRATION_DATABASE_URL\")" in script
+    assert "os.getenv(\"VETMED_DATABASE_URL\")" in script
+    assert "config.get_main_option(\"sqlalchemy.url\")" in script
+    assert "normalize_database_url(migration_url)" in script
+    assert "context.configure(url=migration_url" in script
+    assert "context.configure(url=MIGRATION_DATABASE_URL" not in script
+    assert "context.configure(url=DATABASE_URL" not in script
+    assert "config.set_main_option(\"sqlalchemy.url\", migration_url.replace(\"%\", \"%%\"))" in script
+
+
+def test_local_server_stops_existing_api_before_replacing_server_files():
+    script = _first_run_script()
+    stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    copy = script.index("Copy-Item -Path (Join-Path $PackageRoot 'apps\\server\\*')")
+    assert stop < copy
+    assert "The existing VetMed API did not stop within 30 seconds" in script
+
+
+def test_api_update_stops_running_task_before_updating_python_dependencies():
+    script = _api_task_script()
+    stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    pip = script.index("& $Python -m pip install --upgrade pip")
+    assert stop < pip
+    assert "Python dependencies were not updated" in script
+
+
+def test_api_startup_waits_for_database_and_scheduler_retries_process_failures():
+    service = _run_api_service_script()
+    task = _api_task_script()
+    assert "while True:" in service
+    assert "time.sleep(5)" in service
+    assert "-RestartCount 999" in task
+
+def test_local_backup_destination_helper_requires_external_drive_and_sets_service_access():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
+    assert script.startswith("#requires -RunAsAdministrator")
+    assert "AutoDetect" in script
+    assert "Win32_LogicalDisk" in script
+    assert "$BackupDriveRoot -ieq $SystemDriveRoot" in script
+    assert "S-1-5-19:(OI)(CI)M" in script
+    assert "VETMED_BACKUP_DIR=$BackupDirectory" in script
+    assert "Stop-ScheduledTask -TaskName 'VetMed API'" in script
+    assert "Start-ScheduledTask -TaskName 'VetMed API'" in script
+
+
+def test_local_server_bundle_contains_backup_destination_and_restore_tools():
+    repository_root = Path(__file__).resolve().parents[3]
+    bundle_script = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
+    first_run = _first_run_script()
+    assert "'set-backup-destination.ps1'" in bundle_script
+    assert "'restore-backup.ps1'" in bundle_script
+    assert "scripts\\set-backup-destination.ps1" in first_run
+    assert "scripts\\restore-backup.ps1" in first_run
+
+
+def test_first_run_script_creates_local_only_service_environment_and_disables_peer_transport():
+    script = _first_run_script()
+    assert "$environmentLines = @(" in script
+    assert "VETMED_ENV=production" in script
+    assert "VETMED_STORAGE_BACKEND=local" in script
+    assert "VETMED_BACKUP_STORAGE_BACKEND=local" in script
+    assert "VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:" in script
+    assert "VETMED_SYNC_CREDENTIAL_KEY=$syncCredentialKey" in script
+    assert "VETMED_SYNC_TRANSPORT_ENABLED=false" in script
+
+
+def test_local_first_run_acceptance_compares_database_to_bundled_alembic_head():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "ScriptDirectory.from_config" in script
+    assert "get_current_head()" in script
+    assert "$migrationHead -cne $expectedMigrationHead" in script
+    assert "0020_sync_transport" not in script
+
+
+def test_first_run_script_is_single_complete_powershell_program_with_fernet_key_guard():
+    script = _first_run_script()
+    assert script.rstrip().endswith("Stop-Transcript | Out-Null")
+    assert script.count("function New-Secret") == 1
+    assert script.count("[READY] Vet med local server is installed and running.") == 1
+    assert "$syncCredentialKey -notmatch '^[A-Za-z0-9_-]{43}=$'" in script
+    assert "$decodedSyncCredentialKey.Length -ne 32" in script
+    assert not any(line.strip() == ") {" for line in script.splitlines())
+
+
+
+
+def test_windows2022_acceptance_preserves_image_postgres14_and_installs_pg17_isolated():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "$ImagePostgresServiceName = 'postgresql-x64-14'" in script
+    assert "PostgreSQL\\14" in script
+    assert "$imageService.Status -ne 'Stopped'" in script
+    assert "$imageServiceDetails.StartMode -ne 'Disabled'" in script
+    assert "VetMedPostgreSQL17-CI" in script
+    assert "Original image PostgreSQL 14 service, path and files remained untouched" in script
+    assert "winget uninstall" not in script
+
+
+def test_windows_release_separates_clean_install_from_existing_postgres17_protection():
+    repository_root = Path(__file__).resolve().parents[3]
+    workflow = (repository_root / ".github" / "workflows" / "windows-release.yml").read_text(encoding="utf-8")
+    assert "windows-existing-postgres-protection:" in workflow
+    assert "runs-on: windows-2025" in workflow
+    assert "test-postgres17-install-protection.ps1" in workflow
+    assert "windows-installer:" in workflow
+    assert "runs-on: windows-2022" in workflow
+    assert "assert-isolated-windows2022-runner.ps1" in workflow
+    assert "assert-isolated-windows2025-runner.ps1" in workflow
+    assert "download-postgres17-installer.ps1" in workflow
+    assert "run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment" in workflow
+    assert "run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment" in workflow
+    assert "-PostgresInstallerPath $env:VETMED_POSTGRES_INSTALLER_PATH" in workflow
+    assert "prepare-clean-windows-runner.ps1" not in workflow
+    assert "assert-clean-windows2022-runner.ps1" not in workflow
+
+
+def test_windows2025_baseline_guard_is_read_only_and_requires_image_postgres17_disabled():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "assert-isolated-windows2025-runner.ps1").read_text(encoding="utf-8")
+    assert "Windows Server 2025" in script
+    assert "postgresql-x64-17" in script
+    assert "StartMode -ne 'Disabled'" in script
+    assert "Status -ne 'Stopped'" in script
+    assert "VetMedPostgreSQL17-CI" in script
+    assert "winget uninstall" not in script
+    assert "Stop-Service" not in script
+    assert "Remove-Item" not in script
+
+
+def test_postgres17_install_safety_guard_is_bundled_and_blocks_existing_unmanaged_instances():
+    repository_root = Path(__file__).resolve().parents[3]
+    helper = (repository_root / "scripts" / "assert-postgres17-install-safe.ps1").read_text(encoding="utf-8")
+    first_run = _first_run_script()
+    bundle = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
+    test = (repository_root / "scripts" / "test-postgres17-install-protection.ps1").read_text(encoding="utf-8")
+    assert "'assert-postgres17-install-safe.ps1'" in bundle
+    assert "'download-postgres17-installer.ps1'" in bundle
+    assert "'download-postgres17-installer.ps1'" in bundle
+    assert "scripts\\assert-postgres17-install-safe.ps1" in first_run
+    assert "download-postgres17-installer.ps1" in first_run
+    assert "download-postgres17-installer.ps1" in bundle
+    assert "download-postgres17-installer.ps1" in first_run
+    assert "& $postgresSafetyCheck -ManagedServiceName $PostgresServiceName -PostgresInstallRoot $PostgresPrefix" in first_run
+    assert "Win32_Service" in helper
+    assert "HKLM:\\SOFTWARE\\PostgreSQL\\Installations" in helper
+    assert "HKLM:\\SOFTWARE\\WOW6432Node\\PostgreSQL\\Installations" in helper
+    assert "PostgreSQL\\17" in helper
+    assert "unmanaged PostgreSQL 17 installation" in helper
+    assert "installer because it may interpret this as an upgrade" in helper
+    assert "postgresql-x64-17" in test
+    assert "Get-RegistrySnapshot" in test
+    assert "winget" not in helper.lower()
+    assert "Stop-Service" not in helper
+    assert "Remove-Item" not in helper
+
+
+def test_windows2022_baseline_guard_is_read_only_and_preserves_image_postgres14():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "assert-isolated-windows2022-runner.ps1").read_text(encoding="utf-8")
+    assert "Windows Server 2022" in script
+    assert "postgresql-x64-14" in script
+    assert "PostgreSQL\\14" in script
+    assert "PostgreSQL\\17" in script
+    assert "StartMode -ne 'Disabled'" in script
+    assert "Status -ne 'Stopped'" in script
+    assert "assert-postgres17-install-safe.ps1" in script
+    assert "winget" not in script.lower()
+    assert "winget uninstall" not in script
+    assert "Stop-Service" not in script
+    assert "Remove-Item" not in script
+
+
+def test_pg17_downloader_uses_official_edb_checksum_and_authenticode_without_winget():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "download-postgres17-installer.ps1").read_text(encoding="utf-8")
+    assert "$installerVersion = '17.12-3'" in script
+    assert '$installerName = "postgresql-$installerVersion-windows-x64.exe"' in script
+    assert '$installerUrl = "https://get.enterprisedb.com/postgresql/$installerName"' in script
+    assert '$checksumUrl = "$installerUrl.sha256"' in script
+    assert "e738477a0391b4c1c65a15ab1fc192b500262dd12a8e8dbeb49676c5ff73544e" in script
+    assert "Get-FileHash" in script
+    assert "Get-AuthenticodeSignature" in script
+    assert "$signature.Status -ne 'Valid'" in script
+    assert "CN=EnterpriseDB Corporation" in script
+    assert "SetGitHubEnvironment" in script
+    assert "VETMED_POSTGRES_INSTALLER_PATH=" in script
+    assert "winget" not in script.lower()
+    assert "$DownloadDirectory = Join-Path $env:ProgramData 'VetMed\\downloads'" in script
+
+
+def test_first_run_uses_a_dedicated_postgres17_install_root_and_refuses_unmanaged_pg17_upgrade():
+    script = _first_run_script()
+    assert "PostgresInstallRoot = (Join-Path $env:ProgramFiles 'VetMedPostgreSQL17')" in script
+    assert "PostgresInstallerPath = ''" in script
+    assert "datadir=$PostgresDataDirectory" in script
+    assert "Start-Process -FilePath $PostgresInstallerPath" in script
+    assert "if ([string]::IsNullOrWhiteSpace($PostgresInstallerPath))" in script
+    assert "download-postgres17-installer.ps1" in script
+    assert "CN=EnterpriseDB Corporation" in script
+    assert "winget.exe install --id PostgreSQL.PostgreSQL.17" not in script
+    assert "assert-postgres17-install-safe.ps1" in script
+    assert "$postgresSafetyCheck -ManagedServiceName $PostgresServiceName -PostgresInstallRoot $PostgresPrefix" in script
+    assert "PostgreSQL\\17" in script

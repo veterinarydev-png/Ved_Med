@@ -6,7 +6,9 @@
 
 Vet med is built around a longitudinal medical record for every animal, linked to its owner. Client PCs connect to the API; only the server connects to PostgreSQL. Do not share a live SQLite file across PCs.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
+See [MASTER_REQUIREMENTS_AR.md](MASTER_REQUIREMENTS_AR.md) for the authoritative Arabic requirements, implementation status, acceptance gates, and implementation order.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, [`docs/AUTO_SETUP_AR.md`](docs/AUTO_SETUP_AR.md) for the current automatic Windows setup, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for clinic acceptance.
 
 > **Release status (28 November 2026):** `v0.4.20` remains the latest published Windows installer. Source candidate `0.4.21` includes merged PR #21 (package-unit conversions) and PR #22 (live administrator staff-activity feed), in addition to the previously merged invoice catalogue picker and medical attachment preview. PR #23 (primary administrator and first-login password policy) remains Draft and is not merged. Production acceptance is still pending; use dummy data until the clinic acceptance gates pass.
 
@@ -15,9 +17,9 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 ### Backend and data
 
 - FastAPI + SQLAlchemy + Alembic; PostgreSQL is mandatory in production mode. SQLite is development/test only.
-- Thirty-six application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records/observations, hospitalization, follow-ups, attachments/photos, clinic identity, invoices/items/payments, expenses, the EGP cashbook, inventory items/receipts/batches/adjustments, supplier returns/lines/credit settlements, stock movements/dispenses and audit events.
-- Authentication is username + password only. There is no public self-registration, phone/email sign-in, phone OTP or Google sign-in. The first administrator is bootstrapped on loopback with a one-time token; the administrator provisions all staff accounts.
-- Initial administrator bootstrap restricted to loopback and protected by a one-time token.
+- Thirty-seven application relational tables covering users, permissions, sessions, owners, pets, visits, vitals, diagnoses, prescriptions, vaccinations, diagnostic tests, procedures, anesthesia records/observations, hospitalization, follow-ups, attachments/photos, clinic identity, invoices/items/payments, expenses, the EGP cashbook, inventory items/receipts/batches/adjustments, supplier returns/lines/credit settlements, stock movements/dispenses and audit events.
+- Authentication is username + password only. There is no public self-registration, phone/email sign-in, phone OTP or Google sign-in. The local Desktop app detects an empty clinic database and offers the initial-manager setup automatically; a database guard permits that bootstrap only once. Cloud bootstrap still requires a server-side one-time secret in production. The primary administrator provisions all staff accounts.
+- Local tokenless bootstrap is restricted to loopback requests from the trusted Tauri application origin; remote Cloud bootstrap is permitted only in production with a server-side one-time secret.
 - Argon2id password hashing, hashed opaque bearer sessions, session expiry/logout/revocation, login throttling and admin password reset.
 - Per-user `module.action` permissions checked on the API. Finance is a separate protected module. Medical report fields are omitted unless the matching view permission is present.
 - Owner/pet create, search, view, update and archive routes. Owner, pet and staff profile photos support permission-checked upload, download and deletion. Photo upload validates decoded image bytes, enforces size/dimension limits, re-encodes to strip unnecessary metadata, stores SHA-256, and supports audited replacement/deletion.
@@ -28,6 +30,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Inventory tracks medications, vaccines, consumables and equipment by SKU and unit, with batch-level quantity, supplier, cost, lot and expiry. Stock receipts, FEFO issues, adjustments, physical stocktake reconciliation and supplier returns create auditable quantity movements. Versioned package-to-base-unit conversions are merged: receipt conversions are calculated server-side, historical batch snapshots remain immutable, and base-unit costs retain 8-decimal precision. Items can be edited or deactivated while historical batch units/categories are protected. Supplier credit notes support partial/full collection; each actual instalment posts to the same EGP cashbook, with remaining-credit and overcollection controls. Medication prescriptions and vaccine administrations can optionally dispense from stock; paid purchases post to the existing expense/cashbook ledger.
 - Append-only audit events with hash chaining and application/DB protection against ordinary edits/deletes. PR #22 adds an administrator-only live staff-activity feed over SSE, incremental cursor retrieval, reconnect handling and a fallback audit event for otherwise-untracked authenticated API requests.
 - Private clinic CA / HTTPS certificate generator, LocalSubnet firewall helper, database-backed readiness probe (`/health/ready`) and Windows Task Scheduler scripts for automatic API startup/restart.
+- Windows installer candidate includes a bundled API/migrations payload. Selecting the main clinic PC runs the first-run setup for PostgreSQL 17, Python 3.12, local database credentials, HTTPS certificate, restricted firewall rule and the API startup task; the local manager registration screen then appears. Employee PCs install the Desktop client only and still require a trusted clinic CA certificate and the clinic API address.
 - Encrypted backup using chunked AES-256-GCM streaming (VMBK02), Scrypt key derivation, SHA-256 manifests, path-safe extraction, verification, PostgreSQL dump/restore support and rollback preparation for failed restores. Older VMBK01 backups remain readable within a size cap. Local file writes coordinate with PostgreSQL backup locking. Version 0.4.17 adds in-app backup listing, encrypted backup creation and integrity verification against an explicit server-configured destination; destructive restore remains an offline operator procedure.
 
 ### Desktop UI
@@ -50,7 +53,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
 - PR #21 package-unit conversions are merged into source candidate `0.4.21`, but are not included in the published `v0.4.20` installer.
 - Automatic stock deduction from invoice drafts is a separate phase. Selecting a catalogue item only pre-fills the draft; it must not change inventory until an explicit, atomic and idempotent posting workflow is implemented.
-- Cloud sync and local-to-cloud failover are not implemented. No completed Supabase or Cloudflare R2 integration is present. Encrypted local backup/restore exists; cloud backup, sync, recovery and failover require their own design and acceptance.
+- Cloud foundation is in progress on `feat/cloud-storage-and-bootstrap` and is not merged or validated: the Supabase schema and private buckets are provisioned; the branch adds a Supabase Storage adapter, private-bucket configuration checks, guarded Cloud bootstrap and schema-adoption validation. No Render API service is deployed and no end-to-end Storage test has passed. Cloud backup is deliberately disabled until database and private objects can be backed up/restored together. Record sync, conflict resolution, recovery and Local↔Cloud failover are not implemented.
 - Google sign-in and phone OTP are intentionally excluded; account access remains username/password provisioned by the clinic administrator. Owner/clinic phone and email fields remain contact information only.
 - Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
 - PR #23 is still Draft: primary-administrator protections and temporary-password enforcement have not been merged. Fixed the nullable-user and logout screen state, hardened migration 0013 for new and existing databases, and added migration regression tests. Latest exact-head run #179 failed before runner allocation (`runner_id=0`, no steps/logs); the reason must be checked in GitHub Actions job Annotations.
@@ -124,7 +127,9 @@ Or after preparing `.venv`, run `scripts/run-tests.ps1`.
 4. Use **إعداد المدير لأول مرة** and the token printed by the API or stored at `apps/server/data/bootstrap.token`. The token can be viewed from the server PC with `scripts/show-bootstrap-token.ps1`.
 5. This mode is only for development. Do not share the SQLite database with other PCs or use it for live clinic records.
 
-## Prepare the local PostgreSQL server
+## Prepare the local PostgreSQL server (advanced/manual fallback)
+
+For the normal clinic deployment, use the Windows EXE and follow [`docs/AUTO_SETUP_AR.md`](docs/AUTO_SETUP_AR.md). The steps below are a developer/repair path, not required for the end user.
 
 1. Copy `.env.example` to `apps/server/.env`.
 2. Replace `POSTGRES_PASSWORD` with a long random secret and put the same password into `VETMED_DATABASE_URL`. Do not commit or send this file.

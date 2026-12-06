@@ -1,5 +1,6 @@
 # Runtime dependencies only. Keep test/development packages out of the clinic server.
-fastapi>=0.115,<1
+# FastAPI 0.142+ exposes the telemetry configuration used by app.main.
+fastapi>=0.142.0,<1
 uvicorn[standard]>=0.30,<1
 SQLAlchemy>=2.0,<3
 psycopg[binary]>=3.2,<4
@@ -10,3 +11,4 @@ python-multipart>=0.0.9,<1
 cryptography>=43,<47
 Pillow>=11,<13
 tzdata>=2025.2
+boto3>=1.35,<2

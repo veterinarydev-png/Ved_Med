@@ -24,6 +24,7 @@ from app.backup_tool import create_backup, decrypt_backup, restore_backup
 from app.database import SessionLocal, engine
 from app.models import (AuditEvent, Attachment, CashbookEntry, InventoryAdjustment, InventoryBatch, InventoryItem, InventoryReceipt, InventoryUnitConversion, Owner, Pet, SupplierCreditSettlement, SupplierReturn, SupplierReturnLine, User, Visit)
 from app.security import hash_password
+from app.schema_guard import get_database_migration_heads, get_expected_migration_heads
 
 
 PASSPHRASE = "VetMed-PostgreSQL-CI-Backup-Restore-2026"
@@ -57,8 +58,12 @@ def main() -> None:
     with engine.connect() as connection:
         server_version = int(connection.execute(text("SHOW server_version_num")).scalar_one())
         require(170000 <= server_version < 180000, f"Expected PostgreSQL 17, got {server_version}.")
-        revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-        require(revision == "0013_primary_admin_policy", f"Unexpected Alembic revision before backup: {revision!r}")
+        expected_heads = get_expected_migration_heads(SERVER_SOURCE)
+        current_heads = get_database_migration_heads(connection)
+        require(
+            current_heads == expected_heads,
+            f"Unexpected Alembic heads before backup: expected {sorted(expected_heads)}, received {sorted(current_heads)}",
+        )
 
     dump_major = command_version("pg_dump")
     restore_major = command_version("pg_restore")
@@ -362,7 +367,10 @@ def main() -> None:
             missing_late_settlement = db.get(SupplierCreditSettlement, late_settlement_id)
             missing_late_cashbook = db.get(CashbookEntry, late_cashbook_id)
 
-            require(revision == "0013_primary_admin_policy", f"Restore changed Alembic revision: {revision!r}.")
+            require(
+                {revision} == expected_heads,
+                f"Restore changed Alembic revision: received {revision!r}, expected {sorted(expected_heads)}.",
+            )
             require(restored_owner is not None and restored_owner.id == owner_id, "Original owner row was not restored.")
             require(restored_owner.full_name == original_owner_name, "Owner field did not return to its backup value.")
             require(restored_pet is not None and restored_pet.id == pet_id, "Original patient row was not restored.")

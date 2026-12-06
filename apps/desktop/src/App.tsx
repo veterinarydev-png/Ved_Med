@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { api, clearToken, getToken, setToken } from './api';
+import { api, clearToken, getApiBase, getToken, setApiBase, setToken } from './api';
 import type { ClinicProfile, MedicalAttachment, Owner, Pet, User, Visit, PetMedicalReport } from './types';
 import UsersPage from './UsersPage';
 import FinancePage from './FinancePage';
 import InventoryPage from './InventoryPage';
 import BackupPage from './BackupPage';
+import SyncPage from './SyncPage';
 import ClinicalEntryPanel from './ClinicalEntryPanel';
 import ClinicalRecordsPanel from './ClinicalRecordsPanel';
 import ClinicSettingsPage from './ClinicSettingsPage';
 import PatientTimeline from './PatientTimeline';
 
-type Section = 'overview' | 'owners' | 'cases' | 'audit' | 'users' | 'finance' | 'inventory' | 'backups' | 'settings';
+type Section = 'overview' | 'owners' | 'cases' | 'audit' | 'users' | 'finance' | 'inventory' | 'sync' | 'backups' | 'settings';
+
+// Local V1 ships with sync administration hidden. Set the Vite flag to 'true'
+// only in a future Hybrid build after its acceptance gates have passed.
+const syncUiEnabled = import.meta.env.VITE_VETMED_ENABLE_SYNC_UI === 'true';
 
 function ErrorNotice({ children }: {children: ReactNode}) {
   return <div className="notice error" role="alert">{children}</div>;
@@ -26,6 +31,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [permissionsReady, setPermissionsReady] = useState(false);
   const [serverOnline, setServerOnline] = useState(false);
+  const [serverStorageBackend, setServerStorageBackend] = useState<'local' | 'supabase' | 's3' | 'disabled' | null>(null);
   const [error, setError] = useState('');
   const [owners, setOwners] = useState<Owner[]>([]);
   const [ownersLoading, setOwnersLoading] = useState(false);
@@ -58,6 +64,10 @@ export default function App() {
   const [showVisitForm, setShowVisitForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showBootstrap, setShowBootstrap] = useState(false);
+  const [bootstrapTokenRequired, setBootstrapTokenRequired] = useState(true);
+  const [showConnectionSettings, setShowConnectionSettings] = useState(false);
+  const [apiAddress, setApiAddress] = useState(() => getApiBase());
+  const [connectionError, setConnectionError] = useState('');
   const [showPasswordChange, setShowPasswordChange] = useState(false);
   const [ownerPhotoUrl, setOwnerPhotoUrl] = useState<string | null>(null);
   const [ownerPhotoRefresh, setOwnerPhotoRefresh] = useState(0);
@@ -65,6 +75,17 @@ export default function App() {
   const [selectedPetPhotoAvailable, setSelectedPetPhotoAvailable] = useState(false);
 
   useEffect(() => { api.publicClinic().then(value => setClinicProfile(current => ({...current, ...value}))).catch(() => undefined); }, []);
+  useEffect(() => {
+    let active = true;
+    api.bootstrapStatus().then(status => {
+      if (!active || !status.setup_required) return;
+      if (status.local_setup_allowed || status.remote_setup_allowed) {
+        setBootstrapTokenRequired(status.token_required);
+        setShowBootstrap(true);
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   useEffect(() => { if (!user) return; api.clinic().then(setClinicProfile).catch(() => undefined); }, [user?.id]);
 
   useEffect(() => {
@@ -136,11 +157,21 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!user) { setServerOnline(false); return; }
+    if (!user) { setServerOnline(false); setServerStorageBackend(null); return; }
     let active = true;
     const check = () => api.health()
-      .then(() => { if (active) setServerOnline(true); })
-      .catch(() => { if (active) setServerOnline(false); });
+      .then(result => {
+        if (active) {
+          setServerOnline(true);
+          setServerStorageBackend(result.storage_backend);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setServerOnline(false);
+          setServerStorageBackend(null);
+        }
+      });
     void check();
     const timer = window.setInterval(() => { void check(); }, 15000);
     return () => { active = false; window.clearInterval(timer); };
@@ -248,7 +279,10 @@ export default function App() {
     const username = String(data.get('username'));
     const password = String(data.get('password'));
     try {
-      await api.bootstrap({ token: String(data.get('token')), username, full_name: String(data.get('full_name')), password });
+      await api.bootstrap({
+        ...(bootstrapTokenRequired ? {token: String(data.get('token') || '')} : {}),
+        username, full_name: String(data.get('full_name')), password,
+      });
       const result = await api.login(username, password);
       setToken(result.access_token); setUser(result.user); setShowBootstrap(false);
     } catch (e) { setError((e as Error).message); }
@@ -263,6 +297,17 @@ export default function App() {
       setToken(result.access_token); setUser(result.user);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
+  }
+
+  function saveApiAddress(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setConnectionError('');
+    try {
+      setApiBase(apiAddress);
+      window.location.reload();
+    } catch (e) {
+      setConnectionError((e as Error).message || 'تعذر حفظ عنوان الخادم.');
+    }
   }
 
   async function submitPasswordChange(event: FormEvent<HTMLFormElement>) {
@@ -550,19 +595,31 @@ export default function App() {
     <div className="brand-mark">VM</div><p className="eyebrow">VETERINARY PRACTICE MANAGEMENT</p>
     <h1>Vet med</h1><p className="muted">سجل طبي متكامل لإدارة العيادة البيطرية</p>
     {error && <ErrorNotice>{error}</ErrorNotice>}
+    {!showBootstrap && <div className="connection-settings">
+      <button type="button" className="text-button" aria-expanded={showConnectionSettings} onClick={() => {setShowConnectionSettings(v => !v);setConnectionError('');}}>
+        {showConnectionSettings ? 'إخفاء إعدادات الاتصال' : 'إعداد عنوان الخادم'}
+      </button>
+      {showConnectionSettings && <form onSubmit={saveApiAddress} className="form-stack connection-form">
+        <label>عنوان خادم Vet med
+          <input type="url" required value={apiAddress} onChange={e => setApiAddress(e.target.value)} placeholder="https://your-vetmed-server.example"/>
+        </label>
+        <small className="muted">محليًا على نفس الجهاز: http://127.0.0.1:8765. خادم الشبكة أو السحابة يجب أن يستخدم HTTPS. تغيير العنوان يعيد فتح التطبيق على الخادم الجديد.</small>
+        {connectionError && <ErrorNotice>{connectionError}</ErrorNotice>}
+        <button type="submit" className="secondary full">حفظ عنوان الخادم</button>
+      </form>}
+    </div>}
     {!showBootstrap ? <form onSubmit={submitLogin} className="form-stack">
       <label>اسم المستخدم<input name="username" required autoComplete="username" placeholder="username" /></label>
       <label>كلمة المرور<input name="password" type="password" required autoComplete="current-password" placeholder="••••••••••••" /></label>
       <button className="primary full" disabled={busy}>{busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button>
     </form> : <form onSubmit={submitBootstrap} className="form-stack">
-      <label>رمز الإعداد الأولي<input name="token" required autoComplete="off"/></label>
+      {bootstrapTokenRequired && <label>رمز الإعداد الأولي<input name="token" required autoComplete="off"/></label>}
       <label>الاسم الكامل<input name="full_name" required minLength={2}/></label>
       <label>اسم المدير<input name="username" required minLength={3}/></label>
       <label>كلمة مرور قوية<input name="password" type="password" required minLength={12}/></label>
       <button className="primary full" disabled={busy}>{busy ? 'جارٍ الإنشاء…' : 'إنشاء المدير الأول'}</button>
     </form>}
-    <button type="button" className="text-button bootstrap-toggle" onClick={() => {setShowBootstrap(v=>!v);setError('');}}>{showBootstrap ? 'العودة لتسجيل الدخول' : 'إعداد المدير لأول مرة'}</button>
-    <small className="muted">الإعداد الأولي يجب أن يتم من جهاز الخادم نفسه باستخدام رمز bootstrap المحلي.</small>
+    {showBootstrap && <small className="muted">{bootstrapTokenRequired ? 'أدخل رمز التهيئة الذي أعدّه مسؤول الخادم السحابي.' : 'هذه خطوة إنشاء المدير الرئيسي الوحيدة لهذه العيادة.'}</small>}
   </section></main>;
 
   return <div className="app-shell">
@@ -577,6 +634,7 @@ export default function App() {
         {can('users.view') && <button type="button" className={section === 'users' ? 'nav active' : 'nav'} onClick={() => navigate('users')}><span>♙</span> المستخدمون والصلاحيات</button>}
         {can('finance.view') && <button type="button" className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => navigate('finance')}><span>💰</span> المالية</button>}
         {can('inventory.view') && <button type="button" className={section === 'inventory' ? 'nav active' : 'nav'} onClick={() => navigate('inventory')}><span>💊</span> المخزون والأدوية</button>}
+        {syncUiEnabled && can('sync.view') && <button type="button" className={section === 'sync' ? 'nav active' : 'nav'} onClick={() => navigate('sync')}><span>⇄</span> المزامنة والأجهزة</button>}
         {can('backups.view') && <button type="button" className={section === 'backups' ? 'nav active' : 'nav'} onClick={() => navigate('backups')}><span>▣</span> النسخ الاحتياطي</button>}
         {can('clinic.manage') && <button type="button" className={section === 'settings' ? 'nav active' : 'nav'} onClick={() => navigate('settings')}><span>⚙</span> إعدادات العيادة</button>}
       </nav>
@@ -584,13 +642,13 @@ export default function App() {
     </aside>
     {mobileNavOpen && <button type="button" className="mobile-nav-backdrop" aria-label="إغلاق القائمة" onClick={() => setMobileNavOpen(false)} />}
     <main className="main-area">
-      <header className="topbar"><button type="button" className="mobile-menu-toggle" aria-label={mobileNavOpen ? "إغلاق القائمة" : "فتح القائمة"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}><span aria-hidden="true">{mobileNavOpen ? '×' : '☰'}</span></button><div><span className="crumb">Vet med / </span><b>{section === 'overview' ? 'نظرة عامة' : section === 'owners' ? 'أصحاب الحيوانات' : section === 'cases' ? 'الملفات الطبية' : section === 'audit' ? 'سجل التدقيق' : section === 'users' ? 'المستخدمون والصلاحيات' : section === 'inventory' ? 'المخزون والأدوية' : section === 'backups' ? 'النسخ الاحتياطي والاستعادة' : section === 'settings' ? 'إعدادات العيادة' : 'المالية'}</b></div><div className="top-meta"><span className={serverOnline ? "status-dot" : "status-dot offline"}></span> {serverOnline ? "متصل بالخادم المحلي" : "الخادم المحلي غير متصل"} <span className="top-divider"></span><span>{new Date().toLocaleDateString('ar-EG')}</span></div></header>
+      <header className="topbar"><button type="button" className="mobile-menu-toggle" aria-label={mobileNavOpen ? "إغلاق القائمة" : "فتح القائمة"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}><span aria-hidden="true">{mobileNavOpen ? '×' : '☰'}</span></button><div><span className="crumb">Vet med / </span><b>{section === 'overview' ? 'نظرة عامة' : section === 'owners' ? 'أصحاب الحيوانات' : section === 'cases' ? 'الملفات الطبية' : section === 'audit' ? 'سجل التدقيق' : section === 'users' ? 'المستخدمون والصلاحيات' : section === 'inventory' ? 'المخزون والأدوية' : section === 'sync' ? 'المزامنة والأجهزة' : section === 'backups' ? 'النسخ الاحتياطي والاستعادة' : section === 'settings' ? 'إعدادات العيادة' : 'المالية'}</b></div><div className="top-meta"><span className={serverOnline ? "status-dot" : "status-dot offline"}></span> {serverOnline ? (serverStorageBackend === 'supabase' ? "API متصل · أرشيف Supabase" : serverStorageBackend === 's3' ? "API متصل · أرشيف S3/R2" : serverStorageBackend === 'disabled' ? "API متصل · النسخ معطلة" : "API متصل · أرشيف محلي") : "الخادم غير متصل"} <span className="top-divider"></span><span>{new Date().toLocaleDateString('ar-EG')}</span></div></header>
       <div className="content">
         {error && <ErrorNotice>{error}</ErrorNotice>}
         <div className="page-transition" key={section}>
         {section === 'overview' && <>
           <div className="page-heading"><div><p className="eyebrow">CLINIC OVERVIEW</p><h1>مرحبًا، {user.full_name.split(' ')[0]}</h1><p className="muted">ملخص سريع لحركة العيادة والملفات المسجلة.</p></div>{can('owners.create') && <button type="button" className="primary" onClick={() => {navigate('owners'); setShowOwnerForm(true);}}>＋ إضافة مالك جديد</button>}</div>
-          <div className="stats-grid"><div className="stat-card"><span>إجمالي المالكين الظاهرين</span><strong>{owners.length}</strong><small>حسب صلاحيات حسابك</small></div><div className="stat-card"><span>حالة النظام</span><strong className={serverOnline ? "online-text" : "offline-text"}>{serverOnline ? "متصل" : "غير متصل"}</strong><small>{serverOnline ? "API المحلي يستجيب" : "تعذر الوصول إلى API"}</small></div><div className="stat-card"><span>نوع التشغيل</span><strong>LAN</strong><small>لا يحتاج إنترنت للتشغيل المحلي</small></div></div>
+          <div className="stats-grid"><div className="stat-card"><span>إجمالي المالكين الظاهرين</span><strong>{owners.length}</strong><small>حسب صلاحيات حسابك</small></div><div className="stat-card"><span>حالة النظام</span><strong className={serverOnline ? "online-text" : "offline-text"}>{serverOnline ? "متصل" : "غير متصل"}</strong><small>{serverOnline ? (serverStorageBackend === 'supabase' ? "API السحابي يستجيب" : "API المحلي يستجيب") : "تعذر الوصول إلى API"}</small></div><div className="stat-card"><span>وجهة النسخ الاحتياطي</span><strong>{serverOnline ? (serverStorageBackend === 'supabase' ? "Supabase" : serverStorageBackend === 's3' ? "S3 / R2" : serverStorageBackend === 'disabled' ? "معطّلة" : "محلية") : "—"}</strong><small>نوع مخزن النسخ الذي يبلّغ عنه API، وليس وضع تشغيل Local / Cloud / Hybrid.</small></div></div>
           {can('owners.view') ? <section className="panel"><div className="panel-heading"><div><h2>أحدث ملفات المالكين</h2><p className="muted">انتقل إلى ملف المالك لعرض الحيوانات المرتبطة به.</p></div><div className="heading-actions"><button type="button" className="secondary" onClick={() => void refreshOwners()} disabled={ownersLoading}>{ownersLoading ? 'جارٍ التحديث…' : 'تحديث ↻'}</button><button type="button" className="text-button" onClick={() => navigate('owners')}>عرض الكل ←</button></div></div>{ownersLoading ? <div className="timeline-loading"><span className="loading-spinner"/> جاري تحميل المالكين…</div> : <OwnerTable owners={owners.slice(0,6)} onOpen={openOwner}/>}</section> : <section className="panel"><p className="muted">لا يملك حسابك صلاحية عرض ملفات المالكين. اطلب من المدير منح owners.view عند الحاجة.</p></section>}
         </>}
         {section === 'owners' && <>
@@ -629,8 +687,9 @@ export default function App() {
           </> : <EmptyState label="اختر حيوانًا من القائمة لعرض تاريخه الطبي."/>}</section></div>}
         </>}
         {section === 'users' && <><div className="page-heading"><div><p className="eyebrow">TEAM & PERMISSIONS</p><h1>المستخدمون والصلاحيات</h1><p className="muted">تحكم في كل صلاحية بصورة مستقلة لكل مستخدم.</p></div></div><UsersPage isAdmin={user.is_admin} isPrimaryAdmin={user.is_primary_admin} canViewPermissions={user.is_admin || permissions.includes('permissions.view')}/></>}
-        {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} canViewInventory={can('inventory.view')} clinicProfile={clinicProfile}/></>}
+        {section === 'finance' && <><div className="page-heading"><div><p className="eyebrow">FINANCIAL CONTROL</p><h1>المالية</h1><p className="muted">الفواتير والمدفوعات والمصروفات ودفتر حركة الخزينة.</p></div></div><FinancePage canCreate={can('finance.create')} canPay={can('finance.create')} canRefund={can('finance.manage')} canPrint={can('finance.print')} canCreateExpense={can('expenses.create')} canSetOpeningBalance={can('finance.manage')} canViewInventory={can('inventory.view') && can('inventory.create')} canManageInventory={can('inventory.manage')} clinicProfile={clinicProfile}/></>}
         {section === 'inventory' && <InventoryPage canCreate={can('inventory.create')} canManage={can('inventory.manage')} canPay={can('finance.create')} canViewFinance={can('finance.view')}/>}
+        {section === 'sync' && syncUiEnabled && <SyncPage canManage={can('sync.manage')}/>}
         {section === 'backups' && <BackupPage canCreate={can('backups.create')} canVerify={can('backups.verify')}/>}
         {section === 'settings' && <><div className="page-heading"><div><p className="eyebrow">CLINIC CONFIGURATION</p><h1>إعدادات العيادة</h1><p className="muted">بيانات الهوية التي تظهر في التقارير والإيصالات.</p></div></div><ClinicSettingsPage onSaved={setClinicProfile}/></>}
         {section === 'audit' && <>
