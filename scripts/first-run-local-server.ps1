@@ -652,10 +652,59 @@ try {
     $joinPackage = Join-Path $joinDirectory 'VetMed-Clinic-Join.zip'
     Compress-Archive -Path (Join-Path $joinWork '*') -DestinationPath $joinPackage -Force
     if (!(Test-Path $joinPackage -PathType Leaf)) { throw 'Could not create the employee PC join package.' }
-    & icacls.exe $joinDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Could not set safe read-only permissions on the public clinic join directory (icacls exit $LASTEXITCODE)." }
-    & icacls.exe $joinPackage /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Could not set explicit read permissions on the clinic join ZIP (icacls exit $LASTEXITCODE)." }
+    # Grant the current elevated installer identity explicitly as well as the
+    # machine administrators and standard Users groups. Do not rely on group
+    # membership/UAC token expansion when operating under a service runner.
+    $setupIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $setupUserSid = $setupIdentity.User.Value
+    }
+    finally {
+        $setupIdentity.Dispose()
+    }
+    $systemAce = '*S-1-5-18:(OI)(CI)F'
+    $administratorsAce = '*S-1-5-32-544:(OI)(CI)F'
+    $usersDirectoryAce = '*S-1-5-32-545:(OI)(CI)RX'
+    $currentUserDirectoryAce = "*$($setupUserSid):(OI)(CI)F"
+    $directoryAclOutput = @(& icacls.exe $joinDirectory /inheritance:r /grant:r $systemAce $administratorsAce $usersDirectoryAce $currentUserDirectoryAce 2>&1)
+    $directoryAclExitCode = $LASTEXITCODE
+    if ($directoryAclExitCode -ne 0) {
+        throw "Could not set clinic join directory permissions (icacls exit $directoryAclExitCode): $($directoryAclOutput -join ' ')"
+    }
+
+    $systemFileAce = '*S-1-5-18:F'
+    $administratorsFileAce = '*S-1-5-32-544:F'
+    $usersFileAce = '*S-1-5-32-545:R'
+    $currentUserFileAce = "*$($setupUserSid):F"
+    $fileAclOutput = @(& icacls.exe $joinPackage /inheritance:r /grant:r $systemFileAce $administratorsFileAce $usersFileAce $currentUserFileAce 2>&1)
+    $fileAclExitCode = $LASTEXITCODE
+    if ($fileAclExitCode -ne 0) {
+        throw "Could not set explicit clinic join ZIP permissions (icacls exit $fileAclExitCode): $($fileAclOutput -join ' ')"
+    }
+
+    # Verify that the exact process identity can open the completed ZIP before
+    # calculating its checksum or presenting it to the clinic operator.
+    $joinPackageReadProbe = $null
+    try {
+        $joinPackageReadProbe = [IO.File]::Open(
+            $joinPackage,
+            [IO.FileMode]::Open,
+            [IO.FileAccess]::Read,
+            [IO.FileShare]::Read
+        )
+        if ($joinPackageReadProbe.Length -le 0) {
+            throw 'The clinic join ZIP is empty.'
+        }
+    }
+    catch {
+        $packageAcl = (Get-Acl -LiteralPath $joinPackage -ErrorAction SilentlyContinue | Format-List Owner,AccessToString | Out-String).Trim()
+        $directoryAcl = (Get-Acl -LiteralPath $joinDirectory -ErrorAction SilentlyContinue | Format-List Owner,AccessToString | Out-String).Trim()
+        throw "The current installer identity '$setupUserSid' cannot read the completed clinic join ZIP '$joinPackage'. File ACL: $packageAcl Directory ACL: $directoryAcl Original error: $($_.Exception.ToString())"
+    }
+    finally {
+        if ($joinPackageReadProbe) { $joinPackageReadProbe.Dispose() }
+    }
+
     $joinPackageHash = (Get-FileHash -LiteralPath $joinPackage -Algorithm SHA256).Hash
     $caHash = (Get-FileHash -LiteralPath $rootDerCertificate -Algorithm SHA256).Hash.ToUpperInvariant()
     $caPin = $caHash.Substring($caHash.Length - 16)
