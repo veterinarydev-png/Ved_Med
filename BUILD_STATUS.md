@@ -3,7 +3,7 @@
 **Source candidate:** `0.4.21`  
 **Latest published Windows installer:** `v0.4.20`  
 **Snapshot:** 6 December 2026  
-**Local V1 CI:** Backend/DB/backup/installer smoke gates pass on PR #26; first-run Windows acceptance exposed a LocalMachine certificate-store permission denial. The exact-head fix now imports the verified CA into the current user's Root store on both host and employee PCs; CI rerun is required before merge.  
+**Local V1 CI:** Backend/DB/backup/installer smoke gates pass on PR #26; first-run Windows acceptance still fails during CA trust installation (`Access is denied`). This revision centralizes trust installation in a shared PowerShell module using .NET `X509Store`, writes only to `LocalMachine\\Root`, verifies the exact thumbprint and DER bytes after installation, and records identity/elevation/HRESULT diagnostics on failure. The fix remains unverified until the exact-head Windows workflow passes.  
 **Repository:** `veterinarydev-png/Ved_Med`
 
 ## Current Git state
