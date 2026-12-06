@@ -85,23 +85,30 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
 
 def test_local_setup_imports_and_verifies_clinic_ca_in_current_user_root_store():
     script = _first_run_script()
-    assert "X509Store]::new(" in script
-    assert "StoreName]::Root" in script
-    assert "StoreLocation]::CurrentUser" in script
-    assert "X509FindType]::FindByThumbprint" in script
+    assert "X509Certificate2]::new($rootDerCertificate)" in script
     assert "The generated clinic root certificate is not marked as a CA certificate." in script
-    assert "Windows did not retain the clinic root certificate after the import operation." in script
+    assert "function Invoke-CertUtil" in script
+    assert "function Install-VerifiedCurrentUserRootCertificate" in script
+    assert "'-user -store Root '" in script
+    assert "'-user -f -addstore Root '" in script
+    assert "$verifiedNormalized.Contains($normalizedThumbprint)" in script
+    assert "RedirectStandardOutput = $true" in script
+    assert "RedirectStandardError = $true" in script
     assert "Could not trust the local Vet med HTTPS certificate in CurrentUser\\\\Root:" in script
     assert "certutil.exe -addstore" not in script
 
 
 def test_join_client_imports_the_confirmed_clinic_ca_into_current_user_root_store():
     script = _join_clinic_script()
-    assert "StoreLocation]::CurrentUser" in script
-    assert "StoreName]::Root" in script
-    assert "X509FindType]::FindByThumbprint" in script
+    assert "X509Certificate2]::new($CaFile)" in script
     assert "The clinic certificate verification code did not match" in script
-    assert "Windows did not retain the verified clinic CA in the current-user Root store." in script
+    assert "function Invoke-CertUtil" in script
+    assert "function Install-VerifiedCurrentUserRootCertificate" in script
+    assert "'-user -store Root '" in script
+    assert "'-user -f -addstore Root '" in script
+    assert "$verifiedNormalized.Contains($normalizedThumbprint)" in script
+    assert "RedirectStandardOutput = $true" in script
+    assert "RedirectStandardError = $true" in script
     assert "certutil.exe -addstore" not in script
 
 
