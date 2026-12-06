@@ -573,7 +573,10 @@ $serverCertificate = Join-Path $certDirectory 'vetmed-server.crt.pem'
 $serverKey = Join-Path $certDirectory 'vetmed-server.key.pem'
 $rootCertificate = Join-Path $certDirectory 'vetmed-root-ca.crt.pem'
 $rootKey = Join-Path $certDirectory 'vetmed-root-ca.key.pem'
-$rootDerCertificate = Join-Path $certDirectory 'vetmed-root-ca.cer'
+# Keep the public DER trust anchor outside the locked-down private-key directory.
+# The certs directory intentionally grants access only to SYSTEM and Administrators;
+# a temporary public-only file inherits the elevated setup user's readable ACL.
+$rootDerCertificate = Join-Path $env:TEMP ("VetMed-Clinic-Root-" + [guid]::NewGuid().ToString('N') + '.cer')
 $certificateFiles = @($serverCertificate, $serverKey, $rootCertificate, $rootKey)
 $certificatePresent = @($certificateFiles | ForEach-Object { Test-Path -LiteralPath $_ -PathType Leaf })
 if ($certificatePresent -notcontains $true) {
@@ -663,6 +666,7 @@ try {
 }
 finally {
     Remove-Item -LiteralPath $joinWork -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $rootDerCertificate -Force -ErrorAction SilentlyContinue
 }
 
 $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
