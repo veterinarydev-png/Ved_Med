@@ -86,9 +86,52 @@ try {
         throw 'The clinic certificate verification code did not match. No certificate or network settings were changed.'
     }
 
-    Write-Host '[Vet med] Installing the verified clinic CA certificate...' -ForegroundColor Cyan
-    & certutil.exe -addstore -f Root $CaFile
-    if ($LASTEXITCODE -ne 0) { throw 'Windows could not install the verified clinic root certificate.' }
+    Write-Host '[Vet med] Trusting the verified clinic CA for this Windows user...' -ForegroundColor Cyan
+    $caCertificate = $null
+    $rootStore = $null
+    $rootStoreOpened = $false
+    try {
+        $caCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CaFile)
+        $basicConstraints = $caCertificate.Extensions |
+            Where-Object { $_.Oid.Value -eq '2.5.29.19' } |
+            Select-Object -First 1
+        if (!$basicConstraints -or
+            -not ([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]$basicConstraints).CertificateAuthority) {
+            throw 'The verified clinic certificate is not marked as a CA certificate.'
+        }
+
+        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+        )
+        $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        $rootStoreOpened = $true
+        $trustedCertificates = $rootStore.Certificates.Find(
+            [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+            $caCertificate.Thumbprint,
+            $false
+        )
+        if ($trustedCertificates.Count -eq 0) {
+            $rootStore.Add($caCertificate)
+            $trustedCertificates = $rootStore.Certificates.Find(
+                [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                $caCertificate.Thumbprint,
+                $false
+            )
+        }
+        if ($trustedCertificates.Count -eq 0) {
+            throw 'Windows did not retain the verified clinic CA in the current-user Root store.'
+        }
+        Write-Host "[PASS] Clinic CA is trusted for the current Windows user (thumbprint $($caCertificate.Thumbprint))." -ForegroundColor Green
+    }
+    catch {
+        $trustError = $_.Exception.GetBaseException().Message
+        throw "Windows could not trust the verified clinic root certificate in CurrentUser\\Root: $trustError"
+    }
+    finally {
+        if ($rootStoreOpened -and $rootStore) { $rootStore.Close() }
+        if ($caCertificate) { $caCertificate.Dispose() }
+    }
 
     $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
     $HostsText = if (Test-Path $HostsFile) { Get-Content -LiteralPath $HostsFile -Raw } else { '' }

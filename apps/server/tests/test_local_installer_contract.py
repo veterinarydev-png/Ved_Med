@@ -83,15 +83,25 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
     assert "avoid silently replacing the clinic CA" in script
 
 
-def test_local_setup_imports_and_verifies_clinic_ca_in_machine_root_store():
+def test_local_setup_imports_and_verifies_clinic_ca_in_current_user_root_store():
     script = _first_run_script()
     assert "X509Store]::new(" in script
     assert "StoreName]::Root" in script
-    assert "StoreLocation]::LocalMachine" in script
+    assert "StoreLocation]::CurrentUser" in script
     assert "X509FindType]::FindByThumbprint" in script
     assert "The generated clinic root certificate is not marked as a CA certificate." in script
     assert "Windows did not retain the clinic root certificate after the import operation." in script
-    assert "Could not trust the local Vet med HTTPS certificate in LocalMachine\\\\Root:" in script
+    assert "Could not trust the local Vet med HTTPS certificate in CurrentUser\\\\Root:" in script
+    assert "certutil.exe -addstore" not in script
+
+
+def test_join_client_imports_the_confirmed_clinic_ca_into_current_user_root_store():
+    script = _join_clinic_script()
+    assert "StoreLocation]::CurrentUser" in script
+    assert "StoreName]::Root" in script
+    assert "X509FindType]::FindByThumbprint" in script
+    assert "The clinic certificate verification code did not match" in script
+    assert "Windows did not retain the verified clinic CA in the current-user Root store." in script
     assert "certutil.exe -addstore" not in script
 
 

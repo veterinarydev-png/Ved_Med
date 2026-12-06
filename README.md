@@ -87,7 +87,7 @@ Vet_med/
 - Windows 10/11 64-bit and Microsoft Edge WebView2 Runtime.
 - Node.js 22.x + npm 10.x are required by the current frontend build scripts; the complete frontend build remains unverified until the CI/Windows build passes.
 - Rust stable with the `x86_64-pc-windows-msvc` target + Microsoft C++ Build Tools (MSVC) for Tauri Windows packaging.
-- Clinic root CA public certificate installed in the Windows trust store.
+- Clinic root CA public certificate installed in the `CurrentUser\\Root` trust store for each Windows account that runs Vet med.
 
 ## Build the Windows desktop installer
 

@@ -2,7 +2,8 @@
 
 **Source candidate:** `0.4.21`  
 **Latest published Windows installer:** `v0.4.20`  
-**Snapshot:** 28 November 2026  
+**Snapshot:** 6 December 2026  
+**Local V1 CI:** Backend/DB/backup/installer smoke gates pass on PR #26; first-run Windows acceptance exposed a LocalMachine certificate-store permission denial. The exact-head fix now imports the verified CA into the current user's Root store on both host and employee PCs; CI rerun is required before merge.  
 **Repository:** `veterinarydev-png/Ved_Med`
 
 ## Current Git state

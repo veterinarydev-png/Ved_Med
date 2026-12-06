@@ -619,7 +619,7 @@ try {
 
     $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
         [System.Security.Cryptography.X509Certificates.StoreName]::Root,
-        [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
+        [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
     )
     $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
     $rootStoreOpened = $true
