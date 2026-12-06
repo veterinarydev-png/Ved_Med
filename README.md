@@ -87,7 +87,7 @@ Vet_med/
 - Windows 10/11 64-bit and Microsoft Edge WebView2 Runtime.
 - Node.js 22.x + npm 10.x are required by the current frontend build scripts; the complete frontend build remains unverified until the CI/Windows build passes.
 - Rust stable with the `x86_64-pc-windows-msvc` target + Microsoft C++ Build Tools (MSVC) for Tauri Windows packaging.
-- Clinic root CA public certificate installed in the `CurrentUser\\Root` trust store for each Windows account that runs Vet med.
+- Clinic root CA public certificate installed in the Windows `LocalMachine\\Root` trust store by the elevated machine installer; this applies to every Windows account on the PC.
 
 ## Build the Windows desktop installer
 
@@ -147,13 +147,17 @@ On the server PC, replace the example IP with the reserved server IP:
 
 The script creates the clinic CA and server certificate, then restricts the certificate directory with Windows ACLs. The private CA key and server private key must stay on the server. For an automatic startup task, run `scripts/install-api-task.ps1` as Administrator after PostgreSQL and the `.env` file are ready. It creates a Windows Task Scheduler task that waits up to five minutes for PostgreSQL, applies migrations, and starts the API after boot, with restart-on-failure and rolling text logs under the configured data directory. The selected `-EnvFile` path is passed through to the startup task. Production installation uses only the runtime packages in `apps/server/requirements.txt`; test tools stay in `requirements-dev.txt`. Without valid server certificates the service intentionally binds to loopback only. Check `https://vetmed.local:8765/health/ready` from the server and from each client after certificate trust and DNS setup. To remove only the scheduled task (not clinic data), run `scripts/remove-api-task.ps1`.
 
-Copy only `apps/server/certs/vetmed-root-ca.crt.pem` to each client PC and install it for the appropriate Windows user:
+The server setup creates a join package containing the public CA certificate and clinic endpoint metadata only. The CA private key and server private key must never be copied to employee PCs.
+
+On each employee PC, run the client join flow as Administrator, select the ZIP generated on the main clinic PC, and compare the displayed verification code with the code shown on the server:
 
 ```powershell
-.\scripts\trust-vetmed-ca.ps1 -CaCertificate C:\Path\To\vetmed-root-ca.crt.pem
+.\scripts\join-clinic.ps1 -Interactive
 ```
 
-Configure DNS or the Windows hosts file so `vetmed.local` resolves to the reserved server IP. After DNS/hosts resolution and CA setup, build the client against that same DNS name (not an arbitrary IP unless the IP is also included in the certificate SAN and the installer is built with that exact API origin):
+The join flow verifies the CA code, installs the public CA into `LocalMachine\\Root`, and configures the clinic hostname. This machine-wide store is deliberate: it keeps the clinic API trusted for ordinary employee accounts even when the installer was elevated by a different administrator account. The standalone `scripts/trust-vetmed-ca.ps1` helper also requires Administrator rights and uses the same verified machine-store implementation.
+
+Build every client against the same DNS name (not an arbitrary IP unless the IP is also included in the certificate SAN and the installer is built with that exact API origin):
 
 ```powershell
 .\scripts\build-desktop-windows.ps1 -ApiBaseUrl https://vetmed.local:8765
