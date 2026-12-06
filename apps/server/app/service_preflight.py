@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 import time
 
 from sqlalchemy import create_engine, text
@@ -39,7 +40,7 @@ def verify_schema() -> int:
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     try:
         with engine.connect() as connection:
-            assert_database_schema_current(connection, __import__("pathlib").Path.cwd())
+            assert_database_schema_current(connection, Path.cwd())
     finally:
         engine.dispose()
     print("Database schema is current.", flush=True)
