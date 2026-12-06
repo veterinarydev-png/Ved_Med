@@ -439,7 +439,7 @@ def test_first_run_sets_explicit_acl_on_clinic_join_zip_before_hashing():
     file_acl = script.index("& icacls.exe $joinPackage")
     package_hash = script.index("$joinPackageHash = (Get-FileHash")
     assert directory_acl < file_acl < package_hash
-    assert "Could not set explicit read permissions on the clinic join ZIP" in script
+    assert "Could not set explicit clinic join ZIP permissions" in script
     assert "'*S-1-5-32-545:R'" in script
 
 
