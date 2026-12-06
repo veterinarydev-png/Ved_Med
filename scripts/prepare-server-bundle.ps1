@@ -26,6 +26,7 @@ Copy-Item -LiteralPath (Join-Path $ServerSource 'requirements.txt') -Destination
 $BundledScripts = Join-Path $Destination 'scripts'
 New-Item -ItemType Directory -Force -Path $BundledScripts | Out-Null
 $ScriptNames = @(
+    'VetMedCertificateTrust.psm1',
     'first-run-local-server.ps1',
     'install-api-task.ps1',
     'load-server-env.ps1',
