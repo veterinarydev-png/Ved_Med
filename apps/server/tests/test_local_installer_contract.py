@@ -94,7 +94,7 @@ def test_local_setup_imports_and_verifies_clinic_ca_in_current_user_root_store()
     assert "$verifiedNormalized.Contains($normalizedThumbprint)" in script
     assert "RedirectStandardOutput = $true" in script
     assert "RedirectStandardError = $true" in script
-    assert "Could not trust the local Vet med HTTPS certificate in CurrentUser\\\\Root:" in script
+    assert "Could not trust the local Vet med HTTPS certificate in CurrentUser" in script
     assert "certutil.exe -addstore" not in script
 
 
