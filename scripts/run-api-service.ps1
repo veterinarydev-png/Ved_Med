@@ -18,44 +18,13 @@ Get-ChildItem $LogDir -Filter 'api-*.log' -File -ErrorAction SilentlyContinue |
   Remove-Item -Force -ErrorAction SilentlyContinue
 Set-Location $Server
 "[$(Get-Date -Format o)] Starting Vet med API service" | Out-File -FilePath $LogFile -Encoding utf8
-# The Windows startup trigger may run before PostgreSQL is ready. Wait for a real DB connection, then verify schema heads read-only. The runtime role cannot apply migrations.
-$WaitForDb = @'
-import sys, time
-from sqlalchemy import create_engine, text
-from app.config import DATABASE_URL
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-last_error = None
-attempt = 0
-while True:
-    attempt += 1
-    try:
-        with engine.connect() as connection:
-            connection.execute(text('SELECT 1'))
-        print('PostgreSQL is ready.')
-        engine.dispose()
-        sys.exit(0)
-    except Exception as exc:
-        last_error = exc
-        if attempt == 1 or attempt % 12 == 0:
-            print(f'Waiting for PostgreSQL (attempt {attempt}): {last_error}', file=sys.stderr, flush=True)
-        time.sleep(5)
-'@
-& $Python -c $WaitForDb *>> $LogFile
-if ($LASTEXITCODE -ne 0) { throw "PostgreSQL is unavailable. Inspect $LogFile" }
-$SchemaProbe = @'
-from pathlib import Path
-from sqlalchemy import create_engine
-from app.config import DATABASE_URL
-from app.schema_guard import assert_database_schema_current
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-try:
-    with engine.connect() as connection:
-        assert_database_schema_current(connection, Path.cwd())
-finally:
-    engine.dispose()
-print("Database schema is current.")
-'@
-& $Python -c $SchemaProbe *>> $LogFile
+# The Windows startup trigger may run before PostgreSQL is ready. Use a
+# committed Python module rather than multiline -c snippets: Windows PowerShell
+# 5.1 can strip nested quotes from native executable arguments, causing the
+# service task to exit before Uvicorn binds its port.
+& $Python -m app.service_preflight wait-for-db --interval-seconds 5 *>> $LogFile
+if ($LASTEXITCODE -ne 0) { throw "PostgreSQL preflight failed. Inspect $LogFile" }
+& $Python -m app.service_preflight verify-schema *>> $LogFile
 if ($LASTEXITCODE -ne 0) { throw "Database schema is not current. Run the elevated install/update task to apply migrations. Inspect $LogFile" }
 $Cert = Join-Path $Server 'certs\vetmed-server.crt.pem'
 $Key = Join-Path $Server 'certs\vetmed-server.key.pem'

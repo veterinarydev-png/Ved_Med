@@ -181,6 +181,11 @@ def _run_api_service_script() -> str:
     return (repository_root / "scripts" / "run-api-service.ps1").read_text(encoding="utf-8")
 
 
+def _service_preflight_script() -> str:
+    repository_root = Path(__file__).resolve().parents[3]
+    return (repository_root / "apps" / "server" / "app" / "service_preflight.py").read_text(encoding="utf-8")
+
+
 def _restore_backup_script() -> str:
     repository_root = Path(__file__).resolve().parents[3]
     return (repository_root / "scripts" / "restore-backup.ps1").read_text(encoding="utf-8")
@@ -202,8 +207,10 @@ def test_migrations_use_protected_owner_credential_not_runtime_password():
 
 def test_background_api_only_checks_schema_heads_and_never_applies_migrations():
     script = _run_api_service_script()
-    assert "assert_database_schema_current(connection, Path.cwd())" in script
-    assert "app.schema_guard" in script
+    preflight = _service_preflight_script()
+    assert "app.service_preflight verify-schema" in script
+    assert "assert_database_schema_current(connection, Path.cwd())" in preflight
+    assert "app.schema_guard" in preflight
     assert "python -m alembic upgrade head" not in script
     assert "Database schema is not current" in script
 
@@ -266,11 +273,19 @@ def test_api_update_stops_running_task_before_updating_python_dependencies():
 
 
 def test_api_startup_waits_for_database_and_scheduler_retries_process_failures():
-    service = _run_api_service_script()
+    preflight = _service_preflight_script()
     task = _api_task_script()
-    assert "while True:" in service
-    assert "time.sleep(5)" in service
+    assert "while True:" in preflight
+    assert "time.sleep(interval_seconds)" in preflight
+    assert "PostgreSQL is ready." in preflight
     assert "-RestartCount 999" in task
+
+
+def test_windows_service_invokes_file_based_preflight_without_python_c():
+    service = _run_api_service_script()
+    assert "$Python -m app.service_preflight wait-for-db" in service
+    assert "$Python -m app.service_preflight verify-schema" in service
+    assert " -c " not in service
 
 def test_local_backup_destination_helper_requires_external_drive_and_sets_service_access():
     repository_root = Path(__file__).resolve().parents[3]
