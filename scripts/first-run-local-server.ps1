@@ -602,9 +602,9 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path $rootDerCertificate)) { throw 'Could not
 
 & icacls.exe $certDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the local certificate private keys.' }
-# Trust the public clinic CA for the Windows account that launches the Tauri app.
-# Use certutil's native certificate-store API; verify the exact SHA-1 thumbprint
-# after import. Never bypass TLS validation or trust a certificate by subject alone.
+# Trust the public clinic CA in the machine-wide Windows root store so the
+# server process and every employee account on this PC use the same trust anchor.
+# The shared module verifies CA constraints, the exact thumbprint and DER bytes.
 $caCertificate = $null
 try {
     $caCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($rootDerCertificate)
@@ -617,69 +617,13 @@ try {
     }
 
 
-function Invoke-CertUtil([string]$Arguments) {
-    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-    $startInfo.FileName = Join-Path $env:SystemRoot 'System32\certutil.exe'
-    $startInfo.Arguments = $Arguments
-    $startInfo.UseShellExecute = $false
-    $startInfo.RedirectStandardOutput = $true
-    $startInfo.RedirectStandardError = $true
-    $startInfo.CreateNoWindow = $true
-    $process = New-Object System.Diagnostics.Process
-    $process.StartInfo = $startInfo
-    try {
-        if (!$process.Start()) { throw 'Could not start Windows certutil.exe.' }
-        $stdout = $process.StandardOutput.ReadToEnd()
-        $stderr = $process.StandardError.ReadToEnd()
-        $process.WaitForExit()
-        return [pscustomobject]@{
-            ExitCode = $process.ExitCode
-            Output = ($stdout + [Environment]::NewLine + $stderr).Trim()
-        }
-    }
-    finally {
-        $process.Dispose()
-    }
-}
+    Import-Module (Join-Path $PSScriptRoot 'VetMedCertificateTrust.psm1') -Force -ErrorAction Stop
+    $null = Install-VetMedRootCertificate -CertificatePath $rootDerCertificate -ExpectedThumbprint $caCertificate.Thumbprint
 
-function Install-VerifiedCurrentUserRootCertificate([string]$CertificatePath, [string]$ExpectedThumbprint) {
-    $certutilPath = Join-Path $env:SystemRoot 'System32\certutil.exe'
-    if (!(Test-Path -LiteralPath $certutilPath -PathType Leaf)) {
-        throw 'Windows certutil.exe was not found.'
-    }
-    $normalizedThumbprint = ($ExpectedThumbprint -replace '\s', '').ToUpperInvariant()
-    $queryArguments = '-user -store Root ' + $normalizedThumbprint
-    $existing = Invoke-CertUtil -Arguments $queryArguments
-    $existingNormalized = ($existing.Output -replace '\s', '').ToUpperInvariant()
-    $alreadyTrusted = $existing.ExitCode -eq 0 -and $existingNormalized.Contains($normalizedThumbprint)
-
-    if (!$alreadyTrusted) {
-        $quotedCertificatePath = '"' + $CertificatePath.Replace('"', '\"') + '"'
-        $importArguments = '-user -f -addstore Root ' + $quotedCertificatePath
-        $import = Invoke-CertUtil -Arguments $importArguments
-        if ($import.ExitCode -ne 0) {
-            throw "certutil could not add the verified clinic CA to CurrentUser\Root (exit $($import.ExitCode)): $($import.Output)"
-        }
-    }
-
-    $verified = Invoke-CertUtil -Arguments $queryArguments
-    $verifiedNormalized = ($verified.Output -replace '\s', '').ToUpperInvariant()
-    if ($verified.ExitCode -ne 0 -or !$verifiedNormalized.Contains($normalizedThumbprint)) {
-        throw "Windows did not confirm the clinic CA thumbprint in CurrentUser\Root (exit $($verified.ExitCode)): $($verified.Output)"
-    }
-
-    if ($alreadyTrusted) {
-        Write-Host "[Vet med] Clinic CA was already trusted in CurrentUser\Root (thumbprint $normalizedThumbprint)." -ForegroundColor Green
-    } else {
-        Write-Host "[Vet med] Clinic CA imported and verified in CurrentUser\Root with certutil (thumbprint $normalizedThumbprint)." -ForegroundColor Green
-    }
-}
-
-    Install-VerifiedCurrentUserRootCertificate -CertificatePath $rootDerCertificate -ExpectedThumbprint $caCertificate.Thumbprint
 }
 catch {
-    $trustError = $_.Exception.GetBaseException().Message
-    throw "Could not trust the local Vet med HTTPS certificate in CurrentUser\Root: $trustError"
+    $trustError = $_.Exception.ToString()
+    throw "Could not trust the local Vet med HTTPS certificate in LocalMachine\Root: $trustError"
 }
 finally {
     if ($caCertificate) { $caCertificate.Dispose() }
