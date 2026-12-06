@@ -237,7 +237,7 @@ jobs:
       - name: Validate PowerShell script syntax
         shell: pwsh
         run: |
-          $scripts = @((Get-ChildItem ./scripts -Filter '*.ps1' -File).FullName)
+          $scripts = @((Get-ChildItem ./scripts -File | Where-Object { $_.Extension -in @('.ps1', '.psm1') }).FullName)
           $scripts += (Resolve-Path ./BUILD_VET_MED_ONE_CLICK.ps1).Path
           foreach ($script in $scripts) {
             $tokens = $null
