@@ -88,8 +88,6 @@ try {
 
     Write-Host '[Vet med] Trusting the verified clinic CA for this Windows user...' -ForegroundColor Cyan
     $caCertificate = $null
-    $rootStore = $null
-    $rootStoreOpened = $false
     try {
         $caCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CaFile)
         $basicConstraints = $caCertificate.Extensions |
@@ -100,36 +98,73 @@ try {
             throw 'The verified clinic certificate is not marked as a CA certificate.'
         }
 
-        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
-            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
-            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
-        )
-        $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-        $rootStoreOpened = $true
-        $trustedCertificates = $rootStore.Certificates.Find(
-            [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
-            $caCertificate.Thumbprint,
-            $false
-        )
-        if ($trustedCertificates.Count -eq 0) {
-            $rootStore.Add($caCertificate)
-            $trustedCertificates = $rootStore.Certificates.Find(
-                [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
-                $caCertificate.Thumbprint,
-                $false
-            )
+    
+    function Invoke-CertUtil([string]$Arguments) {
+        $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $startInfo.FileName = Join-Path $env:SystemRoot 'System32\certutil.exe'
+        $startInfo.Arguments = $Arguments
+        $startInfo.UseShellExecute = $false
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        $startInfo.CreateNoWindow = $true
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = $startInfo
+        try {
+            if (!$process.Start()) { throw 'Could not start Windows certutil.exe.' }
+            $stdout = $process.StandardOutput.ReadToEnd()
+            $stderr = $process.StandardError.ReadToEnd()
+            $process.WaitForExit()
+            return [pscustomobject]@{
+                ExitCode = $process.ExitCode
+                Output = ($stdout + [Environment]::NewLine + $stderr).Trim()
+            }
         }
-        if ($trustedCertificates.Count -eq 0) {
-            throw 'Windows did not retain the verified clinic CA in the current-user Root store.'
+        finally {
+            $process.Dispose()
         }
+    }
+    
+    function Install-VerifiedCurrentUserRootCertificate([string]$CertificatePath, [string]$ExpectedThumbprint) {
+        $certutilPath = Join-Path $env:SystemRoot 'System32\certutil.exe'
+        if (!(Test-Path -LiteralPath $certutilPath -PathType Leaf)) {
+            throw 'Windows certutil.exe was not found.'
+        }
+        $normalizedThumbprint = ($ExpectedThumbprint -replace '\s', '').ToUpperInvariant()
+        $queryArguments = '-user -store Root ' + $normalizedThumbprint
+        $existing = Invoke-CertUtil -Arguments $queryArguments
+        $existingNormalized = ($existing.Output -replace '\s', '').ToUpperInvariant()
+        $alreadyTrusted = $existing.ExitCode -eq 0 -and $existingNormalized.Contains($normalizedThumbprint)
+    
+        if (!$alreadyTrusted) {
+            $quotedCertificatePath = '"' + $CertificatePath.Replace('"', '\"') + '"'
+            $importArguments = '-user -f -addstore Root ' + $quotedCertificatePath
+            $import = Invoke-CertUtil -Arguments $importArguments
+            if ($import.ExitCode -ne 0) {
+                throw "certutil could not add the verified clinic CA to CurrentUser\Root (exit $($import.ExitCode)): $($import.Output)"
+            }
+        }
+    
+        $verified = Invoke-CertUtil -Arguments $queryArguments
+        $verifiedNormalized = ($verified.Output -replace '\s', '').ToUpperInvariant()
+        if ($verified.ExitCode -ne 0 -or !$verifiedNormalized.Contains($normalizedThumbprint)) {
+            throw "Windows did not confirm the clinic CA thumbprint in CurrentUser\Root (exit $($verified.ExitCode)): $($verified.Output)"
+        }
+    
+        if ($alreadyTrusted) {
+            Write-Host "[Vet med] Clinic CA was already trusted in CurrentUser\Root (thumbprint $normalizedThumbprint)." -ForegroundColor Green
+        } else {
+            Write-Host "[Vet med] Clinic CA imported and verified in CurrentUser\Root with certutil (thumbprint $normalizedThumbprint)." -ForegroundColor Green
+        }
+    }
+
+        Install-VerifiedCurrentUserRootCertificate -CertificatePath $CaFile -ExpectedThumbprint $caCertificate.Thumbprint
         Write-Host "[PASS] Clinic CA is trusted for the current Windows user (thumbprint $($caCertificate.Thumbprint))." -ForegroundColor Green
     }
     catch {
         $trustError = $_.Exception.GetBaseException().Message
-        throw "Windows could not trust the verified clinic root certificate in CurrentUser\\Root: $trustError"
+        throw "Windows could not trust the verified clinic root certificate in CurrentUser\Root: $trustError"
     }
     finally {
-        if ($rootStoreOpened -and $rootStore) { $rootStore.Close() }
         if ($caCertificate) { $caCertificate.Dispose() }
     }
 
