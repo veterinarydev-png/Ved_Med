@@ -653,7 +653,9 @@ try {
     Compress-Archive -Path (Join-Path $joinWork '*') -DestinationPath $joinPackage -Force
     if (!(Test-Path $joinPackage -PathType Leaf)) { throw 'Could not create the employee PC join package.' }
     & icacls.exe $joinDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Could not set safe read-only permissions on the public clinic join package.' }
+    if ($LASTEXITCODE -ne 0) { throw "Could not set safe read-only permissions on the public clinic join directory (icacls exit $LASTEXITCODE)." }
+    & icacls.exe $joinPackage /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set explicit read permissions on the clinic join ZIP (icacls exit $LASTEXITCODE)." }
     $joinPackageHash = (Get-FileHash -LiteralPath $joinPackage -Algorithm SHA256).Hash
     $caHash = (Get-FileHash -LiteralPath $rootDerCertificate -Algorithm SHA256).Hash.ToUpperInvariant()
     $caPin = $caHash.Substring($caHash.Length - 16)
