@@ -116,6 +116,17 @@ def test_join_client_imports_the_confirmed_clinic_ca_into_local_machine_root_sto
     assert "certutil.exe" not in script
 
 
+def test_first_run_windows_acceptance_checks_tls_as_a_temporary_standard_user():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "New-LocalUser" in script
+    assert "Start-Process" in script and "-Credential $credential" in script
+    assert "WindowsBuiltInRole]::Administrator" in script
+    assert "VETMED_TEST_API_URL" in script
+    assert "Invoke-RestMethod" in script
+    assert "Remove-LocalUser" in script
+
+
 def _join_clinic_script() -> str:
     repository_root = Path(__file__).resolve().parents[3]
     path = repository_root / "scripts" / "join-clinic.ps1"
