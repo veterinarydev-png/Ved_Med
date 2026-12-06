@@ -19,7 +19,7 @@ Get-ChildItem $LogDir -Filter 'api-*.log' -File -ErrorAction SilentlyContinue |
 Set-Location $Server
 "[$(Get-Date -Format o)] Starting Vet med API service" | Out-File -FilePath $LogFile -Encoding utf8
 # The Windows startup trigger may run before PostgreSQL is ready. Use a
-# committed Python module rather than multiline -c snippets: Windows PowerShell
+# committed Python module rather than inline interpreter snippets: Windows PowerShell
 # 5.1 can strip nested quotes from native executable arguments, causing the
 # service task to exit before Uvicorn binds its port.
 & $Python -m app.service_preflight wait-for-db --interval-seconds 5 *>> $LogFile
