@@ -38,6 +38,15 @@ def test_local_setup_requires_postgresql_17_client_and_server():
     assert "[int]$serverVersionText -ge 180000" in script
 
 
+def test_first_run_handles_a_missing_database_as_an_empty_psql_result():
+    script = _first_run_script()
+    assert '$dbExistsOutput = @(& $Psql' in script
+    assert '$dbExistsExitCode = $LASTEXITCODE' in script
+    assert '$dbExists = ($dbExistsOutput -join [Environment]::NewLine).Trim()' in script
+    assert '$dbExists -ne \'1\'' in script
+    assert 'empty psql' in script
+
+
 def test_local_setup_separates_database_owner_and_restricted_runtime_login():
     script = _first_run_script()
     assert "SELECT pg_get_userbyid(datdba)" in script
@@ -58,6 +67,12 @@ def test_local_setup_separates_database_owner_and_restricted_runtime_login():
     assert "CREATE TABLE public.vetmed_runtime_ddl_must_fail" in script
     assert "permission denied for schema public" in script
     assert "runtimeDdlOutput" in script
+    assert "$runtimeDdlStartInfo = New-Object System.Diagnostics.ProcessStartInfo" in script
+    assert "$runtimeDdlStartInfo.RedirectStandardError = $true" in script
+    assert "$runtimeDdlStartInfo.RedirectStandardOutput = $true" in script
+    assert "$runtimeDdlProcess.WaitForExit()" in script
+    assert "$runtimeDdlExit = $runtimeDdlProcess.ExitCode" in script
+    assert "$runtimeDdlStderr = $runtimeDdlProcess.StandardError.ReadToEnd()" in script
     assert "range(180)" in script
 
 
@@ -66,6 +81,18 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
     assert "$certificatePresent -notcontains $true" in script
     assert "$certificatePresent -contains $false" in script
     assert "avoid silently replacing the clinic CA" in script
+
+
+def test_local_setup_imports_and_verifies_clinic_ca_in_machine_root_store():
+    script = _first_run_script()
+    assert "X509Store]::new(" in script
+    assert "StoreName]::Root" in script
+    assert "StoreLocation]::LocalMachine" in script
+    assert "X509FindType]::FindByThumbprint" in script
+    assert "The generated clinic root certificate is not marked as a CA certificate." in script
+    assert "Windows did not retain the clinic root certificate after the import operation." in script
+    assert "Could not trust the local Vet med HTTPS certificate in LocalMachine\\\\Root:" in script
+    assert "certutil.exe -addstore" not in script
 
 
 def _join_clinic_script() -> str:

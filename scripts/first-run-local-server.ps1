@@ -419,8 +419,15 @@ try {
 finally {
     Remove-Item -LiteralPath $sqlFile -Force -ErrorAction SilentlyContinue
 }
-$dbExists = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'vetmed'").Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Could not check the Vet med database.' }
+$dbExistsOutput = @(& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'vetmed'" 2>&1)
+$dbExistsExitCode = $LASTEXITCODE
+if ($dbExistsExitCode -ne 0) {
+    $dbExistsDetails = ($dbExistsOutput -join [Environment]::NewLine).Trim()
+    throw "Could not check the Vet med database (psql exit code $dbExistsExitCode): $dbExistsDetails"
+}
+# A fresh PostgreSQL cluster has no vetmed database yet. An empty psql
+# result is expected; join first so PowerShell 5.1 never calls Trim() on $null.
+$dbExists = ($dbExistsOutput -join [Environment]::NewLine).Trim()
 if ($dbExists -ne '1') {
     & (Join-Path $PostgresBin 'createdb.exe') -h 127.0.0.1 -p $PostgresPort -U postgres -O vetmed vetmed
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the Vet med database.' }
@@ -477,9 +484,37 @@ if ($appConnectionExit -ne 0 -or $appConnection -cne 'vetmed_app') {
     throw 'The restricted Vet med runtime database account could not connect to its own database.'
 }
 $runtimeDdlExit = 0
+$runtimeDdlStdout = ''
+$runtimeDdlStderr = ''
+$runtimeDdlProcess = $null
 $env:PGPASSWORD = $runtimePassword
-$runtimeDdlOutput = & $Psql -h 127.0.0.1 -p $PostgresPort -U vetmed_app -d vetmed -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.vetmed_runtime_ddl_must_fail (id INTEGER)' 2>&1
-$runtimeDdlExit = $LASTEXITCODE
+try {
+    # Windows PowerShell 5.1 can promote expected native stderr to a terminating
+    # error under ErrorActionPreference=Stop. Capture the denial through .NET.
+    $runtimeDdlCommand = 'CREATE TABLE public.vetmed_runtime_ddl_must_fail (id INTEGER)'
+    $runtimeDdlStartInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $runtimeDdlStartInfo.FileName = $Psql
+    $runtimeDdlStartInfo.Arguments = "-h 127.0.0.1 -p $PostgresPort -U vetmed_app -d vetmed -v ON_ERROR_STOP=1 -c `"$runtimeDdlCommand`""
+    $runtimeDdlStartInfo.UseShellExecute = $false
+    $runtimeDdlStartInfo.RedirectStandardOutput = $true
+    $runtimeDdlStartInfo.RedirectStandardError = $true
+    $runtimeDdlStartInfo.CreateNoWindow = $true
+    $runtimeDdlProcess = New-Object System.Diagnostics.Process
+    $runtimeDdlProcess.StartInfo = $runtimeDdlStartInfo
+    if (!$runtimeDdlProcess.Start()) {
+        throw 'Could not start psql to verify the runtime DDL restriction.'
+    }
+    $runtimeDdlStdout = $runtimeDdlProcess.StandardOutput.ReadToEnd()
+    $runtimeDdlStderr = $runtimeDdlProcess.StandardError.ReadToEnd()
+    $runtimeDdlProcess.WaitForExit()
+    $runtimeDdlExit = $runtimeDdlProcess.ExitCode
+    $runtimeDdlOutput = @($runtimeDdlStdout, $runtimeDdlStderr)
+}
+finally {
+    if ($runtimeDdlProcess) {
+        $runtimeDdlProcess.Dispose()
+    }
+}
 if ($runtimeDdlExit -eq 0) {
     $env:PGPASSWORD = $pgSuperPassword
     Invoke-Psql -Arguments @('-h','127.0.0.1','-p',"$PostgresPort",'-U','postgres','-d','vetmed','-c','DROP TABLE IF EXISTS public.vetmed_runtime_ddl_must_fail')
@@ -567,8 +602,53 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path $rootDerCertificate)) { throw 'Could not
 
 & icacls.exe $certDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the local certificate private keys.' }
-& certutil.exe -addstore -f Root $rootDerCertificate *> $null
-if ($LASTEXITCODE -ne 0) { throw 'Could not trust the local Vet med HTTPS certificate on this PC.' }
+# Install the public clinic CA into the machine-wide Root store through
+# .NET so the exact certificate-store error is preserved in Windows PowerShell 5.1.
+$caCertificate = $null
+$rootStore = $null
+$rootStoreOpened = $false
+try {
+    $caCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($rootDerCertificate)
+    $basicConstraints = $caCertificate.Extensions |
+        Where-Object { $_.Oid.Value -eq '2.5.29.19' } |
+        Select-Object -First 1
+    if (!$basicConstraints -or
+        -not ([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]$basicConstraints).CertificateAuthority) {
+        throw 'The generated clinic root certificate is not marked as a CA certificate.'
+    }
+
+    $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+        [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+        [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
+    )
+    $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    $rootStoreOpened = $true
+    $trustedCertificates = $rootStore.Certificates.Find(
+        [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+        $caCertificate.Thumbprint,
+        $false
+    )
+    if ($trustedCertificates.Count -eq 0) {
+        $rootStore.Add($caCertificate)
+        $trustedCertificates = $rootStore.Certificates.Find(
+            [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+            $caCertificate.Thumbprint,
+            $false
+        )
+    }
+    if ($trustedCertificates.Count -eq 0) {
+        throw 'Windows did not retain the clinic root certificate after the import operation.'
+    }
+    Write-Host "[Vet med] Clinic CA is trusted in LocalMachine\\Root (thumbprint $($caCertificate.Thumbprint))." -ForegroundColor Green
+}
+catch {
+    $trustError = $_.Exception.GetBaseException().Message
+    throw "Could not trust the local Vet med HTTPS certificate in LocalMachine\\Root: $trustError"
+}
+finally {
+    if ($rootStoreOpened -and $rootStore) { $rootStore.Close() }
+    if ($caCertificate) { $caCertificate.Dispose() }
+}
 
 # The employee package contains only the public CA certificate and clinic
 # endpoint metadata; neither private CA nor server keys ever leave this PC.
