@@ -400,6 +400,131 @@ if (!$dbReady) {
 Start-ScheduledTask -TaskName $ApiTaskName
 Wait-ForApi
 Write-Host '[PASS] PostgreSQL and API both recovered after service restart.' -ForegroundColor Green
+
+# Verify that the machine-wide CA trust works for a standard employee account,
+# not only for the elevated installer account used by this acceptance script.
+$standardUserName = 'VetMedCiUser' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$randomPasswordBytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($randomPasswordBytes)
+$plainPassword = [Convert]::ToBase64String($randomPasswordBytes) + 'aA1!'
+$securePassword = ConvertTo-SecureString -String $plainPassword -AsPlainText -Force
+$probeScript = Join-Path $env:TEMP ("VetMed-StandardUserProbe-" + [guid]::NewGuid().ToString('N') + '.ps1')
+$probeResult = Join-Path $env:TEMP ("VetMed-StandardUserProbe-" + [guid]::NewGuid().ToString('N') + '.log')
+$previousProbeEnvironment = @{
+    CaPath = $env:VETMED_TEST_CA_PATH
+    ApiUrl = $env:VETMED_TEST_API_URL
+    ResultPath = $env:VETMED_TEST_RESULT_PATH
+}
+$standardUserCreated = $false
+$probeBody = @'
+$ErrorActionPreference = 'Stop'
+try {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+    if ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "The acceptance probe unexpectedly runs as an Administrator: $($identity.Name)"
+    }
+
+    $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($env:VETMED_TEST_CA_PATH)
+    $store = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+        [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+        [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
+    )
+    try {
+        $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+        $matches = $store.Certificates.Find(
+            [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+            $certificate.Thumbprint,
+            $false
+        )
+        $expectedBytes = [Convert]::ToBase64String($certificate.RawData)
+        $exactMatches = @($matches | Where-Object {
+            [Convert]::ToBase64String($_.RawData) -ceq $expectedBytes
+        })
+        if ($exactMatches.Count -lt 1) {
+            throw "The standard user cannot read the exact clinic CA from LocalMachine\Root (thumbprint $($certificate.Thumbprint))."
+        }
+    }
+    finally {
+        $store.Close()
+        $store.Dispose()
+        $certificate.Dispose()
+    }
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $health = Invoke-RestMethod -Uri $env:VETMED_TEST_API_URL -TimeoutSec 15 -UseBasicParsing
+    if ($health.status -ne 'ready' -or $health.database -ne 'reachable' -or $health.storage_backend -ne 'local') {
+        throw "The standard-user HTTPS probe returned an unexpected health response: $($health | ConvertTo-Json -Compress)"
+    }
+
+    [IO.File]::WriteAllText($env:VETMED_TEST_RESULT_PATH, "[PASS] Standard non-admin user '$($identity.Name)' verified LocalMachine\Root and completed the trusted clinic HTTPS health check.")
+    exit 0
+}
+catch {
+    [IO.File]::WriteAllText($env:VETMED_TEST_RESULT_PATH, $_.Exception.ToString())
+    exit 1
+}
+'@
+
+try {
+    New-LocalUser -Name $standardUserName -Password $securePassword -PasswordNeverExpires -UserMayNotChangePassword -Description 'Temporary Vet med CI standard-user TLS acceptance account' | Out-Null
+    $standardUserCreated = $true
+    $standardPrincipal = New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME, $standardUserName)
+    $standardSid = $standardPrincipal.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    $adminMembers = @(Get-LocalGroupMember -Group 'Administrators' -ErrorAction Stop | ForEach-Object { $_.SID.Value })
+    if ($adminMembers -contains $standardSid) {
+        throw 'The temporary employee acceptance account was unexpectedly added to the Administrators group.'
+    }
+
+    [IO.File]::WriteAllText($probeScript, $probeBody, (New-Object System.Text.UTF8Encoding($false)))
+    $env:VETMED_TEST_CA_PATH = $clinicCaPath
+    $env:VETMED_TEST_API_URL = $ApiUrl
+    $env:VETMED_TEST_RESULT_PATH = $probeResult
+    $credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$standardUserName", $securePassword)
+    $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $probe = Start-Process -FilePath $powerShellExe -ArgumentList @(
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        ('"' + $probeScript + '"')
+    ) -Credential $credential -Wait -PassThru -WindowStyle Hidden
+
+    if ($probe.ExitCode -ne 0) {
+        $probeDetails = if (Test-Path -LiteralPath $probeResult -PathType Leaf) {
+            Get-Content -LiteralPath $probeResult -Raw
+        } else {
+            'The standard-user probe did not create a diagnostic result file.'
+        }
+        throw "Standard-user clinic HTTPS acceptance failed (exit $($probe.ExitCode)): $probeDetails"
+    }
+    if (!(Test-Path -LiteralPath $probeResult -PathType Leaf)) {
+        throw 'The standard-user HTTPS probe exited successfully without writing its required result marker.'
+    }
+    Get-Content -LiteralPath $probeResult
+}
+finally {
+    foreach ($entry in @(
+        @{ Name = 'VETMED_TEST_CA_PATH'; Value = $previousProbeEnvironment.CaPath },
+        @{ Name = 'VETMED_TEST_API_URL'; Value = $previousProbeEnvironment.ApiUrl },
+        @{ Name = 'VETMED_TEST_RESULT_PATH'; Value = $previousProbeEnvironment.ResultPath }
+    )) {
+        if ($null -eq $entry.Value) {
+            Remove-Item -LiteralPath ("Env:" + $entry.Name) -ErrorAction SilentlyContinue
+        } else {
+            Set-Item -LiteralPath ("Env:" + $entry.Name) -Value $entry.Value
+        }
+    }
+    if ($standardUserCreated) {
+        Remove-LocalUser -Name $standardUserName -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $probeScript, $probeResult -Force -ErrorAction SilentlyContinue
+    $plainPassword = $null
+    $randomPasswordBytes = $null
+    $securePassword = $null
+}
+Write-Host '[PASS] Ordinary non-admin Windows account can verify the machine CA and reach the clinic API over HTTPS.' -ForegroundColor Green
 if ($UseIsolatedPostgresInstaller) {
     $imageServiceAfter = Get-Service -Name $ImagePostgresServiceName -ErrorAction Stop
     $imageServiceDetailsAfter = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ImagePostgresServiceName'" -ErrorAction Stop
