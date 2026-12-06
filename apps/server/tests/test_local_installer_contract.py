@@ -83,33 +83,37 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
     assert "avoid silently replacing the clinic CA" in script
 
 
-def test_local_setup_imports_and_verifies_clinic_ca_in_current_user_root_store():
+def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store():
     script = _first_run_script()
     assert "X509Certificate2]::new($rootDerCertificate)" in script
     assert "The generated clinic root certificate is not marked as a CA certificate." in script
-    assert "function Invoke-CertUtil" in script
-    assert "function Install-VerifiedCurrentUserRootCertificate" in script
-    assert "'-user -store Root '" in script
-    assert "'-user -f -addstore Root '" in script
-    assert "$verifiedNormalized.Contains($normalizedThumbprint)" in script
-    assert "RedirectStandardOutput = $true" in script
-    assert "RedirectStandardError = $true" in script
-    assert "Could not trust the local Vet med HTTPS certificate in CurrentUser" in script
-    assert "certutil.exe -addstore" not in script
+    assert "Import-Module (Join-Path $PSScriptRoot 'VetMedCertificateTrust.psm1')" in script
+    assert "$null = Install-VetMedRootCertificate -CertificatePath $rootDerCertificate" in script
+    assert "LocalMachine\\Root" in script
+    assert "CurrentUser\\Root" not in script
+    assert "certutil.exe" not in script
+
+    repository_root = Path(__file__).resolve().parents[3]
+    module = (repository_root / "scripts" / "VetMedCertificateTrust.psm1").read_text(encoding="utf-8")
+    assert "X509Store]::new(" in module
+    assert "StoreLocation]::LocalMachine" in module
+    assert "OpenFlags]::ReadWrite" in module
+    assert "FindByThumbprint" in module
+    assert "ToBase64String($_.RawData)" in module
+    assert "ElevatedAdministrator" in module
+    assert "HRESULT=0x" in module
+    assert "CurrentUser" not in module
 
 
-def test_join_client_imports_the_confirmed_clinic_ca_into_current_user_root_store():
+def test_join_client_imports_the_confirmed_clinic_ca_into_local_machine_root_store():
     script = _join_clinic_script()
     assert "X509Certificate2]::new($CaFile)" in script
     assert "The clinic certificate verification code did not match" in script
-    assert "function Invoke-CertUtil" in script
-    assert "function Install-VerifiedCurrentUserRootCertificate" in script
-    assert "'-user -store Root '" in script
-    assert "'-user -f -addstore Root '" in script
-    assert "$verifiedNormalized.Contains($normalizedThumbprint)" in script
-    assert "RedirectStandardOutput = $true" in script
-    assert "RedirectStandardError = $true" in script
-    assert "certutil.exe -addstore" not in script
+    assert "Import-Module (Join-Path $PSScriptRoot 'VetMedCertificateTrust.psm1')" in script
+    assert "$null = Install-VetMedRootCertificate -CertificatePath $CaFile" in script
+    assert "LocalMachine\\Root" in script
+    assert "CurrentUser\\Root" not in script
+    assert "certutil.exe" not in script
 
 
 def _join_clinic_script() -> str:
@@ -274,6 +278,7 @@ def test_local_server_bundle_contains_backup_destination_and_restore_tools():
     first_run = _first_run_script()
     assert "'set-backup-destination.ps1'" in bundle_script
     assert "'restore-backup.ps1'" in bundle_script
+    assert "'VetMedCertificateTrust.psm1'" in bundle_script
     assert "scripts\\set-backup-destination.ps1" in first_run
     assert "scripts\\restore-backup.ps1" in first_run
 
