@@ -86,6 +86,8 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
 def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store():
     script = _first_run_script()
     assert "X509Certificate2]::new($rootDerCertificate)" in script
+    assert "$rootDerCertificate = Join-Path $env:TEMP" in script
+    assert "Remove-Item -LiteralPath $rootDerCertificate -Force" in script
     assert "The generated clinic root certificate is not marked as a CA certificate." in script
     assert "Import-Module (Join-Path $PSScriptRoot 'VetMedCertificateTrust.psm1')" in script
     assert "$null = Install-VetMedRootCertificate -CertificatePath $rootDerCertificate" in script
