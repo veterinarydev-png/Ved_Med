@@ -443,6 +443,21 @@ def test_first_run_sets_explicit_acl_on_clinic_join_zip_before_hashing():
     assert "'*S-1-5-32-545:R'" in script
 
 
+def test_first_run_grants_explicit_current_identity_access_to_clinic_join_package():
+    script = _first_run_script()
+    current_identity = script.index("$setupIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()")
+    directory_acl = script.index("& icacls.exe $joinDirectory")
+    file_acl = script.index("& icacls.exe $joinPackage")
+    read_probe = script.index("[IO.File]::Open(")
+    package_hash = script.index("$joinPackageHash = (Get-FileHash")
+    assert current_identity < directory_acl < file_acl < read_probe < package_hash
+    assert "currentUserDirectoryAce" in script
+    assert "currentUserFileAce" in script
+    assert "WindowsIdentity" in script
+    assert "Get-Acl -LiteralPath $joinPackage" in script
+    assert "cannot read the completed clinic join ZIP" in script
+
+
 def test_first_run_uses_a_dedicated_postgres17_install_root_and_refuses_unmanaged_pg17_upgrade():
     script = _first_run_script()
     assert "PostgresInstallRoot = (Join-Path $env:ProgramFiles 'VetMedPostgreSQL17')" in script
