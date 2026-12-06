@@ -635,8 +635,55 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path $rootDerCertificate)) { throw 'Could not
 
 & icacls.exe $certDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the local certificate private keys.' }
-& certutil.exe -addstore -f Root $rootDerCertificate *> $null
-if ($LASTEXITCODE -ne 0) { throw 'Could not trust the local Vet med HTTPS certificate on this PC.' }
+# Install the public clinic CA into the machine-wide Root store. Use the
+# managed X509Store API instead of certutil so Windows PowerShell 5.1 cannot
+# hide native stderr or lose the original failure details.
+$caCertificate = $null
+$rootStore = $null
+$rootStoreOpened = $false
+try {
+    $caCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($rootDerCertificate)
+    $basicConstraints = $caCertificate.Extensions |
+        Where-Object { $_.Oid.Value -eq '2.5.29.19' } |
+        Select-Object -First 1
+    if (!$basicConstraints -or
+        -not ([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]$basicConstraints).CertificateAuthority) {
+        throw 'The generated clinic root certificate is not marked as a CA certificate.'
+    }
+
+    $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+        [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+        [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
+    )
+    $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    $rootStoreOpened = $true
+
+    $trustedCertificates = $rootStore.Certificates.Find(
+        [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+        $caCertificate.Thumbprint,
+        $false
+    )
+    if ($trustedCertificates.Count -eq 0) {
+        $rootStore.Add($caCertificate)
+        $trustedCertificates = $rootStore.Certificates.Find(
+            [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+            $caCertificate.Thumbprint,
+            $false
+        )
+    }
+    if ($trustedCertificates.Count -eq 0) {
+        throw 'Windows did not retain the clinic root certificate after the import operation.'
+    }
+    Write-Host "[Vet med] Clinic CA is trusted in LocalMachine\\Root (thumbprint $($caCertificate.Thumbprint))." -ForegroundColor Green
+}
+catch {
+    $trustError = $_.Exception.GetBaseException().Message
+    throw "Could not trust the local Vet med HTTPS certificate in LocalMachine\\Root: $trustError"
+}
+finally {
+    if ($rootStoreOpened -and $rootStore) { $rootStore.Close() }
+    if ($caCertificate) { $caCertificate.Dispose() }
+}
 
 # The employee package contains only the public CA certificate and clinic
 # endpoint metadata; neither private CA nor server keys ever leave this PC.
