@@ -84,6 +84,7 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
 
 
 def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store():
+    repository_root = Path(__file__).resolve().parents[3]
     script = _first_run_script()
     assert "X509Certificate2]::new($rootDerCertificate)" in script
     assert "$rootDerCertificate = Join-Path $certDirectory 'vetmed-root-ca.cer'" in script
@@ -97,7 +98,6 @@ def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store(
     assert "CurrentUser\\Root" not in script
     assert "certutil.exe" not in script
 
-    repository_root = Path(__file__).resolve().parents[3]
     module = (repository_root / "scripts" / "VetMedCertificateTrust.psm1").read_text(encoding="utf-8")
     assert "X509Store]::new(" in module
     assert "StoreLocation]::LocalMachine" in module
