@@ -10,6 +10,7 @@ from io import BytesIO
 import re
 import uuid
 from contextlib import asynccontextmanager
+from functools import wraps
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -24,7 +25,12 @@ from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
 
 from .audit import append_audit, verify_audit_chain
-from .backup_tool import create_backup as create_encrypted_backup, decrypt_backup, sha256 as backup_sha256
+from .backup_tool import (
+    coordinated_file_mutation_lock,
+    create_backup as create_encrypted_backup,
+    decrypt_backup,
+    sha256 as backup_sha256,
+)
 from .config import (
     APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
     DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
@@ -3273,9 +3279,25 @@ def discharge_pet(hospitalization_id: int, payload: DischargeIn, request: Reques
 
 
 def _lock_file_storage_for_backup(db: Session) -> None:
-    """Coordinate local-file changes with the exclusive PostgreSQL backup lock."""
+    """Coordinate DB row changes with the exclusive PostgreSQL backup lock."""
     if db.get_bind().dialect.name == "postgresql":
         db.execute(sql_text("SELECT pg_advisory_xact_lock_shared(812734893)"))
+
+
+def _coordinate_file_mutation(function):
+    """Keep a session-level shared advisory lock for the entire file lifecycle."""
+    if asyncio.iscoroutinefunction(function):
+        @wraps(function)
+        async def async_wrapper(*args, **kwargs):
+            with coordinated_file_mutation_lock(DATABASE_URL):
+                return await function(*args, **kwargs)
+        return async_wrapper
+
+    @wraps(function)
+    def sync_wrapper(*args, **kwargs):
+        with coordinated_file_mutation_lock(DATABASE_URL):
+            return function(*args, **kwargs)
+    return sync_wrapper
 
 
 PROFILE_IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
@@ -3324,6 +3346,7 @@ def _validate_profile_image(file: UploadFile, content: bytes) -> tuple[str, str,
         raise HTTPException(413, "Processed image exceeds 5 MB")
     return suffix, expected_type, clean
 
+@_coordinate_file_mutation
 async def _store_profile_photo(
     *, file: UploadFile, owner_id: int | None, pet_id: int | None,
     request: Request, user: User, db: Session,
@@ -3370,6 +3393,7 @@ async def _store_profile_photo(
     return {"id": photo.id, "sha256": digest, "size_bytes": len(content), "content_type": content_type}
 
 
+@_coordinate_file_mutation
 async def _store_user_profile_photo(*, user_id: int, file: UploadFile, request: Request, actor: User, db: Session) -> dict:
     target = db.get(User, user_id)
     if not target:
@@ -3443,6 +3467,7 @@ def download_user_photo(user_id: int, request: Request, user: User = Depends(req
 
 
 @app.delete("/api/users/{user_id}/photo")
+@_coordinate_file_mutation
 def delete_user_photo(user_id: int, request: Request, user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
     if not user.is_admin:
         request.state.denied_permission = "users.manage"
@@ -3530,6 +3555,7 @@ ALLOWED_ATTACHMENT_TYPES = {
 MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024
 
 
+@_coordinate_file_mutation
 def _delete_entity_profile_photo(*, photo: ProfilePhoto, entity_type: str, entity_id: int,
                                   request: Request, user: User, db: Session) -> dict:
     stored = photo.stored_name
@@ -3575,6 +3601,7 @@ def delete_pet_photo(pet_id: int, request: Request,
 
 
 @app.post("/api/pets/{pet_id}/attachments")
+@_coordinate_file_mutation
 async def upload_attachment(
     pet_id: int, request: Request, file: UploadFile = File(...), visit_id: int | None = None,
     user: User = Depends(require_permission("attachments.create")), db: Session = Depends(get_db),
@@ -3622,6 +3649,7 @@ async def upload_attachment(
 
 
 @app.delete("/api/attachments/{attachment_id}")
+@_coordinate_file_mutation
 def delete_attachment(attachment_id: int, request: Request, user: User = Depends(require_permission("attachments.delete")), db: Session = Depends(get_db)):
     row = db.get(Attachment, attachment_id)
     if not row:
