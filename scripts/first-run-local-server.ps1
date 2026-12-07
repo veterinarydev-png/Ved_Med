@@ -116,10 +116,21 @@ function Get-ServerIPv4 {
 }
 
 function Set-RestrictedAcl([string]$Path, [switch]$Directory) {
+    # Keep access for the exact elevated setup identity as well as SYSTEM and
+    # Administrators. UAC/service-runner tokens are not always resolved through
+    # the broad Administrators group in every child process.
+    $setupIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $setupSid = $setupIdentity.User.Value
+    }
+    finally {
+        $setupIdentity.Dispose()
+    }
+
     if ($Directory) {
-        & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+        & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${setupSid}:(OI)(CI)F" /T /C | Out-Null
     } else {
-        & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+        & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' "*${setupSid}:F" | Out-Null
     }
     if ($LASTEXITCODE -ne 0) { throw "Could not secure permissions for $Path." }
 }
@@ -602,8 +613,36 @@ destination.write_bytes(certificate.public_bytes(Encoding.DER))
 & $VenvPython -c $exportRootCertificate $rootCertificate $rootDerCertificate
 if ($LASTEXITCODE -ne 0 -or !(Test-Path $rootDerCertificate)) { throw 'Could not export the public clinic CA certificate for Windows trust.' }
 
-& icacls.exe $certDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+$certificateSetupIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+    $certificateSetupSid = $certificateSetupIdentity.User.Value
+}
+finally {
+    $certificateSetupIdentity.Dispose()
+}
+& icacls.exe $certDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${certificateSetupSid}:(OI)(CI)F" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not secure the local certificate private keys.' }
+
+# Verify the exact setup identity can still read the public trust anchor after
+# the private certificate directory ACLs have been applied.
+$rootCertificateReadProbe = $null
+try {
+    $rootCertificateReadProbe = [IO.File]::Open(
+        $rootDerCertificate,
+        [IO.FileMode]::Open,
+        [IO.FileAccess]::Read,
+        [IO.FileShare]::Read
+    )
+    if ($rootCertificateReadProbe.Length -le 0) {
+        throw 'The public clinic CA certificate is empty after export.'
+    }
+}
+catch {
+    throw "The setup identity '$certificateSetupSid' cannot read the public clinic CA after certificate ACL hardening: $($_.Exception.ToString())"
+}
+finally {
+    if ($rootCertificateReadProbe) { $rootCertificateReadProbe.Dispose() }
+}
 # Trust the public clinic CA in the machine-wide Windows root store so the
 # server process and every employee account on this PC use the same trust anchor.
 # The shared module verifies CA constraints, the exact thumbprint and DER bytes.
