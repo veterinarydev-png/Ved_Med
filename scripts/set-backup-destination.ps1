@@ -28,6 +28,7 @@ if ($AutoDetect) {
         Where-Object {
             $_.DeviceID -and
             ($_.DriveType -in @(2, 3)) -and
+            ($_.FileSystem -eq 'NTFS') -and
             ($_.DeviceID + '\') -ine $SystemDriveRoot -and
             [uint64]$_.FreeSpace -ge 2GB
         } |
@@ -62,6 +63,9 @@ try {
 }
 if (!$BackupDrive.IsReady -or $BackupDrive.DriveType -notin @([IO.DriveType]::Fixed, [IO.DriveType]::Removable)) {
     throw "Backup drive $BackupDriveRoot is not a ready local fixed/removable drive."
+}
+if ($BackupDrive.DriveFormat -ine 'NTFS') {
+    throw "Backup drive $BackupDriveRoot must use NTFS so LocalService access can be secured with Windows ACLs (detected: $($BackupDrive.DriveFormat))."
 }
 if ($BackupDrive.AvailableFreeSpace -lt 2GB) {
     throw "Backup destination has less than 2 GiB free. Free space before enabling backups."
