@@ -533,7 +533,7 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path $pythonPath)) { throw 'Could not locate 
 $backupDirectory = $null
 $systemDrive = $env:SystemDrive.TrimEnd('\')
 $secondaryDrive = Get-CimInstance Win32_LogicalDisk |
-    Where-Object { $_.DriveType -in @(2, 3) -and $_.DeviceID -ne $systemDrive -and $_.FreeSpace -gt 2GB } |
+    Where-Object { $_.DriveType -in @(2, 3) -and $_.DeviceID -ne $systemDrive -and $_.FileSystem -eq 'NTFS' -and $_.FreeSpace -gt 2GB } |
     Sort-Object DriveType |
     Select-Object -First 1
 if ($secondaryDrive) {
