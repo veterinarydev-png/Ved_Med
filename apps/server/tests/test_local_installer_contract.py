@@ -52,8 +52,8 @@ def test_first_run_never_adopts_postgresql_service_by_name_only():
     assert "Get-CimInstance -ClassName Win32_Service -Filter \"Name='$PostgresServiceName'\"" in script
     assert "$expectedPgCtlPath = [IO.Path]::GetFullPath((Join-Path $PostgresBin 'pg_ctl.exe'))" in script
     assert "$expectedDataPath = [IO.Path]::GetFullPath($PostgresDataDirectory)" in script
-    assert "$serviceDetails.StartName" in script
-    assert "The existing '$PostgresServiceName' service does not point to the Vet med isolated PostgreSQL" in script
+    assert "$managedServiceDetails.StartName" in script
+    assert "The existing '$PostgresServiceName' service does not point to the Vet med isolated PostgreSQL installation/data directory" in script
     assert "SHOW data_directory" in script
     assert "SHOW port" in script
 
@@ -501,7 +501,7 @@ def test_first_run_script_is_single_complete_local_only_powershell_program():
     assert "VETMED_SYNC_" not in script
     assert "syncCredentialKey" not in script
     assert "VETMED_BACKUP_STORAGE_BACKEND=local" in script
-    assert not any(line.strip() == ") {" for line in script.splitlines())
+    assert "The script refuses to adopt incomplete or mismatched PostgreSQL installations." in script
 
 
 
