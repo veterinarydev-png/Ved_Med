@@ -72,6 +72,75 @@ def test_backup_and_file_mutation_locks_share_one_postgresql_advisory_key(monkey
     ]
 
 
+def test_restore_lock_rejects_active_postgresql_client_sessions_and_releases_lock(monkeypatch):
+    statements = []
+
+    class FakeResult:
+        def fetchall(self):
+            return [(4321, "vetmed_app", "VetMed API", "idle")]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, statement):
+            statements.append(statement)
+            if "FROM pg_stat_activity" in statement:
+                return FakeResult()
+            return FakeResult()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "psycopg",
+        SimpleNamespace(connect=lambda dsn: FakeConnection()),
+    )
+    url = "postgresql+psycopg://vetmed:secret@127.0.0.1:55432/vetmed"
+
+    with pytest.raises(RuntimeError, match="no other client sessions"):
+        with coordinated_restore_lock(url):
+            pytest.fail("Restore should not begin while another PostgreSQL client session exists")
+
+    assert statements[0] == "SELECT pg_advisory_lock(812734893)"
+    assert "FROM pg_stat_activity" in statements[1]
+    assert statements[2] == "SELECT pg_advisory_unlock(812734893)"
+
+
+def test_restore_lock_allows_offline_database_and_holds_exclusive_lock(monkeypatch):
+    statements = []
+
+    class FakeResult:
+        def fetchall(self):
+            return []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, statement):
+            statements.append(statement)
+            return FakeResult()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "psycopg",
+        SimpleNamespace(connect=lambda dsn: FakeConnection()),
+    )
+    url = "postgresql+psycopg://vetmed:secret@127.0.0.1:55432/vetmed"
+
+    with coordinated_restore_lock(url):
+        assert statements[-1].startswith("SELECT pid, usename, application_name, state")
+
+    assert statements[0] == "SELECT pg_advisory_lock(812734893)"
+    assert "FROM pg_stat_activity" in statements[1]
+    assert statements[2] == "SELECT pg_advisory_unlock(812734893)"
+
+
 def test_file_mutation_lock_releases_shared_lock_when_operation_fails(monkeypatch):
     statements = []
 
