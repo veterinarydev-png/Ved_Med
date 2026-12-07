@@ -169,6 +169,16 @@ def _api_task_script() -> str:
     return path.read_text(encoding="utf-8")
 
 
+def test_first_run_selects_ipv4_from_active_private_clinic_adapter_and_scopes_firewall():
+    script = _first_run_script()
+    assert "Get-NetConnectionProfile" in script
+    assert "$_.NetworkCategory -eq 'Private'" in script
+    assert "Get-NetAdapter -InterfaceIndex $profile.InterfaceIndex" in script
+    assert "HardwareInterface" in script
+    assert "$script:VetMedServerInterfaceAlias = $selected.InterfaceAlias" in script
+    assert "-InterfaceAlias $script:VetMedServerInterfaceAlias" in script
+    assert "No active Private network profile was found" in script
+
 def test_first_run_stops_api_before_resetting_installation_acl_or_replacing_files():
     script = _first_run_script()
     stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
