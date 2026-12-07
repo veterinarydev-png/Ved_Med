@@ -6,12 +6,22 @@ import sqlite3
 import tarfile
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+import sys
 
 import pytest
 from cryptography.exceptions import InvalidTag
 
 import app.backup_tool as backup_tool
-from app.backup_tool import _atomic_restore_copy, _extract_verified_tar, create_backup, decrypt_backup, restore_backup
+from app.backup_tool import (
+    _atomic_restore_copy,
+    _extract_verified_tar,
+    coordinated_backup_lock,
+    coordinated_file_mutation_lock,
+    create_backup,
+    decrypt_backup,
+    restore_backup,
+)
 
 
 PASSPHRASE = "VetMed-Backup-Restore-Test-2026"
@@ -27,6 +37,67 @@ def _set_value(database: Path, value: str) -> None:
 def _read_value(database: Path) -> str:
     with sqlite3.connect(database) as connection:
         return connection.execute("SELECT value FROM recovery_probe").fetchone()[0]
+
+
+def test_backup_and_file_mutation_locks_share_one_postgresql_advisory_key(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, statement):
+            statements.append(statement)
+
+    def fake_connect(dsn):
+        assert dsn == "postgresql://vetmed:secret@127.0.0.1:55432/vetmed"
+        return FakeConnection()
+
+    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(connect=fake_connect))
+    url = "postgresql+psycopg://vetmed:secret@127.0.0.1:55432/vetmed"
+
+    with coordinated_backup_lock(url):
+        pass
+    with coordinated_file_mutation_lock(url):
+        pass
+
+    assert statements == [
+        "SELECT pg_advisory_lock(812734893)",
+        "SELECT pg_advisory_unlock(812734893)",
+        "SELECT pg_advisory_lock_shared(812734893)",
+        "SELECT pg_advisory_unlock_shared(812734893)",
+    ]
+
+
+def test_file_mutation_lock_releases_shared_lock_when_operation_fails(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, statement):
+            statements.append(statement)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "psycopg",
+        SimpleNamespace(connect=lambda dsn: FakeConnection()),
+    )
+    with pytest.raises(RuntimeError, match="simulated file failure"):
+        with coordinated_file_mutation_lock("postgresql://vetmed:secret@127.0.0.1:55432/vetmed"):
+            raise RuntimeError("simulated file failure")
+
+    assert statements == [
+        "SELECT pg_advisory_lock_shared(812734893)",
+        "SELECT pg_advisory_unlock_shared(812734893)",
+    ]
 
 
 def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
