@@ -174,6 +174,10 @@ def test_api_service_has_scoped_file_permissions_and_cannot_read_ca_signing_key(
     assert "vetmed-root-ca.key.pem" in script
     assert '/deny "${ServiceSid}:R"' in script
     assert "VetMed API LocalService identity" in script
+    assert '& icacls.exe $EnvPath /grant "${ServiceSid}:R"' in script
+    assert 'LocalService read-only access to the Vet med service environment file' in script
+    assert script.index('& icacls.exe $Server /grant') < script.index('& icacls.exe $EnvPath /grant')
+    assert script.index('& icacls.exe $EnvPath /grant') < script.index('Register-ScheduledTask')
 
 
 def _run_api_service_script() -> str:
