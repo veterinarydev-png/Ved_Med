@@ -29,6 +29,7 @@ MAGIC = b"VMBK01"  # Legacy one-shot AES-GCM format; retained for restore compat
 MAGIC_STREAM = b"VMBK02"  # Chunked AES-GCM format to avoid loading whole backups into RAM.
 MAX_ARCHIVE_BYTES = 20 * 1024 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 50 * 1024 * 1024 * 1024
+MAX_BACKUP_FILES = 250_000
 CHUNK_BYTES = 1024 * 1024
 
 
@@ -106,6 +107,10 @@ def pack_backup(passphrase: str, folder: Path, output: Path) -> None:
             raise ValueError(f"Backup source contains a symbolic link: {path}")
         if path.is_file() and path != (folder / "manifest.json"):
             manifest_files.append({"path": path.relative_to(folder).as_posix(), "size": path.stat().st_size, "sha256": sha256(path)})
+    if len(manifest_files) > MAX_BACKUP_FILES:
+        raise ValueError(
+            f"Backup contains more than the maximum supported {MAX_BACKUP_FILES:,} files"
+        )
     manifest = {
         "format": "VetMedBackup",
         "version": 1,
@@ -157,8 +162,12 @@ def _extract_verified_tar(tar_path: Path, payload_dir: Path) -> None:
     payload_dir.mkdir(parents=True, exist_ok=True)
     payload_root = payload_dir.resolve()
     total_size = 0
-    with tarfile.open(tar_path, "r:gz") as archive:
-        for member in archive.getmembers():
+    with tarfile.open(tar_path, "r|gz") as archive:
+        member_count = 0
+        for member in archive:
+            member_count += 1
+            if member_count > MAX_BACKUP_FILES + 1:
+                raise ValueError("Backup archive contains too many files and directories")
             name = PurePosixPath(member.name)
             if name.is_absolute() or ".." in name.parts or not name.parts:
                 raise ValueError("Unsafe path found inside backup")
@@ -247,6 +256,8 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
     files = manifest.get("files")
     if not isinstance(files, list):
         raise ValueError("Invalid backup manifest file list")
+    if len(files) > MAX_BACKUP_FILES:
+        raise ValueError("Backup manifest contains too many files")
     payload_root = payload_dir.resolve()
     seen: set[str] = set()
     total_manifest_size = 0
