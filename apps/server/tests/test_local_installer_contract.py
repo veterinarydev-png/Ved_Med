@@ -297,7 +297,7 @@ def test_file_mutation_routes_hold_shared_backup_lock_through_post_commit_cleanu
         "async def upload_attachment(",
         "def delete_attachment(",
     ):
-        assert "@_coordinate_file_mutation\\n" + function in api
+        assert "@_coordinate_file_mutation\n" + function in api
 
 def test_destructive_restore_requires_admin_and_protected_migration_credential():
     script = _restore_backup_script()
