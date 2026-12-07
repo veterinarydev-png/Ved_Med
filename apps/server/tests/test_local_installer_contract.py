@@ -443,14 +443,14 @@ def test_windows_first_run_acceptance_matches_the_api_readiness_payload():
     assert "$response.storage -eq 'writable'" in acceptance
     assert "$health.storage -ne 'writable'" in acceptance
     assert "storage_backend" not in acceptance
-    assert "VETMED_TEST_CA_THUMBPRINT" in acceptance
-    assert "VETMED_TEST_CA_RAWDATA" in acceptance
-    assert "VETMED_TEST_CA_PATH" not in acceptance
+    assert "'__CA_THUMBPRINT__'" in acceptance
+    assert "'__CA_RAWDATA__'" in acceptance
+    assert "'__API_URL__'" in acceptance
+    assert "'__RESULT_PATH__'" in acceptance
+    assert "$probeBody = $probeBody.Replace" in acceptance
+    assert "VETMED_TEST_" not in acceptance
     assert "$probeRoot = Join-Path $env:PUBLIC" in acceptance
     assert "icacls.exe $probeRoot" in acceptance
-    assert "VETMED_TEST_CA_THUMBPRINT" in acceptance
-    assert "VETMED_TEST_CA_RAWDATA" in acceptance
-    assert "VETMED_TEST_CA_PATH" not in acceptance
     assert "$env:TEMP" not in acceptance[acceptance.index("$standardUserName"):acceptance.index("Write-Host '[PASS] Ordinary non-admin Windows account") ]
 
 
