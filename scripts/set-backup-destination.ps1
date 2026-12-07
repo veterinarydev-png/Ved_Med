@@ -172,23 +172,48 @@ try {
     }
 } catch {
     $failure = $_
+    $rollbackSucceeded = !$environmentReplaced
     if ($environmentReplaced -and (Test-Path -LiteralPath $backupEnvironmentFile -PathType Leaf)) {
         try {
-            if ($ApiWasRunning) { Stop-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue }
+            if ($ApiWasRunning) {
+                Stop-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
+                $rollbackStopped = $false
+                $rollbackDeadline = [DateTime]::UtcNow.AddSeconds(30)
+                do {
+                    $rollbackTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
+                    if (!$rollbackTask -or $rollbackTask.State -notin @('Running', 'Queued')) {
+                        $rollbackStopped = $true
+                        break
+                    }
+                    Start-Sleep -Seconds 1
+                } while ([DateTime]::UtcNow -lt $rollbackDeadline)
+                if (!$rollbackStopped) {
+                    throw 'The Vet med API task could not be stopped for configuration rollback.'
+                }
+                $rollbackListeners = @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
+                if ($rollbackListeners.Count -gt 0) {
+                    $rollbackOwners = ($rollbackListeners | Select-Object -ExpandProperty OwningProcess -Unique) -join ', '
+                    throw "A process still listens on TCP/8765 (PID: $rollbackOwners). The previous .env was preserved at '$backupEnvironmentFile'; no live configuration file was replaced."
+                }
+            }
             $failedEnvironmentFile = $EnvironmentFile + '.' + [guid]::NewGuid().ToString('N') + '.failed'
             [IO.File]::Replace($backupEnvironmentFile, $EnvironmentFile, $failedEnvironmentFile)
             Remove-Item -LiteralPath $failedEnvironmentFile -Force -ErrorAction SilentlyContinue
+            $rollbackSucceeded = $true
             Write-Warning 'The new backup configuration was rolled back to the previous .env file.'
         } catch {
-            Write-Warning "Automatic .env rollback failed. Preserve '$backupEnvironmentFile' and keep the API stopped: $($_.Exception.Message)"
+            $rollbackSucceeded = $false
+            Write-Warning "Automatic .env rollback failed. Preserve '$backupEnvironmentFile'. Do not restart the API until its state and configuration have been checked: $($_.Exception.Message)"
         }
     }
-    if ($ApiWasRunning) {
+    if ($ApiWasRunning -and $rollbackSucceeded) {
         try {
             Start-ScheduledTask -TaskName 'VetMed API'
         } catch {
             Write-Warning "The API was previously running but could not be restarted after rollback: $($_.Exception.Message)"
         }
+    } elseif ($ApiWasRunning -and !$rollbackSucceeded) {
+        Write-Warning 'The previous API was running, but automatic rollback was not completed. The service was not restarted against an uncertain .env file.'
     }
     throw $failure
 } finally {
