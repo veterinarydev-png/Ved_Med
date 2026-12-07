@@ -25,7 +25,7 @@ if ($Listeners.Count -gt 0) {
   throw "A process is still listening on TCP/8765 (PID: $Owners). Stop the VetMed API/Task Scheduler service and rerun the restore."
 }
 $ApiTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-if ($ApiTask -and $ApiTask.State -eq 'Running') {
+if ($ApiTask -and $ApiTask.State -in @('Running', 'Queued')) {
   throw 'The VetMed API scheduled task is still running. Stop it with Stop-ScheduledTask -TaskName ''VetMed API'' and rerun the restore.'
 }
 
