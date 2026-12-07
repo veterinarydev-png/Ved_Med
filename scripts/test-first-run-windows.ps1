@@ -596,12 +596,6 @@ $securePassword = ConvertTo-SecureString -String $plainPassword -AsPlainText -Fo
 $probeRoot = $null
 $probeScript = $null
 $probeResult = $null
-$previousProbeEnvironment = @{
-    CaThumbprint = $env:VETMED_TEST_CA_THUMBPRINT
-    CaRawData = $env:VETMED_TEST_CA_RAWDATA
-    ApiUrl = $env:VETMED_TEST_API_URL
-    ResultPath = $env:VETMED_TEST_RESULT_PATH
-}
 $standardUserCreated = $false
 $probeBody = @'
 $ErrorActionPreference = 'Stop'
@@ -612,8 +606,8 @@ try {
         throw "The acceptance probe unexpectedly runs as an Administrator: $($identity.Name)"
     }
 
-    $expectedThumbprint = $env:VETMED_TEST_CA_THUMBPRINT
-    $expectedBytes = $env:VETMED_TEST_CA_RAWDATA
+    $expectedThumbprint = '__CA_THUMBPRINT__'
+    $expectedBytes = '__CA_RAWDATA__'
     if ([string]::IsNullOrWhiteSpace($expectedThumbprint) -or [string]::IsNullOrWhiteSpace($expectedBytes)) {
         throw 'The standard-user probe did not receive the expected clinic CA identity.'
     }
@@ -641,19 +635,23 @@ try {
     }
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $health = Invoke-RestMethod -Uri $env:VETMED_TEST_API_URL -TimeoutSec 15 -UseBasicParsing
+    $health = Invoke-RestMethod -Uri '__API_URL__' -TimeoutSec 15 -UseBasicParsing
     if ($health.status -ne 'ready' -or $health.database -ne 'reachable' -or $health.storage -ne 'writable') {
         throw "The standard-user HTTPS probe returned an unexpected health response: $($health | ConvertTo-Json -Compress)"
     }
 
-    [IO.File]::WriteAllText($env:VETMED_TEST_RESULT_PATH, "[PASS] Standard non-admin user '$($identity.Name)' verified LocalMachine\Root and completed the trusted clinic HTTPS health check.")
+    [IO.File]::WriteAllText('__RESULT_PATH__', "[PASS] Standard non-admin user '$($identity.Name)' verified LocalMachine\Root and completed the trusted clinic HTTPS health check.")
     exit 0
 }
 catch {
-    [IO.File]::WriteAllText($env:VETMED_TEST_RESULT_PATH, $_.Exception.ToString())
+    [IO.File]::WriteAllText('__RESULT_PATH__', $_.Exception.ToString())
     exit 1
 }
 '@
+$probeBody = $probeBody.Replace('__CA_THUMBPRINT__', $clinicCaThumbprint).
+    Replace('__CA_RAWDATA__', $clinicCaRawData).
+    Replace('__API_URL__', $ApiUrl).
+    Replace('__RESULT_PATH__', $probeResult)
 
 try {
     New-LocalUser -Name $standardUserName -Password $securePassword -PasswordNeverExpires -UserMayNotChangePassword -Description 'Temporary Vet med CI standard-user TLS acceptance account' | Out-Null
@@ -679,10 +677,6 @@ try {
     $probeResult = Join-Path $probeRoot 'result.log'
 
     [IO.File]::WriteAllText($probeScript, $probeBody, (New-Object System.Text.UTF8Encoding($false)))
-    $env:VETMED_TEST_CA_THUMBPRINT = $clinicCaThumbprint
-    $env:VETMED_TEST_CA_RAWDATA = $clinicCaRawData
-    $env:VETMED_TEST_API_URL = $ApiUrl
-    $env:VETMED_TEST_RESULT_PATH = $probeResult
     $credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$standardUserName", $securePassword)
     $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $probe = Start-Process -FilePath $powerShellExe -ArgumentList @(
@@ -708,18 +702,6 @@ try {
     Get-Content -LiteralPath $probeResult
 }
 finally {
-    foreach ($entry in @(
-        @{ Name = 'VETMED_TEST_CA_THUMBPRINT'; Value = $previousProbeEnvironment.CaThumbprint },
-        @{ Name = 'VETMED_TEST_CA_RAWDATA'; Value = $previousProbeEnvironment.CaRawData },
-        @{ Name = 'VETMED_TEST_API_URL'; Value = $previousProbeEnvironment.ApiUrl },
-        @{ Name = 'VETMED_TEST_RESULT_PATH'; Value = $previousProbeEnvironment.ResultPath }
-    )) {
-        if ($null -eq $entry.Value) {
-            Remove-Item -LiteralPath ("Env:" + $entry.Name) -ErrorAction SilentlyContinue
-        } else {
-            Set-Item -LiteralPath ("Env:" + $entry.Name) -Value $entry.Value
-        }
-    }
     if ($standardUserCreated) {
         Remove-LocalUser -Name $standardUserName -ErrorAction SilentlyContinue
     }
