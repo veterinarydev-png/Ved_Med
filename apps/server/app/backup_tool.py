@@ -299,6 +299,31 @@ def coordinated_backup_lock(database_url: str):
             connection.execute("SELECT pg_advisory_unlock(812734893)")
 
 
+@contextmanager
+def coordinated_file_mutation_lock(database_url: str):
+    """Hold a shared session-level lock until every file mutation has finished.
+
+    The transaction-level shared lock in request sessions ends at COMMIT, but
+    file replacement/deletion often happens immediately after that commit.
+    This separate connection keeps backups from snapshotting in that gap.
+    It uses the same advisory-lock key as coordinated_backup_lock.
+    """
+    parsed = make_url(database_url)
+    if parsed.get_backend_name() != "postgresql":
+        yield
+        return
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise RuntimeError("psycopg is required for coordinated file mutation") from exc
+    with psycopg.connect(pg_connection_string(database_url)) as connection:
+        connection.execute("SELECT pg_advisory_lock_shared(812734893)")
+        try:
+            yield
+        finally:
+            connection.execute("SELECT pg_advisory_unlock_shared(812734893)")
+
+
 def create_backup(destination: Path, database_url: str, data_dir: Path, passphrase: str) -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     output = destination / f"VetMed_{timestamp}.vmbak"
