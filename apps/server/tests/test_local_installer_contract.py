@@ -562,8 +562,8 @@ def test_first_run_grants_explicit_current_identity_access_to_clinic_join_packag
     current_identity = script.index("$setupIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()")
     directory_acl = script.index("& icacls.exe $joinDirectory")
     file_acl = script.index("& icacls.exe $joinPackage")
-    read_probe = script.index("[IO.File]::Open(")
-    package_hash = script.index("$joinPackageHash = (Get-FileHash")
+    read_probe = script.index("[IO.File]::Open(", file_acl)
+    package_hash = script.index("$joinPackageHash = (Get-FileHash", read_probe)
     assert current_identity < directory_acl < file_acl < read_probe < package_hash
     assert "currentUserDirectoryAce" in script
     assert "currentUserFileAce" in script
