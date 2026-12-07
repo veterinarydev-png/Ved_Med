@@ -330,6 +330,18 @@ def test_python_restore_entrypoint_requires_exclusive_offline_database_lock():
     assert "_restore_backup_unlocked(path, database_url, data_dir, passphrase, confirm)" in backup_tool
 
 
+def test_python_restore_entrypoint_uses_offline_postgresql_guard():
+    repository_root = Path(__file__).resolve().parents[3]
+    backup_tool = (repository_root / "apps" / "server" / "app" / "backup_tool.py").read_text(encoding="utf-8")
+    wrapper_start = backup_tool.index("def restore_backup(")
+    wrapper_end = backup_tool.index("def record_backup_audit(", wrapper_start)
+    wrapper = backup_tool[wrapper_start:wrapper_end]
+    assert "with coordinated_restore_lock(database_url):" in wrapper
+    assert "_restore_backup_unlocked(path, database_url, data_dir, passphrase, confirm)" in wrapper
+    assert "FROM pg_stat_activity" in backup_tool
+    assert "backend_type = 'client backend'" in backup_tool
+
+
 def test_destructive_restore_requires_admin_and_protected_migration_credential():
     script = _restore_backup_script()
     assert script.startswith("#requires -RunAsAdministrator")
