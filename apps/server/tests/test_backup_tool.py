@@ -125,6 +125,41 @@ def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
             decrypt_backup(backup, "Wrong-Backup-Passphrase-2026", Path(temporary))
 
 
+def test_backup_plaintext_staging_is_created_under_protected_data_directory(tmp_path, monkeypatch):
+    database = tmp_path / "clinic.sqlite"
+    _set_value(database, "snapshot")
+    data_dir = tmp_path / "protected-data"
+    (data_dir / "uploads").mkdir(parents=True)
+    (data_dir / "uploads" / "patient.txt").write_text("attachment", encoding="utf-8")
+    destination = tmp_path / "external-backups"
+    destination.mkdir()
+
+    temporary_directories = []
+    plaintext_tar_directories = []
+    original_temp_directory = backup_tool.tempfile.TemporaryDirectory
+    original_named_temporary_file = backup_tool.tempfile.NamedTemporaryFile
+
+    def capture_temp_directory(*args, **kwargs):
+        temporary_directories.append(Path(kwargs["dir"]) if kwargs.get("dir") else None)
+        return original_temp_directory(*args, **kwargs)
+
+    def capture_named_temporary_file(*args, **kwargs):
+        if kwargs.get("suffix") == ".tar.gz":
+            plaintext_tar_directories.append(Path(kwargs["dir"]) if kwargs.get("dir") else None)
+        return original_named_temporary_file(*args, **kwargs)
+
+    monkeypatch.setattr(backup_tool.tempfile, "TemporaryDirectory", capture_temp_directory)
+    monkeypatch.setattr(backup_tool.tempfile, "NamedTemporaryFile", capture_named_temporary_file)
+
+    output = create_backup(destination, f"sqlite:///{database.as_posix()}", data_dir, PASSPHRASE)
+
+    assert output.is_file()
+    assert temporary_directories == [data_dir]
+    assert len(plaintext_tar_directories) == 1
+    assert plaintext_tar_directories[0] is not None
+    assert plaintext_tar_directories[0].is_relative_to(data_dir)
+
+
 def test_sqlite_restore_recovers_database_and_uploads(tmp_path):
     database = tmp_path / "clinic.sqlite"
     _set_value(database, "before-restore")
