@@ -217,13 +217,13 @@ catch {
 
 # Stop the existing API before replacing runtime files or resetting ACLs.
 $ExistingApiTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-if ($ExistingApiTask -and $ExistingApiTask.State -eq 'Running') {
+if ($ExistingApiTask -and $ExistingApiTask.State -in @('Running', 'Queued')) {
     Write-Host '[Vet med] Stopping the API before updating server files...' -ForegroundColor Cyan
     Stop-ScheduledTask -TaskName 'VetMed API'
     $ApiStopped = $false
     for ($attempt = 1; $attempt -le 30; $attempt++) {
         $CurrentApiTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-        if (!$CurrentApiTask -or $CurrentApiTask.State -ne 'Running') {
+        if (!$CurrentApiTask -or $CurrentApiTask.State -notin @('Running', 'Queued')) {
             $ApiStopped = $true
             break
         }
@@ -232,6 +232,15 @@ if ($ExistingApiTask -and $ExistingApiTask.State -eq 'Running') {
     if (!$ApiStopped) {
         throw 'The existing VetMed API did not stop within 30 seconds. Server files were not replaced.'
     }
+}
+
+# A task can report Ready after its PowerShell parent exits while a child
+# Uvicorn process remains alive. Never replace files or ACLs while TCP/8765
+# still has a listener.
+$remainingApiListeners = @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
+if ($remainingApiListeners.Count -gt 0) {
+    $listenerOwners = ($remainingApiListeners | Select-Object -ExpandProperty OwningProcess -Unique) -join ', '
+    throw "A process still listens on Vet med API port 8765 (PID: $listenerOwners). Server files and ACLs were not changed."
 }
 
 # Do not change ProgramData ACLs while the API is still running. The service
