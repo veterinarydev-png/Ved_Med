@@ -111,7 +111,7 @@ if (!(Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
 if ($LASTEXITCODE -ne 0) {
   throw "Could not grant LocalService read-only access to the Vet med service environment file: $EnvPath"
 }
-& $PSScriptRoot /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
+& icacls.exe $PSScriptRoot /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService read access to the service scripts.' }
 & icacls.exe $DataDir /grant "${ServiceSid}:(OI)(CI)M" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService write access to the clinic data and log directory.' }
