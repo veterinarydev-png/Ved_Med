@@ -7,7 +7,10 @@ import sys
 import traceback
 from pathlib import Path
 import time
+from datetime import datetime, timedelta, timezone
 
+from cryptography import x509
+from cryptography.x509.oid import ExtensionOID
 from uvicorn.importer import import_from_string
 
 from sqlalchemy import create_engine, text
@@ -53,6 +56,30 @@ def verify_schema() -> int:
 
 
 
+def validate_tls_certificate(certificate_path: Path) -> timedelta:
+    """Validate the server leaf certificate validity and required clinic DNS SAN."""
+    certificate = x509.load_pem_x509_certificate(certificate_path.read_bytes())
+    now = datetime.now(timezone.utc)
+    if certificate.not_valid_before_utc > now:
+        raise ValueError("The Vet med TLS server certificate is not valid yet")
+    if certificate.not_valid_after_utc <= now:
+        raise ValueError("The Vet med TLS server certificate has expired; renew it with scripts/renew-lan-server-certificate.ps1")
+
+    san = certificate.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME).value
+    if "vetmed.local" not in san.get_values_for_type(x509.DNSName):
+        raise ValueError("The Vet med TLS server certificate is missing the required vetmed.local DNS SAN")
+
+    remaining = certificate.not_valid_after_utc - now
+    if remaining <= timedelta(days=30):
+        print(
+            f"WARNING: Vet med TLS server certificate expires in {remaining.days} days. "
+            "Renew it with scripts/renew-lan-server-certificate.ps1.",
+            file=sys.stderr,
+            flush=True,
+        )
+    return remaining
+
+
 def validate_runtime(tls_cert: Path | None, tls_key: Path | None) -> int:
     """Fail before launching Uvicorn if the ASGI app or its TLS pair cannot load."""
     try:
@@ -71,6 +98,7 @@ def validate_runtime(tls_cert: Path | None, tls_key: Path | None) -> int:
         if (tls_cert is None) != (tls_key is None):
             raise ValueError("TLS certificate and private key must be supplied together")
         if tls_cert is not None and tls_key is not None:
+            validate_tls_certificate(tls_cert)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(certfile=str(tls_cert), keyfile=str(tls_key))
             print("TLS certificate and private key loaded successfully.", flush=True)
