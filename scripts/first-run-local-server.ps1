@@ -411,6 +411,24 @@ if ($LASTEXITCODE -ne 0 -or $psqlClientVersion -notmatch '\(PostgreSQL\)\s+17\.'
     throw "Vet med requires PostgreSQL 17 client tools. Detected: $psqlClientVersion"
 }
 
+# Never adopt a service solely because its Windows service name matches Vet med.
+# Confirm that it runs the exact isolated pg_ctl/data directory and dedicated
+# local service identity created by this installer.
+$managedServiceDetails = Get-CimInstance -ClassName Win32_Service -Filter "Name='$PostgresServiceName'" -ErrorAction Stop
+$expectedPgCtlPath = [IO.Path]::GetFullPath((Join-Path $PostgresBin 'pg_ctl.exe'))
+$expectedDataPath = [IO.Path]::GetFullPath($PostgresDataDirectory).TrimEnd('\')
+$servicePathName = [string]$managedServiceDetails.PathName
+if (
+    $servicePathName -notmatch [regex]::Escape($expectedPgCtlPath) -or
+    $servicePathName -notmatch [regex]::Escape($expectedDataPath)
+) {
+    throw "The existing '$PostgresServiceName' service does not point to the Vet med isolated PostgreSQL installation/data directory. Refusing to adopt it. Detected service path: $servicePathName"
+}
+if ([string]$managedServiceDetails.StartName -notmatch '(?i)(^|\\)VetMedPostgres$') {
+    throw "The existing '$PostgresServiceName' service does not run as the dedicated VetMedPostgres account. Detected account: $($managedServiceDetails.StartName)"
+}
+Write-Host '[PASS] Existing PostgreSQL service identity, binary and data directory match the Vet med managed instance.' -ForegroundColor Green
+
 $pgSuperPassword = (Get-Content -LiteralPath $superSecretFile -Raw).Trim()
 if (!$pgSuperPassword) { throw 'The protected PostgreSQL setup credential is empty.' }
 if ($service.Status -ne 'Running') { Start-Service -Name $PostgresServiceName }
@@ -426,6 +444,19 @@ if (!$databaseReady) { throw 'The PostgreSQL service did not become ready within
 $serverVersionText = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW server_version_num').Trim()
 if ($LASTEXITCODE -ne 0 -or !$serverVersionText -or [int]$serverVersionText -lt 170000 -or [int]$serverVersionText -ge 180000) {
     throw "Vet med requires a PostgreSQL 17 server. Detected server_version_num: $serverVersionText"
+}
+$serverDataDirectoryText = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW data_directory').Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($serverDataDirectoryText)) {
+    throw 'Could not read the PostgreSQL data_directory. Refusing to modify a database whose storage location is not verified.'
+}
+$expectedDataPath = [IO.Path]::GetFullPath($PostgresDataDirectory).TrimEnd('\')
+$actualDataPath = [IO.Path]::GetFullPath($serverDataDirectoryText).TrimEnd('\')
+if ($actualDataPath -ine $expectedDataPath) {
+    throw "The PostgreSQL server at port $PostgresPort uses data directory '$actualDataPath', not the Vet med managed directory '$expectedDataPath'. Refusing to alter it."
+}
+$serverPortText = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW port').Trim()
+if ($LASTEXITCODE -ne 0 -or $serverPortText -cne "$PostgresPort") {
+    throw "The PostgreSQL cluster is configured for port '$serverPortText', not Vet med's dedicated port $PostgresPort."
 }
 
 # PostgreSQL is a server-side dependency, not a LAN service. Explicitly bind it
