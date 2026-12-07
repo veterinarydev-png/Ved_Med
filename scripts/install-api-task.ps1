@@ -9,13 +9,13 @@ if (!(Test-Path $EnvPath)) { throw "Missing $EnvPath. Copy .env.example to apps/
 
 # Stop the existing API before pip can replace libraries loaded by its process.
 $EarlyExistingTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-if ($EarlyExistingTask -and $EarlyExistingTask.State -eq 'Running') {
+if ($EarlyExistingTask -and $EarlyExistingTask.State -in @('Running', 'Queued')) {
   Write-Host 'Stopping VetMed API before updating Python dependencies...' -ForegroundColor Cyan
   Stop-ScheduledTask -TaskName 'VetMed API'
   $EarlyStopConfirmed = $false
   for ($attempt = 1; $attempt -le 30; $attempt++) {
     $CurrentTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-    if (!$CurrentTask -or $CurrentTask.State -ne 'Running') {
+    if (!$CurrentTask -or $CurrentTask.State -notin @('Running', 'Queued')) {
       $EarlyStopConfirmed = $true
       break
     }
@@ -24,6 +24,12 @@ if ($EarlyExistingTask -and $EarlyExistingTask.State -eq 'Running') {
   if (!$EarlyStopConfirmed) {
     throw 'The existing VetMed API did not stop within 30 seconds. Python dependencies were not updated.'
   }
+}
+
+$earlyListeners = @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
+if ($earlyListeners.Count -gt 0) {
+  $listenerOwners = ($earlyListeners | Select-Object -ExpandProperty OwningProcess -Unique) -join ', '
+  throw "A process still listens on Vet med API port 8765 (PID: $listenerOwners). Python dependencies were not updated."
 }
 
 if (!(Get-Command py -ErrorAction SilentlyContinue)) { throw 'Install Python 3.12+ and enable the py launcher first.' }
@@ -46,13 +52,13 @@ New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'logs') | Out-Null
 # scheduled task. This keeps schema changes away from live clinic requests and
 # makes re-running the installer after a TLS/configuration change deterministic.
 $ExistingTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
+if ($ExistingTask -and $ExistingTask.State -in @('Running', 'Queued')) {
   Write-Host 'Stopping the existing VetMed API task before updating the server...' -ForegroundColor Cyan
   Stop-ScheduledTask -TaskName 'VetMed API'
   $Stopped = $false
   for ($attempt = 1; $attempt -le 30; $attempt++) {
     $CurrentTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-    if (!$CurrentTask -or $CurrentTask.State -ne 'Running') {
+    if (!$CurrentTask -or $CurrentTask.State -notin @('Running', 'Queued')) {
       $Stopped = $true
       break
     }
@@ -61,6 +67,11 @@ if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
   if (!$Stopped) {
     throw 'The existing VetMed API task did not stop within 30 seconds. No database migration was started.'
   }
+}
+$remainingListeners = @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
+if ($remainingListeners.Count -gt 0) {
+  $listenerOwners = ($remainingListeners | Select-Object -ExpandProperty OwningProcess -Unique) -join ', '
+  throw "A process still listens on Vet med API port 8765 (PID: $listenerOwners). No database migration was started."
 }
 
 # The in-app backup target must be explicitly configured and writable by the
