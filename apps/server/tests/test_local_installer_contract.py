@@ -517,6 +517,8 @@ def test_service_preflight_imports_asgi_app_and_validates_tls_pair():
     preflight = _service_preflight_script()
     assert "validate-runtime" in preflight
     assert 'import_from_string("app.main:app")' in preflight
+    assert "async with application.router.lifespan_context(application)" in preflight
+    assert "asyncio.run(exercise_startup_lifespan())" in preflight
     assert "ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)" in preflight
     assert "context.load_cert_chain" in preflight
 
@@ -526,6 +528,8 @@ def test_windows_api_service_captures_native_process_streams_and_exit_codes():
     assert "Start-Process -FilePath $Python" in script
     assert "-RedirectStandardOutput $stdoutLog" in script
     assert "-RedirectStandardError $stderrLog" in script
+    assert "-WindowStyle Hidden" in script
+    assert "-NoNewWindow" not in script
     assert "-WorkingDirectory $Server" in script
     assert "Stage '$Stage' exited with code $exitCode" in script
     assert "Uvicorn stopped with exit code" in script
