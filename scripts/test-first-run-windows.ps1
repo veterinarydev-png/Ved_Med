@@ -182,7 +182,7 @@ function Write-ApiTaskDiagnostics {
     $apiLogDirectory = Join-Path $dataRoot 'logs'
     $apiLogs = @()
     if (Test-Path -LiteralPath $apiLogDirectory -PathType Container) {
-        $apiLogs = @(Get-ChildItem -LiteralPath $apiLogDirectory -Filter 'api-*.log' -File -ErrorAction SilentlyContinue |
+        $apiLogs = @(Get-ChildItem -LiteralPath $apiLogDirectory -Filter 'api-*' -File -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 3)
     }
     if ($apiLogs.Count -eq 0) {
