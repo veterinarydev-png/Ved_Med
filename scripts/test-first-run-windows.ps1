@@ -78,6 +78,171 @@ function Wait-ForApi {
     throw "Local API readiness failed after $TimeoutSeconds seconds: $lastError"
 }
 
+function Protect-VetMedDiagnosticText {
+    param([AllowNull()][string]$Text)
+
+    if ($null -eq $Text) { return '' }
+    $safeText = $Text
+    $secretDirectory = Join-Path $ProgramDataRoot 'secrets'
+    foreach ($secretName in @(
+        'postgres-superuser.secret',
+        'postgres-service.secret',
+        'database-app.secret',
+        'database-runtime.secret',
+        'database-migration-url.secret'
+    )) {
+        $secretPath = Join-Path $secretDirectory $secretName
+        if (!(Test-Path -LiteralPath $secretPath -PathType Leaf)) { continue }
+        try {
+            $secret = (Get-Content -LiteralPath $secretPath -Raw -ErrorAction Stop).Trim()
+            if ($secret.Length -gt 0) {
+                $safeText = $safeText.Replace($secret, '[REDACTED]')
+                try {
+                    $escapedSecret = [Uri]::EscapeDataString($secret)
+                    if ($escapedSecret -ne $secret) {
+                        $safeText = $safeText.Replace($escapedSecret, '[REDACTED]')
+                    }
+                } catch { }
+            }
+        } catch {
+            # Never print credentials if a protected-secret read fails.
+        }
+    }
+
+    $safeText = [regex]::Replace(
+        $safeText,
+        '(?i)(password|passwd|pwd|secret|token)(\s*[=:]\s*)("[^"]*"|''[^'']*''|[^\s;,]+)',
+        '$1$2[REDACTED]'
+    )
+    $safeText = [regex]::Replace(
+        $safeText,
+        '(?i)(postgres(?:ql)?(?:\+\w+)?://[^:/@\s]+:)[^@/\s]+@',
+        '$1[REDACTED]@'
+    )
+    return $safeText
+}
+
+function Write-ApiTaskDiagnostics {
+    param([Parameter(Mandatory = $true)][string]$Reason)
+
+    Write-Host ''
+    Write-Host '========== Vet med API startup diagnostics ==========' -ForegroundColor Yellow
+    Write-Host "Failure: $(Protect-VetMedDiagnosticText $Reason)"
+
+    $taskName = 'VetMed API'
+    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($task) {
+        Write-Host "[TASK] State=$($task.State); User=$($task.Principal.UserId); LogonType=$($task.Principal.LogonType)"
+        foreach ($action in @($task.Actions)) {
+            Write-Host "[TASK ACTION] Execute=$($action.Execute); Arguments=$(Protect-VetMedDiagnosticText ([string]$action.Arguments)); WorkingDirectory=$($action.WorkingDirectory)"
+        }
+        try {
+            $taskInfo = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction Stop
+            $resultCode = [int64]$taskInfo.LastTaskResult
+            $resultHex = '0x{0:X8}' -f ($resultCode -band 0xffffffff)
+            Write-Host "[TASK INFO] LastRunTime=$($taskInfo.LastRunTime); LastTaskResult=$resultCode ($resultHex); NextRunTime=$($taskInfo.NextRunTime); MissedRuns=$($taskInfo.NumberOfMissedRuns)"
+        } catch {
+            Write-Host "[TASK INFO ERROR] $(Protect-VetMedDiagnosticText $_.Exception.Message)"
+        }
+    } else {
+        Write-Host '[TASK] VetMed API scheduled task does not exist.'
+    }
+
+    $postgres = Get-Service -Name 'VetMedPostgreSQL17' -ErrorAction SilentlyContinue
+    if ($postgres) {
+        Write-Host "[POSTGRES SERVICE] Name=$($postgres.Name); Status=$($postgres.Status); StartType=$($postgres.StartType)"
+    } else {
+        Write-Host '[POSTGRES SERVICE] VetMedPostgreSQL17 not found.'
+    }
+
+    $serverRoot = Join-Path $ProgramDataRoot 'apps\server'
+    $dataRoot = Join-Path $ProgramDataRoot 'data'
+    $paths = @(
+        (Join-Path $serverRoot '.env'),
+        (Join-Path $ProgramDataRoot 'scripts\run-api-service.ps1'),
+        (Join-Path $serverRoot '.venv\Scripts\python.exe'),
+        (Join-Path $serverRoot 'certs\vetmed-server.crt.pem'),
+        (Join-Path $serverRoot 'certs\vetmed-server.key.pem'),
+        $dataRoot,
+        (Join-Path $dataRoot 'logs')
+    )
+    foreach ($path in $paths) {
+        if (Test-Path -LiteralPath $path) {
+            Write-Host "[ACL] $path"
+            $aclOutput = @(& icacls.exe $path 2>&1)
+            foreach ($line in $aclOutput) {
+                Write-Host (Protect-VetMedDiagnosticText ([string]$line))
+            }
+        } else {
+            Write-Host "[MISSING] $path"
+        }
+    }
+
+    $apiLogDirectory = Join-Path $dataRoot 'logs'
+    $apiLogs = @()
+    if (Test-Path -LiteralPath $apiLogDirectory -PathType Container) {
+        $apiLogs = @(Get-ChildItem -LiteralPath $apiLogDirectory -Filter 'api-*.log' -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+    }
+    if ($apiLogs.Count -eq 0) {
+        Write-Host '[API LOG] No api-*.log file was created. The service may have exited before opening its log.'
+    } else {
+        foreach ($apiLog in $apiLogs) {
+            Write-Host "[API LOG] $($apiLog.FullName) ($($apiLog.Length) bytes; modified $($apiLog.LastWriteTime))"
+            Get-Content -LiteralPath $apiLog.FullName -Tail 45 -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-Host (Protect-VetMedDiagnosticText ([string]$_))
+            }
+        }
+    }
+
+    try {
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction Stop)
+        if ($listeners.Count -eq 0) {
+            Write-Host '[PORT] Nothing is listening on TCP 8765.'
+        } else {
+            foreach ($listener in $listeners) {
+                Write-Host "[PORT] LocalAddress=$($listener.LocalAddress); LocalPort=$($listener.LocalPort); OwningProcess=$($listener.OwningProcess)"
+            }
+        }
+    } catch {
+        Write-Host "[PORT CHECK ERROR] $(Protect-VetMedDiagnosticText $_.Exception.Message)"
+    }
+
+    $serviceProcesses = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -in @('python.exe', 'powershell.exe') -and $_.CommandLine -match 'VetMed|Vet med'
+    })
+    if ($serviceProcesses.Count -eq 0) {
+        Write-Host '[PROCESS] No Vet med Python/PowerShell service process is currently visible.'
+    } else {
+        foreach ($process in $serviceProcesses) {
+            $commandLine = Protect-VetMedDiagnosticText ([string]$process.CommandLine)
+            Write-Host "[PROCESS] Name=$($process.Name); PID=$($process.ProcessId); ParentPID=$($process.ParentProcessId); Path=$($process.ExecutablePath); CommandLine=$commandLine"
+        }
+    }
+
+    try {
+        $events = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'Microsoft-Windows-TaskScheduler/Operational'
+            StartTime = (Get-Date).AddMinutes(-30)
+        } -ErrorAction Stop | Where-Object {
+            $_.Message -match 'VetMed API'
+        } | Sort-Object TimeCreated | Select-Object -Last 12)
+        if ($events.Count -eq 0) {
+            Write-Host '[TASK SCHEDULER EVENTS] No matching events found in the last 30 minutes.'
+        } else {
+            foreach ($event in $events) {
+                Write-Host "[TASK EVENT] $($event.TimeCreated) ID=$($event.Id) Level=$($event.LevelDisplayName)"
+                Write-Host (Protect-VetMedDiagnosticText ([string]$event.Message))
+            }
+        }
+    } catch {
+        Write-Host "[TASK SCHEDULER EVENTS ERROR] $(Protect-VetMedDiagnosticText $_.Exception.Message)"
+    }
+
+    Write-Host '========== End Vet med API startup diagnostics ==========' -ForegroundColor Yellow
+    Write-Host ''
+}
+
 # The image PostgreSQL 14 instance is preserved. The Vet med test gets a
 # separate installation root, database directory and Windows service.
 if ($UseIsolatedPostgresInstaller) {
@@ -230,6 +395,7 @@ if ($setup.ExitCode -ne 0) {
     if (Test-Path -LiteralPath $log) {
         Get-Content -LiteralPath $log -Tail 120
     }
+    Write-ApiTaskDiagnostics -Reason "First-run provisioning exited with code $($setup.ExitCode)."
     throw "First-run provisioning failed with exit code $($setup.ExitCode)."
 }
 
