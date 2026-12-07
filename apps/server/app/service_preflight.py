@@ -10,6 +10,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtensionOID
 from uvicorn.importer import import_from_string
 
@@ -64,6 +66,23 @@ def validate_tls_certificate(certificate_path: Path) -> timedelta:
         raise ValueError("The Vet med TLS server certificate is not valid yet")
     if certificate.not_valid_after_utc <= now:
         raise ValueError("The Vet med TLS server certificate has expired; renew it with scripts/renew-lan-server-certificate.ps1")
+
+    root_path = certificate_path.parent / "vetmed-root-ca.crt.pem"
+    if not root_path.is_file():
+        raise FileNotFoundError(f"The Vet med clinic root CA certificate is missing: {root_path}")
+    root_certificate = x509.load_pem_x509_certificate(root_path.read_bytes())
+    if root_certificate.not_valid_before_utc > now or root_certificate.not_valid_after_utc <= now:
+        raise ValueError("The Vet med clinic root CA certificate is outside its validity period; deliberate CA rotation and client re-join are required")
+    if certificate.issuer != root_certificate.subject:
+        raise ValueError("The Vet med TLS server certificate was not issued by the configured clinic root CA")
+    try:
+        root_certificate.public_key().verify(
+            certificate.signature,
+            certificate.tbs_certificate_bytes,
+            ec.ECDSA(certificate.signature_hash_algorithm),
+        )
+    except (InvalidSignature, TypeError, ValueError) as exc:
+        raise ValueError("The Vet med TLS server certificate signature does not match the configured clinic root CA") from exc
 
     san = certificate.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME).value
     if "vetmed.local" not in san.get_values_for_type(x509.DNSName):
