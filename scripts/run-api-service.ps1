@@ -34,7 +34,7 @@ function Invoke-ApiPythonProcess {
   Write-ApiLog "[$(Get-Date -Format o)] Starting stage '$Stage': $Python $($Arguments -join ' ')"
 
   try {
-    $process = Start-Process -FilePath $Python -ArgumentList $Arguments -WorkingDirectory $Server -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -NoNewWindow -Wait -PassThru -ErrorAction Stop
+    $process = Start-Process -FilePath $Python -ArgumentList $Arguments -WorkingDirectory $Server -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
   } catch {
     Write-ApiLog "[$(Get-Date -Format o)] Could not start stage '$Stage': $($_.Exception.ToString())"
     throw
