@@ -412,6 +412,8 @@ if (!(Test-Path -LiteralPath $clinicCaPath -PathType Leaf)) {
     throw "The first-run setup did not leave the public clinic CA certificate at $clinicCaPath."
 }
 $clinicCa = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($clinicCaPath)
+$clinicCaThumbprint = $clinicCa.Thumbprint
+$clinicCaRawData = [Convert]::ToBase64String($clinicCa.RawData)
 $machineRootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
     [System.Security.Cryptography.X509Certificates.StoreName]::Root,
     [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
@@ -582,10 +584,12 @@ $randomPasswordBytes = New-Object byte[] 32
 [System.Security.Cryptography.RandomNumberGenerator]::Fill($randomPasswordBytes)
 $plainPassword = [Convert]::ToBase64String($randomPasswordBytes) + 'aA1!'
 $securePassword = ConvertTo-SecureString -String $plainPassword -AsPlainText -Force
-$probeScript = Join-Path $env:TEMP ("VetMed-StandardUserProbe-" + [guid]::NewGuid().ToString('N') + '.ps1')
-$probeResult = Join-Path $env:TEMP ("VetMed-StandardUserProbe-" + [guid]::NewGuid().ToString('N') + '.log')
+$probeRoot = $null
+$probeScript = $null
+$probeResult = $null
 $previousProbeEnvironment = @{
-    CaPath = $env:VETMED_TEST_CA_PATH
+    CaThumbprint = $env:VETMED_TEST_CA_THUMBPRINT
+    CaRawData = $env:VETMED_TEST_CA_RAWDATA
     ApiUrl = $env:VETMED_TEST_API_URL
     ResultPath = $env:VETMED_TEST_RESULT_PATH
 }
@@ -599,7 +603,11 @@ try {
         throw "The acceptance probe unexpectedly runs as an Administrator: $($identity.Name)"
     }
 
-    $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($env:VETMED_TEST_CA_PATH)
+    $expectedThumbprint = $env:VETMED_TEST_CA_THUMBPRINT
+    $expectedBytes = $env:VETMED_TEST_CA_RAWDATA
+    if ([string]::IsNullOrWhiteSpace($expectedThumbprint) -or [string]::IsNullOrWhiteSpace($expectedBytes)) {
+        throw 'The standard-user probe did not receive the expected clinic CA identity.'
+    }
     $store = [System.Security.Cryptography.X509Certificates.X509Store]::new(
         [System.Security.Cryptography.X509Certificates.StoreName]::Root,
         [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
@@ -608,21 +616,19 @@ try {
         $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
         $matches = $store.Certificates.Find(
             [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
-            $certificate.Thumbprint,
+            $expectedThumbprint,
             $false
         )
-        $expectedBytes = [Convert]::ToBase64String($certificate.RawData)
         $exactMatches = @($matches | Where-Object {
             [Convert]::ToBase64String($_.RawData) -ceq $expectedBytes
         })
         if ($exactMatches.Count -lt 1) {
-            throw "The standard user cannot read the exact clinic CA from LocalMachine\Root (thumbprint $($certificate.Thumbprint))."
+            throw "The standard user cannot verify the exact clinic CA in LocalMachine\\Root (thumbprint $expectedThumbprint)."
         }
     }
     finally {
         $store.Close()
         $store.Dispose()
-        $certificate.Dispose()
     }
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -650,8 +656,22 @@ try {
         throw 'The temporary employee acceptance account was unexpectedly added to the Administrators group.'
     }
 
+    # The ordinary user's profile TEMP is different from the administrator's.
+    # Use an isolated public staging folder and grant only the throwaway test
+    # account access to its probe script and result marker.
+    $probeRoot = Join-Path $env:PUBLIC ("VetMed-StandardUserProbe-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $probeRoot | Out-Null
+    $probeAclOutput = @(& icacls.exe $probeRoot /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' "*$($standardSid):(OI)(CI)M" 2>&1)
+    $probeAclExitCode = $LASTEXITCODE
+    if ($probeAclExitCode -ne 0) {
+        throw "Could not grant the temporary standard user access to the HTTPS probe folder: $($probeAclOutput -join ' ')"
+    }
+    $probeScript = Join-Path $probeRoot 'probe.ps1'
+    $probeResult = Join-Path $probeRoot 'result.log'
+
     [IO.File]::WriteAllText($probeScript, $probeBody, (New-Object System.Text.UTF8Encoding($false)))
-    $env:VETMED_TEST_CA_PATH = $clinicCaPath
+    $env:VETMED_TEST_CA_THUMBPRINT = $clinicCaThumbprint
+    $env:VETMED_TEST_CA_RAWDATA = $clinicCaRawData
     $env:VETMED_TEST_API_URL = $ApiUrl
     $env:VETMED_TEST_RESULT_PATH = $probeResult
     $credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$standardUserName", $securePassword)
@@ -680,7 +700,8 @@ try {
 }
 finally {
     foreach ($entry in @(
-        @{ Name = 'VETMED_TEST_CA_PATH'; Value = $previousProbeEnvironment.CaPath },
+        @{ Name = 'VETMED_TEST_CA_THUMBPRINT'; Value = $previousProbeEnvironment.CaThumbprint },
+        @{ Name = 'VETMED_TEST_CA_RAWDATA'; Value = $previousProbeEnvironment.CaRawData },
         @{ Name = 'VETMED_TEST_API_URL'; Value = $previousProbeEnvironment.ApiUrl },
         @{ Name = 'VETMED_TEST_RESULT_PATH'; Value = $previousProbeEnvironment.ResultPath }
     )) {
@@ -693,7 +714,9 @@ finally {
     if ($standardUserCreated) {
         Remove-LocalUser -Name $standardUserName -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $probeScript, $probeResult -Force -ErrorAction SilentlyContinue
+    if ($probeRoot -and (Test-Path -LiteralPath $probeRoot)) {
+        Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $plainPassword = $null
     $randomPasswordBytes = $null
     $securePassword = $null
