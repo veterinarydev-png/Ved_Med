@@ -113,7 +113,9 @@ def pack_backup(passphrase: str, folder: Path, output: Path) -> None:
         "files": manifest_files,
     }
     (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as temp_tar:
+    # The archive is plaintext until AES-GCM encryption completes. Keep it
+    # inside the protected staging directory, never the shared OS temp folder.
+    with tempfile.NamedTemporaryFile(suffix=".tar.gz", dir=folder.parent, delete=False) as temp_tar:
         tar_path = Path(temp_tar.name)
     temp_output: Path | None = None
     try:
@@ -327,7 +329,8 @@ def coordinated_file_mutation_lock(database_url: str):
 def create_backup(destination: Path, database_url: str, data_dir: Path, passphrase: str) -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     output = destination / f"VetMed_{timestamp}.vmbak"
-    with tempfile.TemporaryDirectory(prefix="vetmed-backup-") as temp:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vetmed-backup-", dir=data_dir) as temp:
         folder = Path(temp) / "payload"
         folder.mkdir()
         with coordinated_backup_lock(database_url):
@@ -367,7 +370,8 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
     if not confirm:
         raise RuntimeError("Restore is destructive. Supply --confirm-destructive after stopping the API and verifying the target.")
     parsed = make_url(database_url)
-    with tempfile.TemporaryDirectory(prefix="vetmed-restore-") as temp:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vetmed-restore-", dir=data_dir) as temp:
         stage = Path(temp)
         manifest = decrypt_backup(path, passphrase, stage)
         payload = stage / "payload"
@@ -570,7 +574,8 @@ def main() -> None:
         record_backup_audit("BACKUP_CREATE", result)
         print(f"Encrypted backup created: {result}")
     elif args.command == "verify":
-        with tempfile.TemporaryDirectory(prefix="vetmed-verify-") as temp:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="vetmed-verify-", dir=DATA_DIR) as temp:
             manifest = decrypt_backup(args.file, first, Path(temp))
         record_backup_audit("BACKUP_VERIFY", args.file)
         print(f"Backup valid. Created: {manifest['created_at']}; files: {len(manifest['files'])}")
