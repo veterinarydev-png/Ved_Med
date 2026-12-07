@@ -69,20 +69,26 @@ if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
 if ($env:VETMED_BACKUP_DIR) {
   try { $BackupDir = [IO.Path]::GetFullPath($env:VETMED_BACKUP_DIR) }
   catch { throw "Invalid VETMED_BACKUP_DIR: $($env:VETMED_BACKUP_DIR)" }
+  if ($BackupDir.StartsWith('\\')) {
+    throw 'VETMED_BACKUP_DIR must be a local NTFS drive. Network shares are not supported by the LocalService API identity.'
+  }
   $BackupDriveRoot = [IO.Path]::GetPathRoot($BackupDir)
   $SystemDriveRoot = [IO.Path]::GetPathRoot($env:SystemDrive + [IO.Path]::DirectorySeparatorChar)
   if (!$BackupDriveRoot -or $BackupDriveRoot -ieq $SystemDriveRoot) {
-    throw 'VETMED_BACKUP_DIR must be on a separate mounted drive or a dedicated network share, not the Windows system drive.'
+    throw 'VETMED_BACKUP_DIR must be on a separate local drive, not the Windows system drive.'
   }
   if ($BackupDir.Length -ge 3 -and $BackupDir[1] -eq ':' -and $BackupDir[2] -eq [IO.Path]::DirectorySeparatorChar) {
     try { $BackupDrive = [System.IO.DriveInfo]::new($BackupDriveRoot) }
     catch { throw "Could not inspect backup drive $BackupDriveRoot" }
     if (!$BackupDrive.IsReady) { throw "Backup drive $BackupDriveRoot is not ready. Connect it before installing the API task." }
+    if ($BackupDrive.DriveFormat -ine 'NTFS') {
+      throw "Backup drive $BackupDriveRoot must use NTFS so LocalService access can be secured with Windows ACLs (detected: $($BackupDrive.DriveFormat))."
+    }
   }
   New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
   & icacls.exe $BackupDir /grant '*S-1-5-19:(OI)(CI)M' /T /C | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    Write-Warning 'Could not grant the VetMed API LocalService identity access to the backup folder. Confirm that LocalService can write to VETMED_BACKUP_DIR; exFAT/removable filesystems may not support Windows ACLs.'
+    throw 'Could not grant the VetMed API LocalService identity access to the backup folder. The backup destination was not enabled.'
   }
 } else {
   Write-Warning 'VETMED_BACKUP_DIR is not configured. In-app backup creation remains disabled until a separate backup destination is configured and the API task is restarted.'
