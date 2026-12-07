@@ -222,10 +222,14 @@ try {
     }
     if (Test-Path -LiteralPath $backupEnvironmentFile) {
         # Keep a backup only when rollback itself failed; otherwise remove it.
-        $currentText = [IO.File]::ReadAllText($EnvironmentFile)
-        $backupText = [IO.File]::ReadAllText($backupEnvironmentFile)
-        if ($currentText -eq $backupText) {
-            Remove-Item -LiteralPath $backupEnvironmentFile -Force -ErrorAction SilentlyContinue
+        try {
+            $currentText = [IO.File]::ReadAllText($EnvironmentFile)
+            $backupText = [IO.File]::ReadAllText($backupEnvironmentFile)
+            if ($currentText -eq $backupText) {
+                Remove-Item -LiteralPath $backupEnvironmentFile -Force -ErrorAction SilentlyContinue
+            }
+        } catch {
+            Write-Warning "Could not inspect the temporary .env rollback file '$backupEnvironmentFile'. Preserve it and verify the current configuration manually: $($_.Exception.Message)"
         }
     }
 }
