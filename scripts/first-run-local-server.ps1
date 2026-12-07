@@ -99,20 +99,58 @@ function Install-PythonRuntime {
 }
 
 function Get-ServerIPv4 {
-    $candidate = Get-NetIPConfiguration -ErrorAction SilentlyContinue |
-        Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } |
-        ForEach-Object { $_.IPv4Address } |
-        ForEach-Object { $_.IPAddress } |
-        Where-Object { $_ -and $_ -notlike '127.*' -and $_ -notlike '169.254.*' } |
-        Select-Object -First 1
-    if (!$candidate) {
-        $candidate = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.AddressState -eq 'Preferred' } |
-            Sort-Object InterfaceMetric |
-            Select-Object -ExpandProperty IPAddress -First 1
+    # The LAN endpoint and firewall must use the same trusted Windows network profile.
+    # Never pick an address from a Public, VPN or loopback NIC.
+    $privateProfiles = @(Get-NetConnectionProfile -ErrorAction Stop |
+        Where-Object { $_.NetworkCategory -eq 'Private' })
+    if ($privateProfiles.Count -eq 0) {
+        throw 'No active Private network profile was found. Set the clinic Ethernet/Wi-Fi network to Private in Windows Settings, then retry. Vet med will not open its LAN firewall rule on a Public network.'
     }
-    if (!$candidate) { throw 'No active IPv4 network address was found. Connect this PC to the clinic network and retry.' }
-    return $candidate
+
+    $candidates = @()
+    foreach ($profile in $privateProfiles) {
+        $adapter = Get-NetAdapter -InterfaceIndex $profile.InterfaceIndex -ErrorAction SilentlyContinue |
+            Where-Object { $_.Status -eq 'Up' } |
+            Select-Object -First 1
+        if (!$adapter) { continue }
+
+        $configuration = Get-NetIPConfiguration -InterfaceIndex $profile.InterfaceIndex -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if (!$configuration) { continue }
+
+        $interface = Get-NetIPInterface -InterfaceIndex $profile.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        $metric = if ($interface) { [int]$interface.InterfaceMetric } else { 9999 }
+        $hasGateway = [bool]$configuration.IPv4DefaultGateway
+
+        foreach ($address in @($configuration.IPv4Address)) {
+            $ip = [string]$address.IPAddress
+            if ([string]::IsNullOrWhiteSpace($ip) -or $ip -like '127.*' -or $ip -like '169.254.*') { continue }
+            $candidates += [pscustomobject]@{
+                IPAddress = $ip
+                InterfaceAlias = [string]$adapter.Name
+                InterfaceIndex = [int]$profile.InterfaceIndex
+                HardwareInterface = [bool]$adapter.HardwareInterface
+                HasGateway = $hasGateway
+                InterfaceMetric = $metric
+            }
+        }
+    }
+
+    if ($candidates.Count -eq 0) {
+        throw 'No active IPv4 address was found on a connected Private network adapter. Connect the clinic PC to its Private Ethernet/Wi-Fi network and retry.'
+    }
+
+    # Prefer a physical NIC with a gateway, then the lowest Windows interface metric.
+    # Virtual adapters remain a fallback for supported VM deployments.
+    $selected = $candidates | Sort-Object @{ Expression = { if ($_.HardwareInterface) { 0 } else { 1 } } }, @{ Expression = { if ($_.HasGateway) { 0 } else { 1 } } }, @{ Expression = { $_.InterfaceMetric } } | Select-Object -First 1
+    if ($candidates.Count -gt 1) {
+        Write-Warning "Multiple Private IPv4 interfaces were found. Vet med selected $($selected.InterfaceAlias) ($($selected.IPAddress)); verify this is the clinic LAN adapter and reserve this address in the router."
+    } else {
+        Write-Host "Vet med clinic LAN interface: $($selected.InterfaceAlias) ($($selected.IPAddress)). Reserve this address in the router to keep employee PCs connected." -ForegroundColor Cyan
+    }
+    $script:VetMedServerInterfaceAlias = $selected.InterfaceAlias
+    return $selected.IPAddress
 }
 
 function Set-RestrictedAcl([string]$Path, [switch]$Directory) {
@@ -766,7 +804,7 @@ ipconfig.exe /flushdns *> $null
 
 Get-NetFirewallRule -DisplayName 'Vet med API LAN HTTPS' -ErrorAction SilentlyContinue |
     Remove-NetFirewallRule -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName 'Vet med API LAN HTTPS' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -Profile Private -RemoteAddress LocalSubnet | Out-Null
+New-NetFirewallRule -DisplayName 'Vet med API LAN HTTPS' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -Profile Private -InterfaceAlias $script:VetMedServerInterfaceAlias -RemoteAddress LocalSubnet | Out-Null
 
 Write-Host '[Vet med] Registering and starting the clinic API...' -ForegroundColor Cyan
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ScriptsRoot 'install-api-task.ps1') -EnvFile 'apps/server/.env'
