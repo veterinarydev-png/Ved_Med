@@ -486,3 +486,18 @@ def test_first_run_uses_a_dedicated_postgres17_install_root_and_refuses_unmanage
     assert "assert-postgres17-install-safe.ps1" in script
     assert "$postgresSafetyCheck -ManagedServiceName $PostgresServiceName -PostgresInstallRoot $PostgresPrefix" in script
     assert "PostgreSQL\\17" in script
+
+
+def test_windows_first_run_failure_emits_task_event_acl_and_api_log_diagnostics():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "function Write-ApiTaskDiagnostics" in script
+    assert "Get-ScheduledTaskInfo -TaskName $taskName" in script
+    assert "LastTaskResult=" in script
+    assert "Microsoft-Windows-TaskScheduler/Operational" in script
+    assert "Get-NetTCPConnection -State Listen -LocalPort 8765" in script
+    assert "api-*.log" in script
+    assert "run-api-service.ps1" in script
+    assert "icacls.exe $path" in script
+    assert "Protect-VetMedDiagnosticText" in script
+    assert "Write-ApiTaskDiagnostics -Reason" in script
