@@ -167,7 +167,7 @@ Run `scripts/allow-lan-api.ps1` as Administrator on the server to allow TCP/8765
 
 ## Encrypted USB backup and restore
 
-For the in-app backup workspace, set `VETMED_BACKUP_DIR` in `apps/server/.env` to a dedicated folder on a separate filesystem (for example `E:/VetMedBackups`), then run `scripts/install-api-task.ps1` elevated so the LocalSystem API task can validate the drive and receive folder access. The Windows installer refuses the system drive. Restart the API after changing the destination. The desktop page can then create an encrypted backup and verify its integrity. A missing/disconnected target fails closed; the API does not silently fall back to the system drive.
+For the in-app backup workspace, set `VETMED_BACKUP_DIR` in `apps/server/.env` to a dedicated folder on a separate local NTFS volume (for example `E:/VetMedBackups`), then run `scripts/install-api-task.ps1` elevated so the scheduled API task can validate the drive and grant `NT AUTHORITY\\LOCAL SERVICE` the required folder access. Network shares and non-NTFS volumes are not supported by this LocalService configuration. The Windows installer refuses the system drive. Restart the API after changing the destination. The desktop page can then create an encrypted backup and verify its integrity. A missing/disconnected target fails closed; the API does not silently fall back to the system drive.
 
 Create an encrypted backup manually when needed:
 
