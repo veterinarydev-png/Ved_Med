@@ -196,9 +196,16 @@ function Write-ApiTaskDiagnostics {
     }
 
     try {
-        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction Stop)
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction SilentlyContinue)
         if ($listeners.Count -eq 0) {
-            Write-Host '[PORT] Nothing is listening on TCP 8765.'
+            $netstatListeners = @(netstat.exe -ano -p tcp 2>$null | Select-String -Pattern '[:.]8765\s+.*LISTENING')
+            if ($netstatListeners.Count -eq 0) {
+                Write-Host '[PORT] Nothing is listening on TCP 8765.'
+            } else {
+                foreach ($line in $netstatListeners) {
+                    Write-Host "[PORT] $(Protect-VetMedDiagnosticText ([string]$line))"
+                }
+            }
         } else {
             foreach ($listener in $listeners) {
                 Write-Host "[PORT] LocalAddress=$($listener.LocalAddress); LocalPort=$($listener.LocalPort); OwningProcess=$($listener.OwningProcess)"
