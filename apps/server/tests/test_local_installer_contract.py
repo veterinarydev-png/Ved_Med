@@ -325,7 +325,7 @@ def test_python_restore_entrypoint_requires_exclusive_offline_database_lock():
     assert "pg_advisory_lock(812734893)" in backup_tool
     assert "FROM pg_stat_activity" in backup_tool
     assert "backend_type = 'client backend'" in backup_tool
-    assert "Restore requires an offline database with no other client sessions" in backup_tool
+    assert "PostgreSQL restore requires an offline database with no other client sessions" in backup_tool
     assert "with coordinated_restore_lock(database_url):" in backup_tool
     assert "_restore_backup_unlocked(path, database_url, data_dir, passphrase, confirm)" in backup_tool
 
