@@ -158,6 +158,19 @@ def _api_task_script() -> str:
     return path.read_text(encoding="utf-8")
 
 
+def test_first_run_stops_api_before_resetting_installation_acl_or_replacing_files():
+    script = _first_run_script()
+    stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    acl_reset = script.index("Set-RestrictedAcl -Path $InstallRoot -Directory")
+    copy = script.index("Copy-Item -Path (Join-Path $PackageRoot 'apps\\server\\*')")
+    assert stop < acl_reset < copy
+
+
+def test_first_run_removes_existing_hosts_entry_even_when_it_has_a_comment():
+    script = _first_run_script()
+    assert r"""(?im)^\s*\d{1,3}(?:\.\d{1,3}){3}\s+vetmed\.local(?:\s+.*)?$""" in script
+
+
 def test_local_api_task_uses_restricted_local_service_not_localsystem():
     script = _api_task_script()
     assert "$ServiceSid = '*S-1-5-19'" in script
@@ -222,7 +235,9 @@ def test_background_api_only_checks_schema_heads_and_never_applies_migrations():
     assert "assert_database_schema_current(connection, Path.cwd())" in preflight
     assert "app.schema_guard" in preflight
     assert "python -m alembic upgrade head" not in script
-    assert "Database schema is not current" in script
+    repository_root = Path(__file__).resolve().parents[3]
+    schema_guard = (repository_root / "apps" / "server" / "app" / "schema_guard.py").read_text(encoding="utf-8")
+    assert "Database schema is not current" in schema_guard
 
 
 def test_readiness_requires_current_schema_in_production():
@@ -293,8 +308,9 @@ def test_api_startup_waits_for_database_and_scheduler_retries_process_failures()
 
 def test_windows_service_invokes_file_based_preflight_without_python_c():
     service = _run_api_service_script()
-    assert "$Python -m app.service_preflight wait-for-db" in service
-    assert "$Python -m app.service_preflight verify-schema" in service
+    assert "'-m', 'app.service_preflight', 'wait-for-db'" in service
+    assert "'-m', 'app.service_preflight', 'verify-schema'" in service
+    assert "'-m', 'app.service_preflight', 'validate-runtime'" in service
     assert " -c " not in service
 
 def test_local_backup_destination_helper_requires_external_drive_and_sets_service_access():
