@@ -83,6 +83,15 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
     assert "avoid silently replacing the clinic CA" in script
 
 
+def test_first_run_acl_preserves_exact_setup_identity_for_logs_and_certificate_access():
+    script = _first_run_script()
+    assert "WindowsIdentity]::GetCurrent()" in script
+    assert "$setupSid = $setupIdentity.User.Value" in script
+    assert '"*${setupSid}:(OI)(CI)F"' in script
+    assert '"*${setupSid}:F"' in script
+    assert '"*${certificateSetupSid}:(OI)(CI)F"' in script
+    assert "The setup identity '$certificateSetupSid' cannot read the public clinic CA" in script
+
 def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store():
     repository_root = Path(__file__).resolve().parents[3]
     script = _first_run_script()
