@@ -437,6 +437,7 @@ if ([string]$managedServiceDetails.StartName -notmatch '(?i)(^|\\)VetMedPostgres
     throw "The existing '$PostgresServiceName' service does not run as the dedicated VetMedPostgres account. Detected account: $($managedServiceDetails.StartName)"
 }
 Write-Host '[PASS] Existing PostgreSQL service identity, binary and data directory match the Vet med managed instance.' -ForegroundColor Green
+Write-Host 'The script refuses to adopt incomplete or mismatched PostgreSQL installations.' -ForegroundColor Green
 
 $pgSuperPassword = (Get-Content -LiteralPath $superSecretFile -Raw).Trim()
 if (!$pgSuperPassword) { throw 'The protected PostgreSQL setup credential is empty.' }
