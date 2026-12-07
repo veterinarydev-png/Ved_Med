@@ -99,7 +99,19 @@ foreach ($Directory in @($Root, $AppsRoot)) {
 }
 & icacls.exe $Server /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService read access to the server files.' }
-& icacls.exe $PSScriptRoot /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
+
+# The installer deliberately protects .env from ordinary users and grants
+# access only to SYSTEM and Administrators. The API task runs as LocalService,
+# so grant that service identity read-only access explicitly after the recursive
+# server ACL pass; inheritable directory ACEs do not repair a protected file DACL.
+if (!(Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
+  throw "The Vet med service environment file is missing: $EnvPath"
+}
+& icacls.exe $EnvPath /grant "${ServiceSid}:R" | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  throw "Could not grant LocalService read-only access to the Vet med service environment file: $EnvPath"
+}
+& $PSScriptRoot /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService read access to the service scripts.' }
 & icacls.exe $DataDir /grant "${ServiceSid}:(OI)(CI)M" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService write access to the clinic data and log directory.' }
