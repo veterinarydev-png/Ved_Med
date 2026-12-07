@@ -362,6 +362,24 @@ def test_api_task_rejects_unc_and_non_ntfs_backup_destinations_and_acl_failure()
     assert "Write-Warning 'Could not grant the VetMed API LocalService identity access" not in script
 
 
+def test_backup_destination_checks_task_and_stops_api_before_changing_environment():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
+    task_check = script.index("Get-ScheduledTask -TaskName 'VetMed API'")
+    stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    replace = script.index("[IO.File]::Replace($tempEnvironmentFile, $EnvironmentFile, $backupEnvironmentFile)")
+    assert task_check < stop < replace
+    assert "No environment settings were changed" in script
+
+
+def test_backup_destination_rolls_back_environment_when_service_health_check_fails():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
+    assert "[IO.File]::Replace($backupEnvironmentFile, $EnvironmentFile, $failedEnvironmentFile)" in script
+    assert "https://vetmed.local:8765/health/ready" in script
+    assert "The new backup configuration was rolled back" in script
+    assert "The API was previously running" in script
+
 def test_local_server_bundle_contains_backup_destination_and_restore_tools():
     repository_root = Path(__file__).resolve().parents[3]
     bundle_script = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
