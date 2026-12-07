@@ -57,7 +57,8 @@ function Invoke-ApiPythonProcess {
   return $exitCode
 }
 
-Get-ChildItem $LogDir -Filter 'api-*.log' -File -ErrorAction SilentlyContinue |
+# Remove all per-stage stdout/stderr files and master logs together after 30 days.
+Get-ChildItem $LogDir -Filter 'api-*' -File -ErrorAction SilentlyContinue |
   Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
   Remove-Item -Force -ErrorAction SilentlyContinue
 
