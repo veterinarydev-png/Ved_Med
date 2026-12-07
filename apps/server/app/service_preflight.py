@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import ssl
 import sys
+import traceback
 from pathlib import Path
 import time
+
+from uvicorn.importer import import_from_string
 
 from sqlalchemy import create_engine, text
 
@@ -47,12 +51,41 @@ def verify_schema() -> int:
     return 0
 
 
+
+def validate_runtime(tls_cert: Path | None, tls_key: Path | None) -> int:
+    """Fail before launching Uvicorn if the ASGI app or its TLS pair cannot load."""
+    try:
+        application = import_from_string("app.main:app")
+        if not callable(application):
+            raise TypeError("app.main:app did not resolve to a callable ASGI application")
+        print("ASGI application import succeeded.", flush=True)
+
+        if (tls_cert is None) != (tls_key is None):
+            raise ValueError("TLS certificate and private key must be supplied together")
+        if tls_cert is not None and tls_key is not None:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(certfile=str(tls_cert), keyfile=str(tls_key))
+            print("TLS certificate and private key loaded successfully.", flush=True)
+        else:
+            print("No TLS pair supplied; runtime validation is loopback-only.", flush=True)
+        return 0
+    except Exception:
+        traceback.print_exc()
+        return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Vet med Windows API startup checks")
     commands = parser.add_subparsers(dest="command", required=True)
     wait_command = commands.add_parser("wait-for-db", help="wait for PostgreSQL connectivity")
     wait_command.add_argument("--interval-seconds", type=float, default=5.0)
     commands.add_parser("verify-schema", help="verify Alembic schema heads")
+    runtime_command = commands.add_parser(
+        "validate-runtime",
+        help="import the production ASGI application and validate its TLS certificate/key pair",
+    )
+    runtime_command.add_argument("--tls-cert", type=Path)
+    runtime_command.add_argument("--tls-key", type=Path)
     args = parser.parse_args()
 
     if args.command == "wait-for-db":
@@ -61,6 +94,8 @@ def main() -> int:
         return wait_for_database(args.interval_seconds)
     if args.command == "verify-schema":
         return verify_schema()
+    if args.command == "validate-runtime":
+        return validate_runtime(args.tls_cert, args.tls_key)
     parser.error(f"unsupported command: {args.command}")
     return 2
 
