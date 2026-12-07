@@ -161,6 +161,7 @@ function Write-ApiTaskDiagnostics {
         (Join-Path $serverRoot '.env'),
         (Join-Path $ProgramDataRoot 'scripts\run-api-service.ps1'),
         (Join-Path $serverRoot '.venv\Scripts\python.exe'),
+        (Join-Path $serverRoot 'certs'),
         (Join-Path $serverRoot 'certs\vetmed-server.crt.pem'),
         (Join-Path $serverRoot 'certs\vetmed-server.key.pem'),
         $dataRoot,
