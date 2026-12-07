@@ -63,7 +63,7 @@ function Wait-ForApi {
             if (
                 $response.status -eq 'ready' -and
                 $response.database -eq 'reachable' -and
-                $response.storage_backend -eq 'local'
+                $response.storage -eq 'writable'
             ) {
                 Write-Host '[PASS] Local HTTPS API readiness and PostgreSQL connectivity.' -ForegroundColor Green
                 return
@@ -627,7 +627,7 @@ try {
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $health = Invoke-RestMethod -Uri $env:VETMED_TEST_API_URL -TimeoutSec 15 -UseBasicParsing
-    if ($health.status -ne 'ready' -or $health.database -ne 'reachable' -or $health.storage_backend -ne 'local') {
+    if ($health.status -ne 'ready' -or $health.database -ne 'reachable' -or $health.storage -ne 'writable') {
         throw "The standard-user HTTPS probe returned an unexpected health response: $($health | ConvertTo-Json -Compress)"
     }
 
