@@ -352,19 +352,29 @@ def test_alembic_online_and_offline_modes_use_migration_database_url():
     assert "config.set_main_option(\"sqlalchemy.url\", migration_url.replace(\"%\", \"%%\"))" in script
 
 
-def test_local_server_stops_existing_api_before_replacing_server_files():
+def test_local_server_stops_existing_api_and_child_listener_before_replacing_server_files():
     script = _first_run_script()
     stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    listener_check = script.index("Get-NetTCPConnection -LocalPort 8765 -State Listen")
+    acl_reset = script.index("Set-RestrictedAcl -Path $InstallRoot -Directory")
     copy = script.index("Copy-Item -Path (Join-Path $PackageRoot 'apps\\server\\*')")
-    assert stop < copy
+    assert stop < listener_check < acl_reset < copy
+    assert "$ExistingApiTask.State -in @('Running', 'Queued')" in script
+    assert "A process still listens on Vet med API port 8765" in script
     assert "The existing VetMed API did not stop within 30 seconds" in script
 
 
-def test_api_update_stops_running_task_before_updating_python_dependencies():
+def test_api_update_stops_task_and_child_listener_before_updating_dependencies_or_migrating():
     script = _api_task_script()
     stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    first_listener_check = script.index("Get-NetTCPConnection -LocalPort 8765 -State Listen")
     pip = script.index("& $Python -m pip install --upgrade pip")
-    assert stop < pip
+    migration_listener_check = script.index("Get-NetTCPConnection -LocalPort 8765 -State Listen", first_listener_check + 1)
+    migration = script.index("& $Python -m alembic upgrade head")
+    assert stop < first_listener_check < pip
+    assert migration_listener_check < migration
+    assert "$EarlyExistingTask.State -in @('Running', 'Queued')" in script
+    assert "A process still listens on Vet med API port 8765" in script
     assert "Python dependencies were not updated" in script
 
 
@@ -420,6 +430,28 @@ def test_backup_destination_checks_task_and_stops_api_before_changing_environmen
     replace = script.index("[IO.File]::Replace($tempEnvironmentFile, $EnvironmentFile, $backupEnvironmentFile)")
     assert task_check < stop < replace
     assert "No environment settings were changed" in script
+
+
+def test_backup_destination_stops_queued_or_running_api_and_confirms_listener_closed():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
+    assert "$ApiTask.State -in @('Running', 'Queued')" in script
+    stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    listener_check = script.index("Get-NetTCPConnection -LocalPort 8765 -State Listen")
+    env_replace = script.index("[IO.File]::Replace($tempEnvironmentFile, $EnvironmentFile, $backupEnvironmentFile)")
+    assert stop < listener_check < env_replace
+
+
+def test_remove_api_task_waits_for_child_listener_before_unregistering():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "remove-api-task.ps1").read_text(encoding="utf-8")
+    assert script.startswith("#requires -RunAsAdministrator")
+    stop = script.index("Stop-ScheduledTask -TaskName 'VetMed API'")
+    listener_check = script.index("Get-NetTCPConnection -LocalPort 8765 -State Listen")
+    unregister = script.index("Unregister-ScheduledTask -TaskName 'VetMed API'")
+    assert stop < listener_check < unregister
+    assert "$task.State -in @('Running', 'Queued')" in script
+    assert "task was not unregistered" in script
 
 
 def test_backup_destination_rolls_back_environment_when_service_health_check_fails():
