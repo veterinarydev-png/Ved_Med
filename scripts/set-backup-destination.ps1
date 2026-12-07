@@ -27,7 +27,7 @@ $ApiTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinu
 if (!$ApiTask) {
     throw 'Vet med API scheduled task is missing. Run the first-run server setup before configuring backups.'
 }
-$ApiWasRunning = $ApiTask.State -eq 'Running'
+$ApiWasRunning = $ApiTask.State -in @('Running', 'Queued')
 
 $SystemDriveRoot = [IO.Path]::GetPathRoot($env:SystemDrive + '\')
 if ($AutoDetect) {
@@ -120,12 +120,17 @@ try {
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         do {
             $current = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
-            if (!$current -or $current.State -ne 'Running') { $apiStopped = $true; break }
+            if (!$current -or $current.State -notin @('Running', 'Queued')) { $apiStopped = $true; break }
             Start-Sleep -Seconds 1
         } while ([DateTime]::UtcNow -lt $deadline)
         if (!$apiStopped) {
             throw 'Vet med API did not stop in 30 seconds. No environment settings were changed.'
         }
+    }
+    $remainingListeners = @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
+    if ($remainingListeners.Count -gt 0) {
+        $listenerOwners = ($remainingListeners | Select-Object -ExpandProperty OwningProcess -Unique) -join ', '
+        throw "A process still listens on Vet med API port 8765 (PID: $listenerOwners). No environment settings were changed."
     }
 
     [IO.File]::WriteAllLines($tempEnvironmentFile, $updatedLines, (New-Object System.Text.UTF8Encoding($false)))
