@@ -216,6 +216,11 @@ catch {
     throw "Could not open the protected setup log at ${SetupLog}: $($_.Exception.Message)"
 }
 
+# Fail fast before stopping services, copying files, downloading PostgreSQL,
+# or installing Python packages. A public/untrusted network must never trigger
+# a half-installed clinic host.
+$serverIp = Get-ServerIPv4
+
 # Stop the existing API before replacing runtime files or resetting ACLs.
 $ExistingApiTask = Get-ScheduledTask -TaskName 'VetMed API' -ErrorAction SilentlyContinue
 if ($ExistingApiTask -and $ExistingApiTask.State -in @('Running', 'Queued')) {
@@ -683,7 +688,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not prepare pip for the Vet med API.' }
 & $VenvPython -m pip install --disable-pip-version-check -r (Join-Path $ServerRoot 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Could not install the Vet med API dependencies.' }
 
-$serverIp = Get-ServerIPv4
 $certDirectory = Join-Path $ServerRoot 'certs'
 $serverCertificate = Join-Path $certDirectory 'vetmed-server.crt.pem'
 $serverKey = Join-Path $certDirectory 'vetmed-server.key.pem'

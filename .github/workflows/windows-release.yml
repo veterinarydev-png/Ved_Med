@@ -1,19 +1,36 @@
 name: Vet med — Windows release
 
 on:
+  # Run the expensive release gate manually against a frozen candidate branch.
+  # Select the PR branch in the Run workflow dialog; full acceptance defaults on.
   workflow_dispatch:
+    inputs:
+      run_full_acceptance:
+        description: Run the complete Windows installer and first-run acceptance
+        required: false
+        default: true
+        type: boolean
   push:
     branches: [main, master]
     tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  # Do not run on every PR commit. Opening/reopening/marking ready runs the fast
+  # checks; a frozen candidate gets one deliberate full Windows run via dispatch.
   pull_request:
+    types: [opened, reopened, ready_for_review]
     branches: [main, master, phase-3/postgres-17-acceptance]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
 
 permissions:
   contents: read
 
 concurrency:
-  group: vetmed-windows-${{ github.ref }}
-  cancel-in-progress: true
+  group: vetmed-windows-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'automatic' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   frontend-quality:
@@ -202,6 +219,7 @@ jobs:
 
   windows-existing-postgres-protection:
     name: Existing PostgreSQL 17 preservation guard
+    if: ${{ github.event_name != 'pull_request' || inputs.run_full_acceptance == true }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7.0.1
@@ -214,6 +232,7 @@ jobs:
 
   windows-installer:
     name: Build Vet med NSIS installer
+    if: ${{ github.event_name != 'pull_request' || inputs.run_full_acceptance == true }}
     runs-on: windows-2022
     needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance, windows-existing-postgres-protection]
     permissions:
@@ -277,6 +296,16 @@ jobs:
           if (-not (Test-Path $uiTest -PathType Leaf)) { throw "FlaUI test assembly not found: $uiTest" }
           ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName -UiSmokeTestDll $uiTest
 
+      - name: Preserve exact-SHA installer for short-term QA review
+        uses: actions/upload-artifact@v4
+        with:
+          name: vetmed-qa-${{ github.sha }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/Vet-med-release-manifest.txt
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Exercise first-run local server setup on a real Windows VM
         shell: pwsh
         timeout-minutes: 35
@@ -286,13 +315,13 @@ jobs:
           if (-not $installer) { throw "NSIS installer not found in $bundle." }
           ./scripts/test-first-run-windows.ps1 -InstallerPath $installer.FullName -PostgresInstallerPath $env:VETMED_POSTGRES_INSTALLER_PATH
 
-      - name: Publish pull request installer as a draft release
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      - name: Publish tested candidate installer as a draft release
+        if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
           $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
           $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
@@ -301,13 +330,18 @@ jobs:
           if (-not (Test-Path $manifest -PathType Leaf)) { throw "Release checksum manifest not found: $manifest" }
           if ($installer.Length -ge 2GB) { throw 'GitHub Release assets must be smaller than 2 GiB.' }
 
-          $shortSha = $env:PR_HEAD_SHA.Substring(0, 12)
-          $tag = "pr-$($env:PR_NUMBER)-$shortSha"
-          $title = "Vet med PR #$($env:PR_NUMBER) test build ($shortSha)"
+          $shortSha = $env:SOURCE_SHA.Substring(0, 12)
+          if ([string]::IsNullOrWhiteSpace($env:PR_NUMBER)) {
+            $tag = "qa-$shortSha"
+            $title = "Vet med QA test build ($shortSha)"
+          } else {
+            $tag = "pr-$($env:PR_NUMBER)-$shortSha"
+            $title = "Vet med PR #$($env:PR_NUMBER) test build ($shortSha)"
+          }
           $notes = @"
           Temporary pull-request test build.
           Pull request: #$($env:PR_NUMBER)
-          Source commit: $env:PR_HEAD_SHA
+          Source commit: $env:SOURCE_SHA
           Workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
           This is a draft release, not a production release.
           "@
@@ -323,7 +357,7 @@ jobs:
               throw "Refusing to upload a pull-request build to non-draft release $tag."
             }
           } else {
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --draft --target $env:PR_HEAD_SHA --title $title --notes $notes
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --draft --target $env:SOURCE_SHA --title $title --notes $notes
             if ($LASTEXITCODE -ne 0) { throw "Could not create draft test release $tag." }
           }
 

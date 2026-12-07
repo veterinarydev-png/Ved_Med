@@ -384,6 +384,64 @@ if ($windowsPowerShellModulePaths.Count -eq 0) {
     throw 'Could not locate the native Windows PowerShell module directories.'
 }
 
+# Configure only the disposable GitHub-hosted Windows 2022 runner for the clinic-LAN
+# acceptance precondition. Production setup still rejects Public networks.
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Changing a Windows network category is permitted only on a disposable GitHub-hosted runner.'
+}
+$runnerOs = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+if ([string]$runnerOs.Caption -notmatch 'Windows Server 2022') {
+    throw "Private-network test preparation is restricted to the isolated Windows Server 2022 runner; detected '$($runnerOs.Caption)'."
+}
+
+$eligibleProfiles = @()
+foreach ($profile in @(Get-NetConnectionProfile -ErrorAction Stop)) {
+    if ($profile.NetworkCategory -eq 'DomainAuthenticated') { continue }
+
+    $configuration = Get-NetIPConfiguration -InterfaceIndex $profile.InterfaceIndex -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (!$configuration -or !$configuration.IPv4DefaultGateway) { continue }
+
+    $ipv4Addresses = @($configuration.IPv4Address | Where-Object {
+        $_.IPAddress -and
+        $_.IPAddress -notlike '127.*' -and
+        $_.IPAddress -notlike '169.254.*'
+    })
+    if ($ipv4Addresses.Count -eq 0) { continue }
+
+    $interface = Get-NetIPInterface -InterfaceIndex $profile.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (!$interface -or $interface.ConnectionState -ne 'Connected') { continue }
+
+    $defaultRoutes = @(Get-NetRoute -InterfaceIndex $profile.InterfaceIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)
+    $routeMetric = if ($defaultRoutes.Count -gt 0) {
+        [int](($defaultRoutes | Measure-Object -Property RouteMetric -Minimum).Minimum)
+    } else {
+        9999
+    }
+    $eligibleProfiles += [pscustomobject]@{
+        Profile = $profile
+        InterfaceMetric = [int]$interface.InterfaceMetric
+        RouteMetric = $routeMetric
+        Address = [string]$ipv4Addresses[0].IPAddress
+    }
+}
+if ($eligibleProfiles.Count -eq 0) {
+    throw 'The disposable Windows runner has no connected IPv4 interface with a default route; it cannot represent the clinic LAN acceptance environment.'
+}
+$selectedProfile = $eligibleProfiles |
+    Sort-Object InterfaceMetric, RouteMetric |
+    Select-Object -First 1
+$profile = $selectedProfile.Profile
+if ($profile.NetworkCategory -ne 'Private') {
+    Set-NetConnectionProfile -InterfaceIndex $profile.InterfaceIndex -NetworkCategory Private -ErrorAction Stop
+}
+$verifiedProfile = Get-NetConnectionProfile -InterfaceIndex $profile.InterfaceIndex -ErrorAction Stop
+if ($verifiedProfile.NetworkCategory -ne 'Private') {
+    throw "Could not prepare the isolated runner's clinic test interface as Private (actual category: $($verifiedProfile.NetworkCategory))."
+}
+Write-Host "[PASS] Disposable runner interface '$($profile.InterfaceAlias)' ($($selectedProfile.Address)) is Private for clinic-LAN acceptance." -ForegroundColor Green
+
 Write-Host '[INFO] Running the actual clean-machine PostgreSQL/API first-run provisioning flow.' -ForegroundColor Cyan
 $previousPSModulePath = $env:PSModulePath
 try {
@@ -401,7 +459,14 @@ finally {
 if ($setup.ExitCode -ne 0) {
     $log = Join-Path $ProgramDataRoot 'setup.log'
     if (Test-Path -LiteralPath $log) {
-        Get-Content -LiteralPath $log -Tail 120
+        try {
+            Get-Content -LiteralPath $log -Tail 120 -ErrorAction Stop
+        }
+        catch {
+            Write-Warning "The protected setup log exists but the test process could not read it: $($_.Exception.Message)"
+            Write-Warning 'The original first-run failure is preserved below; a log ACL/read failure must not replace its root cause.'
+            & icacls.exe $log 2>&1 | ForEach-Object { Write-Host $_ }
+        }
     }
     Write-ApiTaskDiagnostics -Reason "First-run provisioning exited with code $($setup.ExitCode)."
     throw "First-run provisioning failed with exit code $($setup.ExitCode)."
