@@ -219,7 +219,7 @@ jobs:
 
   windows-existing-postgres-protection:
     name: Existing PostgreSQL 17 preservation guard
-    if: ${{ github.event_name != 'pull_request' || inputs.run_full_acceptance == true }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_full_acceptance == true) }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7.0.1
@@ -232,7 +232,7 @@ jobs:
 
   windows-installer:
     name: Build Vet med NSIS installer
-    if: ${{ github.event_name != 'pull_request' || inputs.run_full_acceptance == true }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_full_acceptance == true) }}
     runs-on: windows-2022
     needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance, windows-existing-postgres-protection]
     permissions:
