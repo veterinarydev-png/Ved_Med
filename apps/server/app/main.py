@@ -440,7 +440,8 @@ def verify_backup_route(
     if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
         raise HTTPException(404, "Backup file not found")
     try:
-        with tempfile.TemporaryDirectory(prefix="vetmed-verify-") as temp:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="vetmed-verify-", dir=DATA_DIR) as temp:
             manifest = decrypt_backup(path, payload.passphrase, Path(temp))
             info_path = Path(temp) / "payload" / "backup-info.json"
             info = json.loads(info_path.read_text(encoding="utf-8"))
