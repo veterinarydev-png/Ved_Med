@@ -2,9 +2,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$ServerIp,
-    [string]$DnsName = 'vetmed.local'
+    [string]$ServerIp
 )
+$DnsName = 'vetmed.local'
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
