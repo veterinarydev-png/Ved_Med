@@ -146,7 +146,9 @@ def test_first_run_windows_acceptance_checks_tls_as_a_temporary_standard_user():
     assert "New-LocalUser" in script
     assert "Start-Process" in script and "-Credential $credential" in script
     assert "WindowsBuiltInRole]::Administrator" in script
-    assert "VETMED_TEST_API_URL" in script
+    assert "'__API_URL__'" in script
+    assert "$probeBody = $probeBody.Replace" in script
+    assert "VETMED_TEST_API_URL" not in script
     assert "Invoke-RestMethod" in script
     assert "Remove-LocalUser" in script
 
