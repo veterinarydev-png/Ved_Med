@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 SERVER_SOURCE = Path(__file__).resolve().parents[1] / "apps" / "server"
 sys.path.insert(0, str(SERVER_SOURCE))
 
-import httpx
+import httpx2 as httpx
 from sqlalchemy import func, select, text
 
 from app.database import SessionLocal, engine

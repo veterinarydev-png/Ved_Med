@@ -8,7 +8,7 @@ Vet med is built around a longitudinal medical record for every animal, linked t
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patient-workflow diagrams, [`docs/UI_INTERACTION_AUDIT.md`](docs/UI_INTERACTION_AUDIT.md) for visible actions and permission gates, and [`docs/CLINIC_TRIAL_AR.md`](docs/CLINIC_TRIAL_AR.md) for the Arabic server/client deployment and clinic acceptance checklist.
 
-> **Release status (28 November 2026):** `v0.4.20` remains the latest published Windows installer. Source candidate `0.4.21` includes merged PR #21 (package-unit conversions) and PR #22 (live administrator staff-activity feed), in addition to the previously merged invoice catalogue picker and medical attachment preview. PR #23 (primary administrator and first-login password policy) remains Draft and is not merged. Production acceptance is still pending; use dummy data until the clinic acceptance gates pass.
+> **Release status (7 December 2026):** `v0.4.20` is still the latest published Windows installer. `0.4.21` is a source candidate, not a production release. PR #23 (primary administrator and first-login password policy) was merged into `main` on 5 December. PR #26 is the current Draft candidate for Local V1: it adds Windows first-run server provisioning, client joining, and atomic invoice-to-inventory posting. Its CI and clean-Windows acceptance are not yet complete. Production acceptance remains pending; use dummy data only until every release gate passes.
 
 ## What is implemented
 
@@ -49,11 +49,11 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for system, module and patien
 - The project is not production-certified. Windows CI is not a clinic-PC acceptance test.
 - Still required before real clinic data: PostgreSQL staging migration and physical-media restore drill; multi-PC LAN and concurrent-write/restart recovery tests; Windows service account, TLS, firewall and filesystem ACL validation; role-isolation checks with real staff accounts; printer/PDF acceptance; backup retention/off-site copy and clinic-owner approval; code signing and privacy/retention review.
 - PR #21 package-unit conversions are merged into source candidate `0.4.21`, but are not included in the published `v0.4.20` installer.
-- Automatic stock deduction from invoice drafts is a separate phase. Selecting a catalogue item only pre-fills the draft; it must not change inventory until an explicit, atomic and idempotent posting workflow is implemented.
+- In the Local V1 PR #26 candidate, invoice-to-inventory posting is an explicit server-side workflow intended to be atomic and idempotent. It is separate from merely selecting a catalogue item in the draft. This path remains a release candidate until exact-head backend, PostgreSQL concurrency, migration and Windows end-to-end tests pass.
 - Cloud sync and local-to-cloud failover are not implemented. No completed Supabase or Cloudflare R2 integration is present. Encrypted local backup/restore exists; cloud backup, sync, recovery and failover require their own design and acceptance.
 - Google sign-in and phone OTP are intentionally excluded; account access remains username/password provisioned by the clinic administrator. Owner/clinic phone and email fields remain contact information only.
 - Destructive restore remains an offline maintenance operation; in-app backup listing, creation and integrity verification are implemented.
-- PR #23 is still Draft: primary-administrator protections and temporary-password enforcement have not been merged. Fixed the nullable-user and logout screen state, hardened migration 0013 for new and existing databases, and added migration regression tests. Latest exact-head run #179 failed before runner allocation (`runner_id=0`, no steps/logs); the reason must be checked in GitHub Actions job Annotations.
+- PR #23 (primary administrator and first-login password policy) was merged into `main` on 5 December 2026. Its earlier run #179 is historical and must not be used as the current release status.
 - Duplicate owner/pet merge, consent/emergency workflows, species-specific clinical decision support, branded PDF/receipt templates and English/LTR localization remain incomplete.
 
 
@@ -100,7 +100,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 The script uses winget to install missing Node.js 22, Rust and the Microsoft C++ Build Tools workload, checks/installs the Microsoft WebView2 Runtime when needed, prepares the MSVC environment, installs/checks frontend dependencies, runs TypeScript + Vite, then builds the Tauri NSIS installer and writes a SHA-256 release manifest. Internet access is required for prerequisite/package downloads unless the dependencies are already installed; use `-Registry` for an approved npm mirror. The output is under `apps\desktop\src-tauri\target\release\bundle\nsis`.
 
-This script builds the **desktop client only**. It does not install PostgreSQL or deploy the clinic API on the server PC. The server has a separate installation and LAN/TLS acceptance process below. GitHub Actions runs the backend tests and Windows installer workflow after the source is pushed to GitHub; a workflow file being present is not proof that the remote build has passed.
+The current Local V1 candidate changes the installer flow: on the first/main clinic PC, the NSIS post-install hook can start the elevated first-run setup that installs the dedicated PostgreSQL 17 service and local API; on an employee PC, it launches the clinic-join flow using the server-generated join ZIP. The build script creates the installer; deployment happens when the installer is run. GitHub Actions runs the backend, PostgreSQL and Windows acceptance jobs; a workflow file or draft installer is not proof of production readiness.
 
 ## Run backend tests
 
