@@ -111,6 +111,31 @@ if (!(Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
 if ($LASTEXITCODE -ne 0) {
   throw "Could not grant LocalService read-only access to the Vet med service environment file: $EnvPath"
 }
+
+# The TLS directory is deliberately protected from normal users as well.
+# Explicitly grant only the runtime server certificate and key to LocalService;
+# the CA signing key remains denied below.
+$TlsCertificateDirectory = Join-Path $Server 'certs'
+$TlsCertificate = Join-Path $TlsCertificateDirectory 'vetmed-server.crt.pem'
+$TlsPrivateKey = Join-Path $TlsCertificateDirectory 'vetmed-server.key.pem'
+$HasTlsCertificate = Test-Path -LiteralPath $TlsCertificate -PathType Leaf
+$HasTlsPrivateKey = Test-Path -LiteralPath $TlsPrivateKey -PathType Leaf
+if ($HasTlsCertificate -ne $HasTlsPrivateKey) {
+  throw 'The Vet med TLS server certificate/key pair is incomplete. Restore both files before registering the API task.'
+}
+if ($HasTlsCertificate) {
+  & icacls.exe $TlsCertificateDirectory /grant "${ServiceSid}:(RX)" | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Could not grant LocalService directory traversal/read access to the TLS certificate directory.'
+  }
+  foreach ($TlsFile in @($TlsCertificate, $TlsPrivateKey)) {
+    & icacls.exe $TlsFile /grant "${ServiceSid}:R" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "Could not grant LocalService read access to the required TLS file: $TlsFile"
+    }
+  }
+}
+
 & icacls.exe $PSScriptRoot /grant "${ServiceSid}:(OI)(CI)RX" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not grant LocalService read access to the service scripts.' }
 & icacls.exe $DataDir /grant "${ServiceSid}:(OI)(CI)M" /T /C | Out-Null
