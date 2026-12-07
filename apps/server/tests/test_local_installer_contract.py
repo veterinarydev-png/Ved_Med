@@ -501,7 +501,9 @@ def test_first_run_script_is_single_complete_local_only_powershell_program():
     assert "VETMED_SYNC_" not in script
     assert "syncCredentialKey" not in script
     assert "VETMED_BACKUP_STORAGE_BACKEND=local" in script
-    assert "The script refuses to adopt incomplete or mismatched PostgreSQL installations." in script
+    assert "$servicePathName -notmatch [regex]::Escape($expectedPgCtlPath)" in script
+    assert "$servicePathName -notmatch [regex]::Escape($expectedDataPath)" in script
+    assert "if ([string]$managedServiceDetails.StartName -notmatch" in script
 
 
 
