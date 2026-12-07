@@ -47,6 +47,17 @@ def test_first_run_handles_a_missing_database_as_an_empty_psql_result():
     assert 'empty psql' in script
 
 
+def test_first_run_forces_postgresql_loopback_listener_and_acceptance_checks_it():
+    script = _first_run_script()
+    assert "SHOW listen_addresses" in script
+    assert "ALTER SYSTEM SET listen_addresses = '127.0.0.1'" in script
+    assert "Restart-Service -Name $PostgresServiceName" in script
+    assert "PostgreSQL is restricted to 127.0.0.1" in script
+    repository_root = Path(__file__).resolve().parents[3]
+    acceptance = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "$listenAddresses -cne '127.0.0.1'" in acceptance
+    assert "Get-NetTCPConnection -State Listen -LocalPort $PostgresPort" in acceptance
+
 def test_local_setup_separates_database_owner_and_restricted_runtime_login():
     script = _first_run_script()
     assert "SELECT pg_get_userbyid(datdba)" in script
