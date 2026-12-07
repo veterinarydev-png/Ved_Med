@@ -189,6 +189,7 @@ $requiredSource = @(
     (Join-Path $PackageRoot 'scripts\run-api-service.ps1'),
     (Join-Path $PackageRoot 'scripts\restore-backup.ps1'),
     (Join-Path $PackageRoot 'scripts\set-backup-destination.ps1'),
+    (Join-Path $PackageRoot 'scripts\renew-lan-server-certificate.ps1'),
     (Join-Path $PackageRoot 'scripts\assert-postgres17-install-safe.ps1'),
     (Join-Path $PackageRoot 'scripts\download-postgres17-installer.ps1')
 )
