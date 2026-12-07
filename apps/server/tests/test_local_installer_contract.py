@@ -281,6 +281,24 @@ def test_readiness_requires_current_schema_in_production():
     assert "database, schema or file storage unavailable" in script
 
 
+def test_file_mutation_routes_hold_shared_backup_lock_through_post_commit_cleanup():
+    repository_root = Path(__file__).resolve().parents[3]
+    api = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    backup = (repository_root / "apps" / "server" / "app" / "backup_tool.py").read_text(encoding="utf-8")
+    assert "coordinated_file_mutation_lock" in api
+    assert "@_coordinate_file_mutation" in api
+    assert 'pg_advisory_lock_shared(812734893)' in backup
+    assert 'pg_advisory_unlock_shared(812734893)' in backup
+    for function in (
+        "async def _store_profile_photo(",
+        "async def _store_user_profile_photo(",
+        "def delete_user_photo(",
+        "def _delete_entity_profile_photo(",
+        "async def upload_attachment(",
+        "def delete_attachment(",
+    ):
+        assert "@_coordinate_file_mutation\\n" + function in api
+
 def test_destructive_restore_requires_admin_and_protected_migration_credential():
     script = _restore_backup_script()
     assert script.startswith("#requires -RunAsAdministrator")
