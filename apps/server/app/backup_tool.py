@@ -326,6 +326,45 @@ def coordinated_file_mutation_lock(database_url: str):
             connection.execute("SELECT pg_advisory_unlock_shared(812734893)")
 
 
+@contextmanager
+def coordinated_restore_lock(database_url: str):
+    """Take the maintenance lock and refuse restore while any other DB session exists."""
+    parsed = make_url(database_url)
+    if parsed.get_backend_name() != "postgresql":
+        yield
+        return
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise RuntimeError("psycopg is required for coordinated PostgreSQL restore") from exc
+    with psycopg.connect(pg_connection_string(database_url)) as connection:
+        connection.execute("SELECT pg_advisory_lock(812734893)")
+        try:
+            active_sessions = connection.execute(
+                """
+                SELECT pid, usename, application_name, state
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND backend_type = 'client backend'
+                ORDER BY pid
+                """
+            ).fetchall()
+            if active_sessions:
+                summaries = [
+                    f"pid={row[0]}, user={row[1]}, application={row[2]}, state={row[3]}"
+                    for row in active_sessions[:10]
+                ]
+                raise RuntimeError(
+                    "PostgreSQL restore requires an offline database with no other client sessions. "
+                    "Stop the Vet med API and close all other database clients, then retry. "
+                    + "; ".join(summaries)
+                )
+            yield
+        finally:
+            connection.execute("SELECT pg_advisory_unlock(812734893)")
+
+
 def create_backup(destination: Path, database_url: str, data_dir: Path, passphrase: str) -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     output = destination / f"VetMed_{timestamp}.vmbak"
@@ -366,7 +405,7 @@ def _atomic_restore_copy(source: Path, destination: Path) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
-def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: str, confirm: bool) -> None:
+def _restore_backup_unlocked(path: Path, database_url: str, data_dir: Path, passphrase: str, confirm: bool) -> None:
     if not confirm:
         raise RuntimeError("Restore is destructive. Supply --confirm-destructive after stopping the API and verifying the target.")
     parsed = make_url(database_url)
@@ -538,6 +577,14 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
             raise restore_error
     print(f"Restore completed. Verified manifest created at {manifest.get('created_at')}.")
 
+
+
+def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: str, confirm: bool) -> None:
+    """Restore only when the PostgreSQL database is offline and maintenance lock is exclusive."""
+    if not confirm:
+        raise RuntimeError("Restore is destructive. Supply --confirm-destructive after stopping the API and verifying the target.")
+    with coordinated_restore_lock(database_url):
+        _restore_backup_unlocked(path, database_url, data_dir, passphrase, confirm)
 
 
 def record_backup_audit(action: str, path: Path, status_text: str = "success") -> None:
