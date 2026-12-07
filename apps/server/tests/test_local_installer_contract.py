@@ -411,6 +411,37 @@ def test_api_startup_waits_for_database_and_scheduler_retries_process_failures()
     assert "-RestartCount 999" in task
 
 
+def test_tls_renewal_helper_is_bundled_and_preserves_the_clinic_ca():
+    repository_root = Path(__file__).resolve().parents[3]
+    renewal = (repository_root / "scripts" / "renew-lan-server-certificate.ps1").read_text(encoding="utf-8")
+    bundle = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
+    first_run = _first_run_script()
+    tls = (repository_root / "apps" / "server" / "app" / "tls.py").read_text(encoding="utf-8")
+    assert renewal.startswith("#requires -RunAsAdministrator")
+    assert "--renew-server" in renewal
+    assert "Stop-ScheduledTask -TaskName $TaskName" in renewal
+    assert "Wait-VetMedApiReady" in renewal
+    assert "vetmed-server.crt.pem" in renewal and "vetmed-server.key.pem" in renewal
+    assert "'renew-lan-server-certificate.ps1'" in bundle
+    assert "scripts\\renew-lan-server-certificate.ps1" in first_run
+    assert "def renew_server_certificate(" in tls
+    assert "vetmed-root-ca.crt.pem" in tls and "vetmed-root-ca.key.pem" in tls
+    assert "The existing clinic root CA was preserved" in tls
+
+
+def test_tls_renewal_script_restores_old_pair_when_new_service_fails():
+    repository_root = Path(__file__).resolve().parents[3]
+    renewal = (repository_root / "scripts" / "renew-lan-server-certificate.ps1").read_text(encoding="utf-8")
+    assert "cert-renewals" in renewal
+    assert "vetmed-server.crt.pem" in renewal
+    assert "vetmed-server.key.pem" in renewal
+    assert "$certificatePairChanged = $true" in renewal
+    assert "Copy-Item -LiteralPath (Join-Path $backupRoot 'vetmed-server.crt.pem')" in renewal
+    assert "Copy-Item -LiteralPath (Join-Path $backupRoot 'vetmed-server.key.pem')" in renewal
+    assert "The previous HTTPS certificate/key pair was restored successfully." in renewal
+    assert "The CA private key was not replaced" not in renewal
+
+
 def test_api_task_uses_absolute_windows_powershell_executable_and_server_working_directory():
     script = _api_task_script()
     assert "$PowerShellExe = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'" in script
