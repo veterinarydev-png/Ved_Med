@@ -218,7 +218,7 @@ def test_migrations_use_protected_owner_credential_not_runtime_password():
 def test_background_api_only_checks_schema_heads_and_never_applies_migrations():
     script = _run_api_service_script()
     preflight = _service_preflight_script()
-    assert "app.service_preflight verify-schema" in script
+    assert "'app.service_preflight', 'verify-schema'" in script
     assert "assert_database_schema_current(connection, Path.cwd())" in preflight
     assert "app.schema_guard" in preflight
     assert "python -m alembic upgrade head" not in script
@@ -511,3 +511,25 @@ def test_windows_first_run_failure_emits_task_event_acl_and_api_log_diagnostics(
     assert "icacls.exe $path" in script
     assert "Protect-VetMedDiagnosticText" in script
     assert "Write-ApiTaskDiagnostics -Reason" in script
+
+
+def test_service_preflight_imports_asgi_app_and_validates_tls_pair():
+    preflight = _service_preflight_script()
+    assert "validate-runtime" in preflight
+    assert 'import_from_string("app.main:app")' in preflight
+    assert "ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)" in preflight
+    assert "context.load_cert_chain" in preflight
+
+
+def test_windows_api_service_captures_native_process_streams_and_exit_codes():
+    script = _run_api_service_script()
+    assert "Start-Process -FilePath $Python" in script
+    assert "-RedirectStandardOutput $stdoutLog" in script
+    assert "-RedirectStandardError $stderrLog" in script
+    assert "-WorkingDirectory $Server" in script
+    assert "Stage '$Stage' exited with code $exitCode" in script
+    assert "Uvicorn stopped with exit code" in script
+    assert "*>> $LogFile" not in script
+    assert "'preflight-runtime'" in script
+    assert "'--ssl-certfile', $Cert" in script
+    assert "'--ssl-keyfile', $Key" in script
