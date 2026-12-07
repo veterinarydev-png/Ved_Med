@@ -93,12 +93,15 @@ try {
     Copy-Item -LiteralPath $ServerPrivateKey -Destination (Join-Path $backupRoot 'vetmed-server.key.pem') -Force
 
     Stop-VetMedApiAndVerifyListener
+    # Mark the pair as potentially changed before invoking Python. Even an
+    # unexpected interpreter/process failure must trigger restoration of the
+    # protected old pair, not leave a half-written cert/key combination.
+    $certificatePairChanged = $true
     Push-Location $ServerRoot
     try {
         & $Python -m app.tls --renew-server --output $CertDirectory --dns-name $DnsName --server-ip $ServerIp
         if ($LASTEXITCODE -ne 0) { throw 'The clinic HTTPS leaf certificate renewal command failed.' }
     } finally { Pop-Location }
-    $certificatePairChanged = $true
     Set-VetMedTlsRuntimeAcl
 
     if ($ApiWasRunning) {
