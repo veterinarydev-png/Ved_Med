@@ -86,8 +86,10 @@ def test_local_setup_does_not_replace_a_partial_clinic_ca_automatically():
 def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store():
     script = _first_run_script()
     assert "X509Certificate2]::new($rootDerCertificate)" in script
-    assert "$rootDerCertificate = Join-Path $env:TEMP" in script
-    assert "Remove-Item -LiteralPath $rootDerCertificate -Force" in script
+    assert "$rootDerCertificate = Join-Path $certDirectory 'vetmed-root-ca.cer'" in script
+    assert "Remove-Item -LiteralPath $rootDerCertificate -Force" not in script
+    acceptance = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "$clinicCaPath = Join-Path $ServerRoot 'certs\\vetmed-root-ca.cer'" in acceptance
     assert "The generated clinic root certificate is not marked as a CA certificate." in script
     assert "Import-Module (Join-Path $PSScriptRoot 'VetMedCertificateTrust.psm1')" in script
     assert "$null = Install-VetMedRootCertificate -CertificatePath $rootDerCertificate" in script
@@ -322,8 +324,23 @@ def test_local_backup_destination_helper_requires_external_drive_and_sets_servic
     assert "$BackupDriveRoot -ieq $SystemDriveRoot" in script
     assert "S-1-5-19:(OI)(CI)M" in script
     assert "VETMED_BACKUP_DIR=$BackupDirectory" in script
+    assert "$_.FileSystem -eq 'NTFS'" in script
+    assert "$BackupDrive.DriveFormat -ine 'NTFS'" in script
     assert "Stop-ScheduledTask -TaskName 'VetMed API'" in script
     assert "Start-ScheduledTask -TaskName 'VetMed API'" in script
+
+
+def test_first_run_only_selects_ntfs_volumes_for_automatic_backups():
+    script = _first_run_script()
+    assert "$_.FileSystem -eq 'NTFS'" in script
+
+
+def test_api_task_rejects_unc_and_non_ntfs_backup_destinations_and_acl_failure():
+    script = _api_task_script()
+    assert "Network shares are not supported by the LocalService API identity" in script
+    assert "$BackupDrive.DriveFormat -ine 'NTFS'" in script
+    assert "The backup destination was not enabled" in script
+    assert "Write-Warning 'Could not grant the VetMed API LocalService identity access" not in script
 
 
 def test_local_server_bundle_contains_backup_destination_and_restore_tools():
