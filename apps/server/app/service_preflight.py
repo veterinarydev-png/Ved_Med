@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import ssl
 import sys
 import traceback
@@ -59,6 +60,13 @@ def validate_runtime(tls_cert: Path | None, tls_key: Path | None) -> int:
         if not callable(application):
             raise TypeError("app.main:app did not resolve to a callable ASGI application")
         print("ASGI application import succeeded.", flush=True)
+
+        async def exercise_startup_lifespan() -> None:
+            async with application.router.lifespan_context(application):
+                pass
+
+        asyncio.run(exercise_startup_lifespan())
+        print("ASGI startup lifespan succeeded.", flush=True)
 
         if (tls_cert is None) != (tls_key is None):
             raise ValueError("TLS certificate and private key must be supplied together")
