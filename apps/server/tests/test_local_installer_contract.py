@@ -725,7 +725,7 @@ def test_windows_first_run_failure_emits_task_event_acl_and_api_log_diagnostics(
     assert "LastTaskResult=" in script
     assert "Microsoft-Windows-TaskScheduler/Operational" in script
     assert "Get-NetTCPConnection -State Listen -LocalPort 8765" in script
-    assert "api-*.log" in script
+    assert "Filter 'api-*'" in script
     assert "run-api-service.ps1" in script
     assert "icacls.exe $path" in script
     assert "Protect-VetMedDiagnosticText" in script
@@ -740,6 +740,15 @@ def test_service_preflight_imports_asgi_app_and_validates_tls_pair():
     assert "asyncio.run(exercise_startup_lifespan())" in preflight
     assert "ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)" in preflight
     assert "context.load_cert_chain" in preflight
+
+
+def test_api_service_retains_all_stage_logs_and_removes_old_stage_files():
+    service = _run_api_service_script()
+    assert "Get-ChildItem $LogDir -Filter 'api-*'" in service
+    assert "(Get-Date).AddDays(-30)" in service
+    repository_root = Path(__file__).resolve().parents[3]
+    acceptance = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "Get-ChildItem -LiteralPath $apiLogDirectory -Filter 'api-*'" in acceptance
 
 
 def test_windows_api_service_captures_native_process_streams_and_exit_codes():
