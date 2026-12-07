@@ -18,6 +18,7 @@ from app.backup_tool import (
     _extract_verified_tar,
     coordinated_backup_lock,
     coordinated_file_mutation_lock,
+    coordinated_restore_lock,
     create_backup,
     decrypt_backup,
     restore_backup,
