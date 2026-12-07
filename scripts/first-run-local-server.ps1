@@ -722,60 +722,7 @@ finally {
 
 $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $hostsText = if (Test-Path $hostsFile) { Get-Content -LiteralPath $hostsFile -Raw } else { '' }
-$hostsText = [regex]::Replace($hostsText, '(?im)^\s*\d{1,3}(?:\.\d{1,3}){3}\s+vetmed\.local(?:\s+.*)?
-$hostsText = $hostsText.TrimEnd() + [Environment]::NewLine + "127.0.0.1 vetmed.local" + [Environment]::NewLine
-[IO.File]::WriteAllText($hostsFile, $hostsText, (New-Object System.Text.UTF8Encoding($false)))
-ipconfig.exe /flushdns *> $null
-
-Get-NetFirewallRule -DisplayName 'Vet med API LAN HTTPS' -ErrorAction SilentlyContinue |
-    Remove-NetFirewallRule -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName 'Vet med API LAN HTTPS' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -Profile Private -RemoteAddress LocalSubnet | Out-Null
-
-Write-Host '[Vet med] Registering and starting the clinic API...' -ForegroundColor Cyan
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ScriptsRoot 'install-api-task.ps1') -EnvFile 'apps/server/.env'
-if ($LASTEXITCODE -ne 0) { throw 'The Vet med API Windows service could not be registered. Review the setup logs under ProgramData\VetMed\apps\server\data\logs.' }
-
-$probe = @'
-import json, ssl, sys, time, urllib.request
-url = "https://vetmed.local:8765/health/ready"
-context = ssl.create_default_context()
-last = None
-for _ in range(180):
-    try:
-        with urllib.request.urlopen(url, timeout=3, context=context) as response:
-            body = json.loads(response.read().decode("utf-8"))
-            if response.status == 200 and body.get("status") == "ready":
-                print("Local API is ready.")
-                raise SystemExit(0)
-            last = body
-    except Exception as exc:
-        last = f"{type(exc).__name__}: {exc}"
-    time.sleep(2)
-print(f"Local API did not become ready after a 6-minute probe: {last}", file=sys.stderr)
-raise SystemExit(1)
-'@
-$probePath = Join-Path $env:TEMP ("VetMed-Readiness-" + [guid]::NewGuid().ToString('N') + '.py')
-try {
-    # Pass the probe as a file. Windows PowerShell 5.1 can strip nested quotes
-    # when forwarding a multiline -c argument to a native executable.
-    [IO.File]::WriteAllText($probePath, $probe, (New-Object System.Text.UTF8Encoding($false)))
-    & $VenvPython $probePath
-    if ($LASTEXITCODE -ne 0) { throw 'Vet med server setup completed, but the API readiness check failed.' }
-}
-finally {
-    Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue
-}
-
-Write-Host ''
-Write-Host '[READY] Vet med local server is installed and running.' -ForegroundColor Green
-Write-Host "Clinic server address: https://vetmed.local:8765"
-Write-Host "LAN address for this PC: $serverIp"
-Write-Host "Database: PostgreSQL 17 on localhost:$PostgresPort"
-Write-Host 'The desktop app will now show the one-time manager registration screen.'
-Write-Host 'Only this PC is configured as the clinic host. Other PCs must join this host, not create separate clinic databases.'
-if (!$backupDirectory) { Write-Warning 'No separate data drive was found. Automatic backup is disabled until a separate backup destination is configured.' }
-Stop-Transcript | Out-Null
-, '')
+$hostsText = [regex]::Replace($hostsText, '(?im)^\s*\d{1,3}(?:\.\d{1,3}){3}\s+vetmed\.local(?:\s+.*)?$', '')
 $hostsText = $hostsText.TrimEnd() + [Environment]::NewLine + "127.0.0.1 vetmed.local" + [Environment]::NewLine
 [IO.File]::WriteAllText($hostsFile, $hostsText, (New-Object System.Text.UTF8Encoding($false)))
 ipconfig.exe /flushdns *> $null
