@@ -444,6 +444,10 @@ $service = Get-Service -Name $PostgresServiceName -ErrorAction Stop
 if ($service.Status -ne 'Running') {
     throw "The provisioned PostgreSQL service is not running: $($service.Status)."
 }
+$serviceDetails = Get-CimInstance -ClassName Win32_Service -Filter "Name='$PostgresServiceName'" -ErrorAction Stop
+if ([string]$serviceDetails.StartName -notmatch '(?i)(^|\\)VetMedPostgres$') {
+    throw "The dedicated PostgreSQL service is running under an unexpected identity: $($serviceDetails.StartName)."
+}
 if (!(Test-Path -LiteralPath $Psql -PathType Leaf) -or !(Test-Path -LiteralPath $PgReady -PathType Leaf)) {
     throw 'The real first-run path did not install PostgreSQL command-line tools.'
 }
@@ -492,6 +496,15 @@ try {
     $serverVersion = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW server_version_num').Trim()
     if ($LASTEXITCODE -ne 0 -or [int]$serverVersion -lt 170000 -or [int]$serverVersion -ge 180000) {
         throw "Expected a PostgreSQL 17 server; server_version_num was '$serverVersion'."
+    }
+    $dataDirectory = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW data_directory').Trim()
+    $expectedDataDirectory = [IO.Path]::GetFullPath((Join-Path $PostgresInstallRoot 'data')).TrimEnd('\')
+    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($dataDirectory).TrimEnd('\') -ine $expectedDataDirectory) {
+        throw "PostgreSQL data_directory '$dataDirectory' does not match the isolated Vet med data directory '$expectedDataDirectory'."
+    }
+    $configuredPort = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW port').Trim()
+    if ($LASTEXITCODE -ne 0 -or $configuredPort -cne "$PostgresPort") {
+        throw "PostgreSQL is configured on unexpected port '$configuredPort'."
     }
     $listenAddresses = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW listen_addresses').Trim()
     if ($LASTEXITCODE -ne 0 -or $listenAddresses -cne '127.0.0.1') {
