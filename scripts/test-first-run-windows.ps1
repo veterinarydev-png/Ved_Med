@@ -150,7 +150,7 @@ function Write-ApiTaskDiagnostics {
 
     $postgres = Get-Service -Name 'VetMedPostgreSQL17' -ErrorAction SilentlyContinue
     if ($postgres) {
-        Write-Host "[POSTGRES SERVICE] Name=$($postgres.Name); Status=$($postgres.Status); StartType=$($postgres.StartType)"
+        Write-Host "[POSTGRES SERVICE] Name=$($postgres.Name); Status=$($postgres.Status)"
     } else {
         Write-Host '[POSTGRES SERVICE] VetMedPostgreSQL17 not found.'
     }
