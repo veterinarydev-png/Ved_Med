@@ -209,8 +209,29 @@ try {
     if ($ApiWasRunning -and $rollbackSucceeded) {
         try {
             Start-ScheduledTask -TaskName 'VetMed API'
+            $rollbackApiReady = $false
+            $rollbackLastError = 'No response'
+            $rollbackHealthDeadline = [DateTime]::UtcNow.AddSeconds(120)
+            while ([DateTime]::UtcNow -lt $rollbackHealthDeadline) {
+                try {
+                    $rollbackHealth = Invoke-RestMethod -Uri 'https://vetmed.local:8765/health/ready' -TimeoutSec 5 -UseBasicParsing
+                    if ($rollbackHealth.status -eq 'ready' -and $rollbackHealth.database -eq 'reachable' -and $rollbackHealth.storage -eq 'writable') {
+                        $rollbackApiReady = $true
+                        break
+                    }
+                    $rollbackLastError = 'The previous configuration returned an unexpected readiness response.'
+                } catch {
+                    $rollbackLastError = $_.Exception.Message
+                }
+                Start-Sleep -Seconds 2
+            }
+            if (!$rollbackApiReady) {
+                Write-Warning "The previous .env was restored and the API task was started, but the API did not become healthy within 120 seconds. Last error: $rollbackLastError"
+            } else {
+                Write-Warning 'The previous .env was restored and the Vet med API passed its HTTPS readiness check.'
+            }
         } catch {
-            Write-Warning "The API was previously running but could not be restarted after rollback: $($_.Exception.Message)"
+            Write-Warning "The API was previously running but could not be restarted or verified after rollback: $($_.Exception.Message)"
         }
     } elseif ($ApiWasRunning -and !$rollbackSucceeded) {
         Write-Warning 'The previous API was running, but automatic rollback was not completed. The service was not restarted against an uncertain .env file.'
