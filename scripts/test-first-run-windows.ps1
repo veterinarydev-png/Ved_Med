@@ -493,6 +493,15 @@ try {
     if ($LASTEXITCODE -ne 0 -or [int]$serverVersion -lt 170000 -or [int]$serverVersion -ge 180000) {
         throw "Expected a PostgreSQL 17 server; server_version_num was '$serverVersion'."
     }
+    $listenAddresses = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW listen_addresses').Trim()
+    if ($LASTEXITCODE -ne 0 -or $listenAddresses -cne '127.0.0.1') {
+        throw "PostgreSQL must listen only on 127.0.0.1; detected '$listenAddresses'."
+    }
+    $postgresListeners = @(Get-NetTCPConnection -State Listen -LocalPort $PostgresPort -ErrorAction Stop)
+    if ($postgresListeners.Count -eq 0 -or @($postgresListeners | Where-Object { $_.LocalAddress -cne '127.0.0.1' }).Count -gt 0) {
+        $listenerAddresses = ($postgresListeners | Select-Object -ExpandProperty LocalAddress -Unique) -join ', '
+        throw "PostgreSQL TCP/$PostgresPort is not loopback-only (listeners: $listenerAddresses)."
+    }
     $migrationHead = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d vetmed -tAc 'SELECT version_num FROM alembic_version').Trim()
     if ($LASTEXITCODE -ne 0 -or $migrationHead -cne $expectedMigrationHead) {
         throw "Fresh clinic database did not reach the bundled migration head '$expectedMigrationHead' (found '$migrationHead')."
