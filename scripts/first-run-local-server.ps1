@@ -428,6 +428,32 @@ if ($LASTEXITCODE -ne 0 -or !$serverVersionText -or [int]$serverVersionText -lt 
     throw "Vet med requires a PostgreSQL 17 server. Detected server_version_num: $serverVersionText"
 }
 
+# PostgreSQL is a server-side dependency, not a LAN service. Explicitly bind it
+# to IPv4 loopback even if an EDB installer or a later config edit changed the
+# upstream listen_addresses default.
+$listenAddresses = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW listen_addresses').Trim()
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($listenAddresses)) {
+    throw 'Could not inspect PostgreSQL listen_addresses. Refusing to continue with an unverified database network binding.'
+}
+if ($listenAddresses -cne '127.0.0.1') {
+    Invoke-Psql -Arguments @('-h','127.0.0.1','-p',"$PostgresPort",'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-c',"ALTER SYSTEM SET listen_addresses = '127.0.0.1'")
+    Restart-Service -Name $PostgresServiceName -ErrorAction Stop
+    $databaseReady = $false
+    for ($attempt = 1; $attempt -le 60; $attempt++) {
+        & $pgReady -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres *> $null
+        if ($LASTEXITCODE -eq 0) { $databaseReady = $true; break }
+        Start-Sleep -Seconds 2
+    }
+    if (!$databaseReady) {
+        throw 'PostgreSQL did not restart after enforcing its loopback-only listener.'
+    }
+    $listenAddresses = (& $Psql -h 127.0.0.1 -p $PostgresPort -U postgres -d postgres -tAc 'SHOW listen_addresses').Trim()
+    if ($LASTEXITCODE -ne 0 -or $listenAddresses -cne '127.0.0.1') {
+        throw "PostgreSQL listen_addresses is not loopback-only after restart (found '$listenAddresses')."
+    }
+}
+Write-Host '[PASS] PostgreSQL is restricted to 127.0.0.1; LAN clients must use the HTTPS API.' -ForegroundColor Green
+
 if (!(Test-Path $appSecretFile)) {
     [IO.File]::WriteAllText($appSecretFile, (New-Secret), [Text.Encoding]::ASCII)
     Set-RestrictedAcl -Path $appSecretFile
