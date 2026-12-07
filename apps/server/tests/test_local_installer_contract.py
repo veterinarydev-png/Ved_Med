@@ -387,6 +387,16 @@ def test_first_run_script_is_single_complete_local_only_powershell_program():
 
 
 
+def test_windows_first_run_acceptance_matches_the_api_readiness_payload():
+    repository_root = Path(__file__).resolve().parents[3]
+    acceptance = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    api = _main_api_script()
+    assert '"storage": "writable"' in api
+    assert "$response.storage -eq 'writable'" in acceptance
+    assert "$health.storage -ne 'writable'" in acceptance
+    assert "storage_backend" not in acceptance
+
+
 def test_windows2022_acceptance_preserves_image_postgres14_and_installs_pg17_isolated():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
