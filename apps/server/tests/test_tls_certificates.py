@@ -9,6 +9,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from app.tls import create_certificates, renew_server_certificate
 from app.service_preflight import validate_tls_certificate
@@ -107,22 +108,40 @@ def test_service_preflight_rejects_expired_leaf_certificate(tmp_path: Path, monk
         validate_tls_certificate(certificate_path)
 
 
-def test_service_preflight_rejects_certificate_without_clinic_dns_san(tmp_path: Path, monkeypatch):
+def test_service_preflight_rejects_certificate_without_clinic_dns_san(tmp_path: Path):
+    cert_dir = tmp_path / "certs"
+    create_certificates(cert_dir, "vetmed.local", "192.168.1.10")
+
+    root_certificate = x509.load_pem_x509_certificate(
+        (cert_dir / "vetmed-root-ca.crt.pem").read_bytes()
+    )
+    root_private_key = serialization.load_pem_private_key(
+        (cert_dir / "vetmed-root-ca.key.pem").read_bytes(),
+        password=None,
+    )
+    leaf_private_key = ec.generate_private_key(ec.SECP256R1())
     now = datetime.now(timezone.utc)
-    fake_san = SimpleNamespace(get_values_for_type=lambda kind: ["other.local"])
-    fake_certificate = SimpleNamespace(
-        not_valid_before_utc=now - timedelta(days=10),
-        not_valid_after_utc=now + timedelta(days=100),
-        extensions=SimpleNamespace(
-            get_extension_for_oid=lambda oid: SimpleNamespace(value=fake_san)
-        ),
+    wrong_host_certificate = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "other.local")]))
+        .issuer_name(root_certificate.subject)
+        .public_key(leaf_private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=100))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("other.local")]),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+            critical=False,
+        )
+        .sign(root_private_key, hashes.SHA256())
     )
-    monkeypatch.setattr(
-        "app.service_preflight.x509.load_pem_x509_certificate",
-        lambda data: fake_certificate,
-    )
-    certificate_path = tmp_path / "wrong-host.crt.pem"
-    certificate_path.write_text("test", encoding="ascii")
+    certificate_path = cert_dir / "wrong-host.crt.pem"
+    certificate_path.write_bytes(wrong_host_certificate.public_bytes(serialization.Encoding.PEM))
 
     with pytest.raises(ValueError, match="missing the required vetmed.local DNS SAN"):
         validate_tls_certificate(certificate_path)

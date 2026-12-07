@@ -1,4 +1,4 @@
 -r requirements.txt
 # Test and development only; do not install on the production clinic server.
 pytest>=8,<10
-httpx>=0.27,<1
+httpx2==2.18.1  # Starlette TestClient's supported transport; pinned for repeatable CI.
