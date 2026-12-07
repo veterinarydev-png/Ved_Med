@@ -47,6 +47,16 @@ def test_first_run_handles_a_missing_database_as_an_empty_psql_result():
     assert 'empty psql' in script
 
 
+def test_first_run_never_adopts_postgresql_service_by_name_only():
+    script = _first_run_script()
+    assert "Get-CimInstance -ClassName Win32_Service -Filter \"Name='$PostgresServiceName'\"" in script
+    assert "$expectedPgCtlPath = [IO.Path]::GetFullPath((Join-Path $PostgresBin 'pg_ctl.exe'))" in script
+    assert "$expectedDataPath = [IO.Path]::GetFullPath($PostgresDataDirectory)" in script
+    assert "$serviceDetails.StartName" in script
+    assert "The existing '$PostgresServiceName' service does not point to the Vet med isolated PostgreSQL" in script
+    assert "SHOW data_directory" in script
+    assert "SHOW port" in script
+
 def test_first_run_forces_postgresql_loopback_listener_and_acceptance_checks_it():
     script = _first_run_script()
     assert "SHOW listen_addresses" in script
