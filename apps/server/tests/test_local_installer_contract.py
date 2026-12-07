@@ -387,6 +387,28 @@ def test_api_startup_waits_for_database_and_scheduler_retries_process_failures()
     assert "-RestartCount 999" in task
 
 
+def test_api_task_uses_absolute_windows_powershell_executable_and_server_working_directory():
+    script = _api_task_script()
+    assert "$PowerShellExe = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'" in script
+    assert "New-ScheduledTaskAction -Execute $PowerShellExe -Argument $Arguments -WorkingDirectory $Server" in script
+    assert "New-ScheduledTaskAction -Execute 'powershell.exe'" not in script
+
+
+def test_destructive_restore_rejects_queued_api_task_as_well_as_running_task():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "restore-backup.ps1").read_text(encoding="utf-8")
+    assert "$ApiTask.State -in @('Running', 'Queued')" in script
+    assert "Get-NetTCPConnection -LocalPort 8765 -State Listen" in script
+
+
+def test_backup_configuration_cleanup_does_not_mask_primary_rollback_error():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
+    assert "Could not inspect the temporary .env rollback file" in script
+    assert "} finally {" in script
+    assert "Write-Warning" in script
+
+
 def test_windows_service_invokes_file_based_preflight_without_python_c():
     service = _run_api_service_script()
     assert "'-m', 'app.service_preflight', 'wait-for-db'" in service
