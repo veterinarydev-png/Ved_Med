@@ -318,6 +318,18 @@ def test_file_mutation_routes_hold_shared_backup_lock_through_post_commit_cleanu
     ):
         assert "@_coordinate_file_mutation\n" + function in api
 
+def test_python_restore_entrypoint_requires_exclusive_offline_database_lock():
+    repository_root = Path(__file__).resolve().parents[3]
+    backup_tool = (repository_root / "apps" / "server" / "app" / "backup_tool.py").read_text(encoding="utf-8")
+    assert "def coordinated_restore_lock(database_url: str)" in backup_tool
+    assert "pg_advisory_lock(812734893)" in backup_tool
+    assert "FROM pg_stat_activity" in backup_tool
+    assert "backend_type = 'client backend'" in backup_tool
+    assert "Restore requires an offline database with no other client sessions" in backup_tool
+    assert "with coordinated_restore_lock(database_url):" in backup_tool
+    assert "_restore_backup_unlocked(path, database_url, data_dir, passphrase, confirm)" in backup_tool
+
+
 def test_destructive_restore_requires_admin_and_protected_migration_credential():
     script = _restore_backup_script()
     assert script.startswith("#requires -RunAsAdministrator")
