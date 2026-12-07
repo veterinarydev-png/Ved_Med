@@ -478,6 +478,18 @@ def test_backup_destination_checks_task_and_stops_api_before_changing_environmen
     assert "No environment settings were changed" in script
 
 
+def test_backup_destination_verifies_old_api_health_after_environment_rollback():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
+    assert "$rollbackApiReady = $false" in script
+    assert "$rollbackHealthDeadline = [DateTime]::UtcNow.AddSeconds(120)" in script
+    assert "$rollbackHealth.status -eq 'ready'" in script
+    assert "$rollbackHealth.database -eq 'reachable'" in script
+    assert "$rollbackHealth.storage -eq 'writable'" in script
+    assert "The previous .env was restored and the API did not become healthy" not in script
+    assert "The previous .env was restored and the API task was started, but the API did not become healthy" in script
+
+
 def test_backup_destination_stops_queued_or_running_api_and_confirms_listener_closed():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "set-backup-destination.ps1").read_text(encoding="utf-8")
