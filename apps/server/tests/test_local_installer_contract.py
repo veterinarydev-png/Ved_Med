@@ -281,6 +281,15 @@ def test_readiness_requires_current_schema_in_production():
     assert "database, schema or file storage unavailable" in script
 
 
+def test_backup_verification_stages_decrypted_data_under_protected_data_root():
+    api = _main_api_script()
+    assert "TemporaryDirectory(prefix=\"vetmed-verify-\", dir=DATA_DIR)" in api
+    repository_root = Path(__file__).resolve().parents[3]
+    backup_tool = (repository_root / "apps" / "server" / "app" / "backup_tool.py").read_text(encoding="utf-8")
+    assert "TemporaryDirectory(prefix=\"vetmed-backup-\", dir=data_dir)" in backup_tool
+    assert "TemporaryDirectory(prefix=\"vetmed-restore-\", dir=data_dir)" in backup_tool
+    assert "NamedTemporaryFile(suffix=\".tar.gz\", dir=folder.parent" in backup_tool
+
 def test_file_mutation_routes_hold_shared_backup_lock_through_post_commit_cleanup():
     repository_root = Path(__file__).resolve().parents[3]
     api = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
