@@ -195,6 +195,31 @@ def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):
             decrypt_backup(backup, "Wrong-Backup-Passphrase-2026", Path(temporary))
 
 
+def test_backup_rejects_too_many_files_before_creating_archive(tmp_path, monkeypatch):
+    folder = tmp_path / "payload"
+    folder.mkdir()
+    (folder / "one.txt").write_text("one", encoding="utf-8")
+    (folder / "two.txt").write_text("two", encoding="utf-8")
+    monkeypatch.setattr(backup_tool, "MAX_BACKUP_FILES", 1)
+
+    with pytest.raises(ValueError, match="maximum supported"):
+        backup_tool.pack_backup(PASSPHRASE, folder, tmp_path / "too-many.vmbak")
+
+
+def test_decrypt_streams_archive_and_enforces_member_count_limit(tmp_path, monkeypatch):
+    folder = tmp_path / "payload"
+    folder.mkdir()
+    (folder / "one.txt").write_text("one", encoding="utf-8")
+    (folder / "two.txt").write_text("two", encoding="utf-8")
+    monkeypatch.setattr(backup_tool, "MAX_BACKUP_FILES", 10)
+    encrypted = tmp_path / "many-files.vmbak"
+    backup_tool.pack_backup(PASSPHRASE, folder, encrypted)
+
+    monkeypatch.setattr(backup_tool, "MAX_BACKUP_FILES", 1)
+    with pytest.raises(ValueError, match="too many files"):
+        decrypt_backup(encrypted, PASSPHRASE, tmp_path / "stage")
+
+
 def test_backup_plaintext_staging_is_created_under_protected_data_directory(tmp_path, monkeypatch):
     database = tmp_path / "clinic.sqlite"
     _set_value(database, "snapshot")
