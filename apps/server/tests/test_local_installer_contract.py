@@ -178,6 +178,12 @@ def test_api_service_has_scoped_file_permissions_and_cannot_read_ca_signing_key(
     assert 'LocalService read-only access to the Vet med service environment file' in script
     assert script.index('& icacls.exe $Server /grant') < script.index('& icacls.exe $EnvPath /grant')
     assert script.index('& icacls.exe $EnvPath /grant') < script.index('Register-ScheduledTask')
+    assert "$TlsCertificateDirectory = Join-Path $Server 'certs'" in script
+    assert '& icacls.exe $TlsCertificateDirectory /grant "${ServiceSid}:(RX)"' in script
+    assert '& icacls.exe $TlsFile /grant "${ServiceSid}:R"' in script
+    assert "vetmed-server.crt.pem" in script and "vetmed-server.key.pem" in script
+    assert "vetmed-root-ca.key.pem" in script
+    assert script.index('& icacls.exe $TlsFile /grant') < script.index('/deny "${ServiceSid}:R"')
 
 
 def _run_api_service_script() -> str:
