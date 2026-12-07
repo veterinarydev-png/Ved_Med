@@ -188,8 +188,12 @@ if (Test-Path -LiteralPath $MigrationSecretFile -PathType Leaf) {
   if ($LASTEXITCODE -ne 0) { throw 'Database migration failed. Check PostgreSQL connectivity and credentials.' }
 }
 $ServiceScript = Join-Path $PSScriptRoot 'run-api-service.ps1'
+$PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (!(Test-Path -LiteralPath $PowerShellExe -PathType Leaf)) {
+  throw "Windows PowerShell executable was not found at the expected system path: $PowerShellExe"
+}
 $Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $ServiceScript + '" -EnvFile "' + $EnvFile + '"'
-$Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $Arguments
+$Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $Arguments -WorkingDirectory $Server
 $Trigger = New-ScheduledTaskTrigger -AtStartup
 $Principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\LOCAL SERVICE' -LogonType ServiceAccount -RunLevel Limited
 $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 2) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
