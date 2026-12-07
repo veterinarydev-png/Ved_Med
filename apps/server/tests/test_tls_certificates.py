@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import ssl
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography import x509
@@ -10,6 +11,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.tls import create_certificates, renew_server_certificate
+from app.service_preflight import validate_tls_certificate
 
 
 def test_server_certificate_renewal_preserves_ca_and_updates_leaf_san(tmp_path: Path):
@@ -72,3 +74,55 @@ def test_server_certificate_renewal_requires_existing_complete_ca_and_leaf_pair(
     cert_dir.mkdir()
     with pytest.raises(FileNotFoundError, match="Required clinic certificate file"):
         renew_server_certificate(cert_dir, "vetmed.local", "192.168.1.10")
+
+
+
+def test_service_preflight_accepts_valid_clinic_leaf_certificate(tmp_path: Path):
+    cert_dir = tmp_path / "certs"
+    create_certificates(cert_dir, "vetmed.local", "192.168.1.10")
+
+    remaining = validate_tls_certificate(cert_dir / "vetmed-server.crt.pem")
+
+    assert remaining > timedelta(days=800)
+
+
+def test_service_preflight_rejects_expired_leaf_certificate(tmp_path: Path, monkeypatch):
+    now = datetime.now(timezone.utc)
+    fake_san = SimpleNamespace(get_values_for_type=lambda kind: ["vetmed.local"])
+    fake_certificate = SimpleNamespace(
+        not_valid_before_utc=now - timedelta(days=10),
+        not_valid_after_utc=now - timedelta(seconds=1),
+        extensions=SimpleNamespace(
+            get_extension_for_oid=lambda oid: SimpleNamespace(value=fake_san)
+        ),
+    )
+    monkeypatch.setattr(
+        "app.service_preflight.x509.load_pem_x509_certificate",
+        lambda data: fake_certificate,
+    )
+    certificate_path = tmp_path / "expired.crt.pem"
+    certificate_path.write_text("test", encoding="ascii")
+
+    with pytest.raises(ValueError, match="has expired"):
+        validate_tls_certificate(certificate_path)
+
+
+def test_service_preflight_rejects_certificate_without_clinic_dns_san(tmp_path: Path, monkeypatch):
+    now = datetime.now(timezone.utc)
+    fake_san = SimpleNamespace(get_values_for_type=lambda kind: ["other.local"])
+    fake_certificate = SimpleNamespace(
+        not_valid_before_utc=now - timedelta(days=10),
+        not_valid_after_utc=now + timedelta(days=100),
+        extensions=SimpleNamespace(
+            get_extension_for_oid=lambda oid: SimpleNamespace(value=fake_san)
+        ),
+    )
+    monkeypatch.setattr(
+        "app.service_preflight.x509.load_pem_x509_certificate",
+        lambda data: fake_certificate,
+    )
+    certificate_path = tmp_path / "wrong-host.crt.pem"
+    certificate_path.write_text("test", encoding="ascii")
+
+    with pytest.raises(ValueError, match="missing the required vetmed.local DNS SAN"):
+        validate_tls_certificate(certificate_path)
