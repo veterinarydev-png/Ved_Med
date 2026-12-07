@@ -135,7 +135,7 @@ def test_restore_lock_allows_offline_database_and_holds_exclusive_lock(monkeypat
     url = "postgresql+psycopg://vetmed:secret@127.0.0.1:55432/vetmed"
 
     with coordinated_restore_lock(url):
-        assert statements[-1].startswith("SELECT pid, usename, application_name, state")
+        assert statements[-1].lstrip().startswith("SELECT pid, usename, application_name, state")
 
     assert statements[0] == "SELECT pg_advisory_lock(812734893)"
     assert "FROM pg_stat_activity" in statements[1]
