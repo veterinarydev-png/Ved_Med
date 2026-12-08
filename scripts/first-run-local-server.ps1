@@ -75,7 +75,7 @@ function Refresh-ProcessPath {
 function Install-PythonRuntime {
     $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($launcher) {
-        & $launcher.Source -3.12 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,12) else 1)' *> $null
+        & $launcher.Source -3.13 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,13) else 1)' *> $null
         if ($LASTEXITCODE -eq 0) { return }
     }
 
@@ -84,21 +84,21 @@ function Install-PythonRuntime {
     # This avoids relying on optional Windows package-management components.
     $pythonDownloader = Join-Path $ScriptsRoot 'download-python312-installer.ps1'
     if (!(Test-Path -LiteralPath $pythonDownloader -PathType Leaf)) {
-        throw 'The official Python 3.12 downloader is missing from the installed Vet med server package.'
+        throw 'The official Python 3.13 downloader is missing from the installed Vet med server package.'
     }
 
     $pythonInstallerTemp = Join-Path $DataRoot ('python-installer-' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Force -Path $pythonInstallerTemp
     Set-RestrictedAcl -Path $pythonInstallerTemp -Directory
     try {
-        Write-Host '[Vet med] Downloading the verified Python 3.12 runtime from python.org...' -ForegroundColor Cyan
+        Write-Host '[Vet med] Downloading the verified Python 3.13 runtime from python.org...' -ForegroundColor Cyan
         $pythonDownload = @(& $pythonDownloader -DownloadDirectory $pythonInstallerTemp)
         if ($pythonDownload.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$pythonDownload[0])) {
-            throw 'The Python 3.12 downloader did not return exactly one verified installer path.'
+            throw 'The Python 3.13 downloader did not return exactly one verified installer path.'
         }
         $pythonInstallerPath = (Resolve-Path -LiteralPath ([string]$pythonDownload[0]) -ErrorAction Stop).Path
 
-        Write-Host '[Vet med] Installing Python 3.12 runtime...' -ForegroundColor Cyan
+        Write-Host '[Vet med] Installing Python 3.13 runtime...' -ForegroundColor Cyan
         $pythonInstallLog = Join-Path $pythonInstallerTemp 'python-install.log'
         $pythonArguments = @(
             '/quiet', '/norestart', '/log', ('"' + $pythonInstallLog + '"'),
@@ -113,7 +113,7 @@ function Install-PythonRuntime {
             if (Test-Path -LiteralPath $pythonInstallLog -PathType Leaf) {
                 $pythonLogTail = (Get-Content -LiteralPath $pythonInstallLog -Tail 20 -ErrorAction SilentlyContinue) -join ' | '
             }
-            throw "Python 3.12 could not be installed (installer exit code $($pythonProcess.ExitCode)). Log: $pythonInstallLog $pythonLogTail"
+            throw "Python 3.13 could not be installed (installer exit code $($pythonProcess.ExitCode)). Log: $pythonInstallLog $pythonLogTail"
         }
 
         Refresh-ProcessPath
@@ -121,9 +121,9 @@ function Install-PythonRuntime {
         if (!$launcher) {
             throw 'Python setup finished but the Windows py launcher was not found. Restart Windows and rerun Vet med setup.'
         }
-        & $launcher.Source -3.12 -c 'import sys; print(sys.version)'
+        & $launcher.Source -3.13 -c 'import sys; print(sys.version)'
         if ($LASTEXITCODE -ne 0) {
-            throw 'Python 3.12 could not be started after installation.'
+            throw 'Python 3.13 could not be started after installation.'
         }
     }
     finally {
@@ -683,8 +683,8 @@ $env:PGPASSWORD = ''
 
 Install-PythonRuntime
 Refresh-ProcessPath
-$pythonPath = (& py.exe -3.12 -c 'import sys; print(sys.executable)').Trim()
-if ($LASTEXITCODE -ne 0 -or !(Test-Path $pythonPath)) { throw 'Could not locate the Python 3.12 executable.' }
+$pythonPath = (& py.exe -3.13 -c 'import sys; print(sys.executable)').Trim()
+if ($LASTEXITCODE -ne 0 -or !(Test-Path $pythonPath)) { throw 'Could not locate the Python 3.13 executable.' }
 
 $backupDirectory = $null
 $systemDrive = $env:SystemDrive.TrimEnd('\')

@@ -1,8 +1,8 @@
-# Download and verify the official Python 3.12 Windows x64 installer from python.org.
+# Download and verify the official Python 3.13 Windows x64 installer from python.org.
 # Shared by first-run provisioning. It downloads and verifies only; it never
 # installs, upgrades, or removes anything. No package manager is involved.
 #
-# Python 3.12.10 was the final Python 3.12 release with an official Windows installer.
+# Python 3.13.10 was the final Python 3.13 release with an official Windows installer.
 [CmdletBinding()]
 param(
     [string]$DownloadDirectory = ''
@@ -15,11 +15,11 @@ $ProgressPreference = 'SilentlyContinue'
 # Windows PowerShell 5.1 may not negotiate TLS 1.2 by default.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$pythonVersion = '3.12.10'
+$pythonVersion = '3.13.17'
 $installerName = "python-$pythonVersion-amd64.exe"
 $installerUrl = "https://www.python.org/ftp/python/$pythonVersion/$installerName"
-# SHA-256 published in Python.org's official 3.12.10 Windows x64 SBOM.
-$expectedSha256 = '67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb'
+# SHA-256 published in Python.org's official 3.13.17 Windows x64 SBOM.
+$expectedSha256 = '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190'
 
 if ([string]::IsNullOrWhiteSpace($DownloadDirectory)) {
     $DownloadDirectory = Join-Path $env:ProgramData 'VetMed\downloads'
