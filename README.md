@@ -77,7 +77,7 @@ Vet_med/
 ### Server PC
 
 - Windows 10/11 64-bit.
-- Python 3.11+ (recommended 3.13.17 for the Windows local-server runtime).
+- Python 3.11+ (recommended 3.14.10 for the Windows local-server runtime).
 - Docker Desktop with Compose, or a managed local PostgreSQL 17 installation.
 - PostgreSQL client tools (`pg_dump`, `pg_restore`) for database backup/restore.
 - Reserved LAN IP, stable local DNS name, wired Ethernet and preferably a UPS.

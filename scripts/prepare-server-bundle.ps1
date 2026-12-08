@@ -38,7 +38,7 @@ $ScriptNames = @(
     'renew-lan-server-certificate.ps1',
     'assert-postgres17-install-safe.ps1',
     'download-postgres17-installer.ps1',
-    'download-python313-installer.ps1',
+    'download-python314-installer.ps1',
     'show-bootstrap-token.ps1'
 )
 foreach ($Name in $ScriptNames) {
