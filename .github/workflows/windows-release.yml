@@ -217,6 +217,38 @@ jobs:
           CI: "true"
         run: python ../../scripts/check-postgres-runtime-role.py
 
+  shared-clinic-lan:
+    name: One local clinic database shared by two independent desktop sessions
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: vetmed
+          POSTGRES_USER: vetmed
+          POSTGRES_PASSWORD: vetmed_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vetmed -d vetmed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      VETMED_SHARED_DB_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.13.17'
+          cache: pip
+          cache-dependency-path: apps/server/requirements-dev.txt
+      - name: Install API and test dependencies
+        working-directory: apps/server
+        run: python -m pip install -r requirements-dev.txt
+      - name: Verify two independent clients share one local clinic database
+        run: python scripts/run-shared-clinic-lan.py
+
   windows-existing-postgres-protection:
     name: Existing PostgreSQL 17 preservation guard
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_full_acceptance == true) }}
@@ -234,7 +266,7 @@ jobs:
     name: Build Vet med NSIS installer
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_full_acceptance == true) }}
     runs-on: windows-2022
-    needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance, windows-existing-postgres-protection]
+    needs: [frontend-quality, backend-tests, postgres-17-acceptance, postgres-fefo-concurrency, postgres-backup-restore-acceptance, shared-clinic-lan, windows-existing-postgres-protection]
     permissions:
       contents: write
     steps:
