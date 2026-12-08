@@ -888,3 +888,13 @@ def test_local_installer_packages_bootstrap_token_display_helper():
     assert "VETMED_DATA_DIR" in helper
     assert "$WaitForCopy" in helper
     assert "Read-Host" in helper
+
+
+
+def test_clean_windows_first_run_requires_token_file_and_installed_display_helper():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "data\\\\bootstrap.token" in script
+    assert "scripts\\\\show-bootstrap-token.ps1" in script
+    assert "Fresh Local V1 first-run did not create the one-time administrator bootstrap token." in script
+    assert "Fresh Local V1 first-run did not install the administrator bootstrap-token display helper." in script

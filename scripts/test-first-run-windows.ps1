@@ -456,6 +456,16 @@ finally {
         $env:PSModulePath = $previousPSModulePath
     }
 }
+$bootstrapTokenFile = Join-Path $ProgramDataRoot 'data\\bootstrap.token'
+if (!(Test-Path -LiteralPath $bootstrapTokenFile -PathType Leaf)) {
+    throw 'Fresh Local V1 first-run did not create the one-time administrator bootstrap token.'
+}
+$bootstrapTokenHelper = Join-Path $ProgramDataRoot 'scripts\\show-bootstrap-token.ps1'
+if (!(Test-Path -LiteralPath $bootstrapTokenHelper -PathType Leaf)) {
+    throw 'Fresh Local V1 first-run did not install the administrator bootstrap-token display helper.'
+}
+Write-Host '[PASS] Fresh host setup created the one-time administrator token and installed its local-only display helper.' -ForegroundColor Green
+
 if ($setup.ExitCode -ne 0) {
     $log = Join-Path $ProgramDataRoot 'setup.log'
     if (Test-Path -LiteralPath $log) {

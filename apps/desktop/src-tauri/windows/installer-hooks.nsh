@@ -12,7 +12,7 @@
     Goto vetmed_setup_hook_done
 
   vetmed_setup_host_done:
-    MessageBox MB_OK|MB_ICONINFORMATION "The Vet med clinic server is ready. Copy the one-time manager token shown in the PowerShell window. The app will now open so you can paste it and create the primary manager account."
+    MessageBox MB_OK|MB_ICONINFORMATION "The Vet med clinic server is ready. If this is the first setup, copy the one-time manager token shown in the PowerShell window and paste it into Vet med. If the token is absent, a manager is already registered; sign in normally."
     IfFileExists "$INSTDIR\Vet med.exe" 0 vetmed_setup_hook_done
     Exec '"$INSTDIR\Vet med.exe"'
     Goto vetmed_setup_hook_done
