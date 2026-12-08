@@ -6,13 +6,13 @@
 
   vetmed_setup_host:
     DetailPrint "Setting up the Vet med clinic server..."
-    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\server-package\scripts\first-run-local-server.ps1" -PackageRoot "$INSTDIR\resources\server-package"' $1
+    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\server-package\scripts\first-run-local-server.ps1" -PackageRoot "$INSTDIR\resources\server-package" -ShowBootstrapToken' $1
     StrCmp $1 "0" vetmed_setup_host_done
     MessageBox MB_OK|MB_ICONSTOP "The desktop app was installed, but automatic server setup did not complete. Check C:\ProgramData\VetMed\setup.log for the exact error, then rerun the server setup script from the installed resources folder."
     Goto vetmed_setup_hook_done
 
   vetmed_setup_host_done:
-    MessageBox MB_OK|MB_ICONINFORMATION "The Vet med clinic server is ready. The app will now open so you can create the primary manager account."
+    MessageBox MB_OK|MB_ICONINFORMATION "The Vet med clinic server is ready. Copy the one-time manager token shown in the PowerShell window. The app will now open so you can paste it and create the primary manager account."
     IfFileExists "$INSTDIR\Vet med.exe" 0 vetmed_setup_hook_done
     Exec '"$INSTDIR\Vet med.exe"'
     Goto vetmed_setup_hook_done

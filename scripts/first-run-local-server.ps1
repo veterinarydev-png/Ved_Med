@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$PackageRoot,
     [string]$PostgresInstallRoot = (Join-Path $env:ProgramFiles 'VetMedPostgreSQL17'),
-    [string]$PostgresInstallerPath = ''
+    [string]$PostgresInstallerPath = '',
+    [switch]$ShowBootstrapToken
 )
 
 $ErrorActionPreference = 'Stop'
@@ -226,7 +227,8 @@ $requiredSource = @(
     (Join-Path $PackageRoot 'scripts\renew-lan-server-certificate.ps1'),
     (Join-Path $PackageRoot 'scripts\assert-postgres17-install-safe.ps1'),
     (Join-Path $PackageRoot 'scripts\download-postgres17-installer.ps1'),
-    (Join-Path $PackageRoot 'scripts\download-python313-installer.ps1')
+    (Join-Path $PackageRoot 'scripts\download-python313-installer.ps1'),
+    (Join-Path $PackageRoot 'scripts\show-bootstrap-token.ps1')
 )
 foreach ($path in $requiredSource) {
     if (!(Test-Path -LiteralPath $path)) { throw "The installer is missing a required server component: $path" }
@@ -952,7 +954,23 @@ Write-Host '[READY] Vet med local server is installed and running.' -ForegroundC
 Write-Host "Clinic server address: https://vetmed.local:8765"
 Write-Host "LAN address for this PC: $serverIp"
 Write-Host "Database: PostgreSQL 17 on localhost:$PostgresPort"
-Write-Host 'The desktop app will now show the one-time manager registration screen.'
 Write-Host 'Only this PC is configured as the clinic host. Other PCs must join this host, not create separate clinic databases.'
 if (!$backupDirectory) { Write-Warning 'No separate data drive was found. Automatic backup is disabled until a separate backup destination is configured.' }
+
+# The bootstrap token is a one-time secret. Stop the protected transcript before
+# displaying it so the token is never written to setup.log or ordinary logs.
 Stop-Transcript | Out-Null
+if ($ShowBootstrapToken) {
+    $bootstrapTokenFile = Join-Path $DataRoot 'bootstrap.token'
+    if (Test-Path -LiteralPath $bootstrapTokenFile -PathType Leaf) {
+        $bootstrapTokenScript = Join-Path $ScriptsRoot 'show-bootstrap-token.ps1'
+        if (!(Test-Path -LiteralPath $bootstrapTokenScript -PathType Leaf)) {
+            throw 'The one-time manager token display helper is missing from the installed server scripts.'
+        }
+        Write-Host ''
+        Write-Host '[VET MED] Copy the one-time manager token from this PowerShell window.' -ForegroundColor Yellow
+        & $bootstrapTokenScript -WaitForCopy
+    } else {
+        Write-Host '[INFO] The one-time manager token has already been consumed. Use the existing manager login.' -ForegroundColor Cyan
+    }
+}

@@ -562,7 +562,7 @@ export default function App() {
       <button className="primary full" disabled={busy}>{busy ? 'جارٍ الإنشاء…' : 'إنشاء المدير الأول'}</button>
     </form>}
     <button type="button" className="text-button bootstrap-toggle" onClick={() => {setShowBootstrap(v=>!v);setError('');}}>{showBootstrap ? 'العودة لتسجيل الدخول' : 'إعداد المدير لأول مرة'}</button>
-    <small className="muted">الإعداد الأولي يجب أن يتم من جهاز الخادم نفسه باستخدام رمز bootstrap المحلي.</small>
+    <small className="muted">الإعداد الأولي يتم من جهاز الخادم الرئيسي باستخدام الرمز الذي ظهر في نافذة PowerShell. لاستعراضه مرة أخرى، افتح PowerShell كمسؤول وشغّل: <code dir="ltr">C:\ProgramData\VetMed\scripts\show-bootstrap-token.ps1</code>.</small>
   </section></main>;
 
   return <div className="app-shell">

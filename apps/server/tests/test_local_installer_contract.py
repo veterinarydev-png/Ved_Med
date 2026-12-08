@@ -855,3 +855,36 @@ def test_installed_backup_ui_uses_programdata_scripts_and_not_project_directory_
     assert "مجلد المشروع" not in backup_ui
     assert "-AutoDetect" in backup_ui
     assert "-ConfirmDestructive" in backup_ui
+
+
+
+def test_first_run_displays_one_time_manager_token_only_after_stopping_setup_transcript():
+    repository_root = Path(__file__).resolve().parents[3]
+    first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
+    token_helper = (repository_root / "scripts" / "show-bootstrap-token.ps1").read_text(encoding="utf-8")
+    bundle = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
+    nsis = (repository_root / "apps" / "desktop" / "src-tauri" / "windows" / "installer-hooks.nsh").read_text(encoding="utf-8")
+    login_ui = (repository_root / "apps" / "desktop" / "src" / "App.tsx").read_text(encoding="utf-8")
+
+    assert "[switch]$ShowBootstrapToken" in first_run
+    assert "show-bootstrap-token.ps1" in first_run
+    assert "'show-bootstrap-token.ps1'" in bundle
+    assert "-ShowBootstrapToken" in nsis
+    assert "-WaitForCopy" in first_run and "-WaitForCopy" in token_helper
+    assert "Read-Host" in token_helper
+    assert "Stop-Transcript | Out-Null" in first_run
+    assert first_run.index("Stop-Transcript | Out-Null", first_run.index("[READY]")) < first_run.index("& $bootstrapTokenScript -WaitForCopy")
+    assert "C:\\ProgramData\\VetMed\\scripts\\show-bootstrap-token.ps1" in login_ui
+    assert "The one-time manager token has already been consumed" in first_run
+
+
+def test_local_installer_packages_bootstrap_token_display_helper():
+    repository_root = Path(__file__).resolve().parents[3]
+    bundle = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
+    required_sources = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
+    helper = (repository_root / "scripts" / "show-bootstrap-token.ps1").read_text(encoding="utf-8")
+    assert "'show-bootstrap-token.ps1'" in bundle
+    assert "scripts\\show-bootstrap-token.ps1" in required_sources
+    assert "VETMED_DATA_DIR" in helper
+    assert "$WaitForCopy" in helper
+    assert "Read-Host" in helper
