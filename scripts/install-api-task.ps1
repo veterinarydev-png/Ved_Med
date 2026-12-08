@@ -32,9 +32,27 @@ if ($earlyListeners.Count -gt 0) {
   throw "A process still listens on Vet med API port 8765 (PID: $listenerOwners). Python dependencies were not updated."
 }
 
-if (!(Get-Command py -ErrorAction SilentlyContinue)) { throw 'Install Python 3.12+ and enable the py launcher first.' }
-if (!(Test-Path (Join-Path $Server '.venv'))) { py -3 -m venv (Join-Path $Server '.venv') }
-$Python = Join-Path $Server '.venv\Scripts\python.exe'
+$PythonLauncher = Get-Command py.exe -ErrorAction SilentlyContinue
+if (!$PythonLauncher) { throw 'Install Python 3.14 and enable the py launcher first.' }
+& $PythonLauncher.Source -3.14 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,14) and sys.version_info < (3,15) else 1)' *> $null
+if ($LASTEXITCODE -ne 0) { throw 'Vet med Local V1 requires the CPython 3.14 runtime. Run the official first-run setup to install the verified Python 3.14.10 runtime.' }
+$VenvDirectory = Join-Path $Server '.venv'
+$Python = Join-Path $VenvDirectory 'Scripts\python.exe'
+$rebuildVenv = $false
+if (Test-Path -LiteralPath $Python -PathType Leaf) {
+  $existingVersion = (& $Python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")').Trim()
+  if ($LASTEXITCODE -ne 0 -or $existingVersion -cne '3.14') { $rebuildVenv = $true }
+}
+if ($rebuildVenv -and (Test-Path -LiteralPath $VenvDirectory)) {
+  Remove-Item -LiteralPath $VenvDirectory -Recurse -Force
+  if (Test-Path -LiteralPath $VenvDirectory) { throw 'Could not safely replace the old Python environment. Clinic data was not changed.' }
+}
+if (!(Test-Path -LiteralPath $Python -PathType Leaf)) {
+  & $PythonLauncher.Source -3.14 -m venv $VenvDirectory
+  if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $Python -PathType Leaf)) { throw 'Could not create the Python 3.14 Vet med environment.' }
+}
+$venvVersion = (& $Python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")').Trim()
+if ($LASTEXITCODE -ne 0 -or $venvVersion -cne '3.14') { throw "The Vet med virtual environment must run Python 3.14 (detected '$venvVersion')." }
 & $Python -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed.' }
 & $Python -m pip install -r (Join-Path $Server 'requirements.txt')

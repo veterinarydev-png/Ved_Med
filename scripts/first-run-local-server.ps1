@@ -714,11 +714,42 @@ if ($backupDirectory) { $environmentLines += "VETMED_BACKUP_DIR=$backupDirectory
 [IO.File]::WriteAllLines($EnvironmentFile, $environmentLines, (New-Object System.Text.UTF8Encoding($false)))
 Set-RestrictedAcl -Path $EnvironmentFile
 
-$VenvPython = Join-Path $ServerRoot '.venv\Scripts\python.exe'
-if (!(Test-Path $VenvPython)) {
-    Write-Host '[Vet med] Installing the API runtime and dependencies...' -ForegroundColor Cyan
-    & $pythonPath -m venv (Join-Path $ServerRoot '.venv')
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create the Vet med Python environment.' }
+$VenvDirectory = Join-Path $ServerRoot '.venv'
+$VenvPython = Join-Path $VenvDirectory 'Scripts\python.exe'
+$rebuildVenv = $false
+if (Test-Path -LiteralPath $VenvPython -PathType Leaf) {
+    # The API task was stopped before setup began. Rebuild only the disposable
+    # Python environment when an older release left a different interpreter.
+    # Clinic records, PostgreSQL data and uploaded files are stored elsewhere.
+    $existingPythonVersion = ''
+    try {
+        $existingPythonVersion = (& $VenvPython -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")').Trim()
+        $existingPythonExitCode = $LASTEXITCODE
+    }
+    catch {
+        $existingPythonExitCode = 1
+    }
+    if ($existingPythonExitCode -ne 0 -or $existingPythonVersion -cne '3.14') {
+        Write-Host "[Vet med] Rebuilding the Python environment (existing interpreter: '$existingPythonVersion'; required: 3.14)..." -ForegroundColor Cyan
+        $rebuildVenv = $true
+    }
+}
+if ($rebuildVenv -and (Test-Path -LiteralPath $VenvDirectory)) {
+    Remove-Item -LiteralPath $VenvDirectory -Recurse -Force
+    if (Test-Path -LiteralPath $VenvDirectory) {
+        throw 'The previous Python environment could not be removed safely. Clinic data was not changed.'
+    }
+}
+if (!(Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
+    Write-Host '[Vet med] Creating the Python 3.14 API environment...' -ForegroundColor Cyan
+    & $pythonPath -m venv $VenvDirectory
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
+        throw 'Could not create the Vet med Python 3.14 environment.'
+    }
+}
+$venvVersion = (& $VenvPython -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")').Trim()
+if ($LASTEXITCODE -ne 0 -or $venvVersion -cne '3.14') {
+    throw "The Vet med API environment is not running Python 3.14 (detected '$venvVersion')."
 }
 & $VenvPython -m pip install --disable-pip-version-check --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare pip for the Vet med API.' }

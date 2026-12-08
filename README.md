@@ -121,7 +121,7 @@ Or after preparing `.venv`, run `scripts/run-tests.ps1`.
 1. Run `scripts/start-dev.ps1` in one PowerShell window. It starts a loopback-only API with a development SQLite database.
 2. Run `scripts/start-desktop-dev.ps1` in a second window.
 3. Open the local Vite URL shown in the terminal (normally `http://127.0.0.1:1420`).
-4. Use **إعداد المدير لأول مرة** and the token printed by the API or stored at `apps/server/data/bootstrap.token`. The token can be viewed from the server PC with `scripts/show-bootstrap-token.ps1`.
+4. Use **إعداد المدير لأول مرة** and paste the one-time manager token displayed in the elevated PowerShell window after the installed local server becomes ready. If you need to display it again on the installed host, run `C:\\ProgramData\\VetMed\\scripts\\show-bootstrap-token.ps1` from an elevated PowerShell window. Development mode uses `apps/server/data/bootstrap.token` and the source-tree helper `scripts/show-bootstrap-token.ps1`.
 5. This mode is only for development. Do not share the SQLite database with other PCs or use it for live clinic records.
 
 ## Prepare the local PostgreSQL server
