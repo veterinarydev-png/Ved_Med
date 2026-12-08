@@ -59,11 +59,6 @@ foreach ($port in @(5432, 5433, 55432)) {
     }
 }
 
-$winget = Get-Command winget.exe -ErrorAction SilentlyContinue
-if (!$winget) {
-    throw 'WinGet is required to download the official PostgreSQL 17 installer on this runner.'
-}
-
 Write-Host '[PASS] Windows Server 2025 image baseline verified.' -ForegroundColor Green
 Write-Host '[PASS] Original PostgreSQL 17 service is stopped and disabled; it will remain untouched.' -ForegroundColor Green
 Write-Host '[PASS] Isolated Vet med PostgreSQL installation path, service name and test ports are available.' -ForegroundColor Green

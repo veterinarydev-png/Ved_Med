@@ -72,12 +72,6 @@ function Refresh-ProcessPath {
     $env:Path = (@($machinePath, $userPath, $env:Path) | Where-Object { $_ }) -join ';'
 }
 
-function Require-Winget {
-    if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-        throw 'Microsoft App Installer (winget) is unavailable. Install or update App Installer, then run Vet med setup again.'
-    }
-}
-
 function Install-PythonRuntime {
     $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($launcher) {
@@ -85,17 +79,57 @@ function Install-PythonRuntime {
         if ($LASTEXITCODE -eq 0) { return }
     }
 
-    Require-Winget
-    Write-Host '[Vet med] Installing Python 3.12 runtime...' -ForegroundColor Cyan
-    & winget.exe install --id Python.Python.3.12 --exact --scope machine --silent --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) {
-        throw "Python 3.12 could not be installed automatically (winget exit code $LASTEXITCODE)."
+    # Install from the official python.org x64 installer. Its SHA-256 and
+    # Authenticode publisher are verified before the installer is executed.
+    # This avoids relying on optional Windows package-management components.
+    $pythonDownloader = Join-Path $ScriptsRoot 'download-python312-installer.ps1'
+    if (!(Test-Path -LiteralPath $pythonDownloader -PathType Leaf)) {
+        throw 'The official Python 3.12 downloader is missing from the installed Vet med server package.'
     }
-    Refresh-ProcessPath
-    $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
-    if (!$launcher) { throw 'Python setup finished but the Windows py launcher was not found. Restart Windows and rerun Vet med setup.' }
-    & $launcher.Source -3.12 -c 'import sys; print(sys.version)'
-    if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 could not be started after installation.' }
+
+    $pythonInstallerTemp = Join-Path $DataRoot ('python-installer-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Force -Path $pythonInstallerTemp
+    Set-RestrictedAcl -Path $pythonInstallerTemp -Directory
+    try {
+        Write-Host '[Vet med] Downloading the verified Python 3.12 runtime from python.org...' -ForegroundColor Cyan
+        $pythonDownload = @(& $pythonDownloader -DownloadDirectory $pythonInstallerTemp)
+        if ($pythonDownload.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$pythonDownload[0])) {
+            throw 'The Python 3.12 downloader did not return exactly one verified installer path.'
+        }
+        $pythonInstallerPath = (Resolve-Path -LiteralPath ([string]$pythonDownload[0]) -ErrorAction Stop).Path
+
+        Write-Host '[Vet med] Installing Python 3.12 runtime...' -ForegroundColor Cyan
+        $pythonInstallLog = Join-Path $pythonInstallerTemp 'python-install.log'
+        $pythonArguments = @(
+            '/quiet', '/norestart', '/log', ('"' + $pythonInstallLog + '"'),
+            'InstallAllUsers=1', 'PrependPath=1', 'Include_launcher=1',
+            'InstallLauncherAllUsers=1', 'Include_pip=1', 'Include_test=0',
+            'Include_doc=0', 'Shortcuts=0'
+        )
+        $pythonProcess = Start-Process -FilePath $pythonInstallerPath -ArgumentList $pythonArguments -Wait -PassThru
+        # 0 = success; 3010 = success with a restart pending.
+        if ($pythonProcess.ExitCode -ne 0 -and $pythonProcess.ExitCode -ne 3010) {
+            $pythonLogTail = ''
+            if (Test-Path -LiteralPath $pythonInstallLog -PathType Leaf) {
+                $pythonLogTail = (Get-Content -LiteralPath $pythonInstallLog -Tail 20 -ErrorAction SilentlyContinue) -join ' | '
+            }
+            throw "Python 3.12 could not be installed (installer exit code $($pythonProcess.ExitCode)). Log: $pythonInstallLog $pythonLogTail"
+        }
+
+        Refresh-ProcessPath
+        $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
+        if (!$launcher) {
+            throw 'Python setup finished but the Windows py launcher was not found. Restart Windows and rerun Vet med setup.'
+        }
+        & $launcher.Source -3.12 -c 'import sys; print(sys.version)'
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Python 3.12 could not be started after installation.'
+        }
+    }
+    finally {
+        # Do not leave the installer executable or its logs in the clinic data directory.
+        Remove-Item -LiteralPath $pythonInstallerTemp -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Get-ServerIPv4 {
@@ -191,7 +225,8 @@ $requiredSource = @(
     (Join-Path $PackageRoot 'scripts\set-backup-destination.ps1'),
     (Join-Path $PackageRoot 'scripts\renew-lan-server-certificate.ps1'),
     (Join-Path $PackageRoot 'scripts\assert-postgres17-install-safe.ps1'),
-    (Join-Path $PackageRoot 'scripts\download-postgres17-installer.ps1')
+    (Join-Path $PackageRoot 'scripts\download-postgres17-installer.ps1'),
+    (Join-Path $PackageRoot 'scripts\download-python312-installer.ps1')
 )
 foreach ($path in $requiredSource) {
     if (!(Test-Path -LiteralPath $path)) { throw "The installer is missing a required server component: $path" }
@@ -321,7 +356,7 @@ if (!$service) {
     $pgSuperPassword = (Get-Content -LiteralPath $superSecretFile -Raw).Trim()
     $pgServicePassword = (Get-Content -LiteralPath $serviceSecretFile -Raw).Trim()
     if (!$pgServicePassword) { throw 'The protected PostgreSQL service-account credential is empty.' }
-    # Keep installer credentials out of the WinGet/EDB process command line.
+    # Keep installer credentials out of the EDB installer process command line.
     # The EDB option file is stored under ProgramData with SYSTEM/Admin-only ACLs
     # and is removed immediately after the installer exits.
     $postgresOptionFile = Join-Path $SecretsRoot 'postgres-install-options.ini'

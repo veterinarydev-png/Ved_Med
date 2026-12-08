@@ -808,3 +808,39 @@ def test_windows_api_service_captures_native_process_streams_and_exit_codes():
     assert "'preflight-runtime'" in script
     assert "'--ssl-certfile', $Cert" in script
     assert "'--ssl-keyfile', $Key" in script
+
+
+
+def test_first_run_installs_python_from_verified_python_org_installer_without_winget():
+    repository_root = Path(__file__).resolve().parents[3]
+    first_run = _first_run_script()
+    bundle = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
+    assert "winget" not in first_run.lower()
+    assert "Require-Winget" not in first_run
+    assert "download-python312-installer.ps1" in first_run
+    assert "scripts\\download-python312-installer.ps1" in first_run
+    assert "'download-python312-installer.ps1'" in bundle
+    assert "InstallAllUsers=1" in first_run
+    assert "Include_launcher=1" in first_run
+    assert "$pythonProcess.ExitCode -ne 3010" in first_run
+    assert "Remove-Item -LiteralPath $pythonInstallerTemp -Recurse -Force" in first_run
+
+
+def test_python_downloader_pins_official_python_org_sha256_and_authenticode_publisher_without_winget():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "download-python312-installer.ps1").read_text(encoding="utf-8")
+    assert "$pythonVersion = '3.12.10'" in script
+    assert 'https://www.python.org/ftp/python/$pythonVersion/$installerName' in script
+    assert "$expectedSha256 = '67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb'" in script
+    assert "Get-FileHash" in script
+    assert "Get-AuthenticodeSignature" in script
+    assert "$signature.Status -ne 'Valid'" in script
+    assert "CN\\s*=\\s*Python Software Foundation" in script
+    assert "Tls12" in script
+    assert "winget" not in script.lower()
+
+
+def test_windows2025_preflight_does_not_require_winget():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "assert-isolated-windows2025-runner.ps1").read_text(encoding="utf-8")
+    assert "winget" not in script.lower()
