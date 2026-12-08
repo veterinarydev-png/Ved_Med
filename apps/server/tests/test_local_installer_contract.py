@@ -844,3 +844,14 @@ def test_windows2025_preflight_does_not_require_winget():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "assert-isolated-windows2025-runner.ps1").read_text(encoding="utf-8")
     assert "winget" not in script.lower()
+
+
+def test_installed_backup_ui_uses_programdata_scripts_and_not_project_directory_guidance():
+    repository_root = Path(__file__).resolve().parents[3]
+    backup_ui = (repository_root / "apps" / "desktop" / "src" / "BackupPage.tsx").read_text(encoding="utf-8")
+    assert r"C:\ProgramData\VetMed\scripts\set-backup-destination.ps1" in backup_ui
+    assert r"C:\ProgramData\VetMed\scripts\restore-backup.ps1" in backup_ui
+    assert "apps/server/.env" not in backup_ui
+    assert "مجلد المشروع" not in backup_ui
+    assert "-AutoDetect" in backup_ui
+    assert "-ConfirmDestructive" in backup_ui

@@ -79,9 +79,11 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
 
     {!snapshot.configured && <div className="notice warning backup-config-notice">
       <b>إعداد وجهة النسخ مطلوب قبل الاستخدام</b>
-      <p>اضبط المتغير <code>VETMED_BACKUP_DIR</code> في ملف <code>apps/server/.env</code> إلى مجلد موجود على قرص منفصل أو وحدة USB موثوقة، ثم أعد تشغيل خدمة Vet med API.</p>
-      <pre>VETMED_BACKUP_DIR=E:/VetMedBackups</pre>
-      <p>أنشئ المجلد مسبقًا وامنح حساب خدمة الخادم صلاحية الكتابة. لا تترك المسار فارغًا ولا تعتمد على مجلد قاعدة البيانات نفسه كنسخة خارجية.</p>
+      <p>على جهاز الخادم الرئيسي، افتح PowerShell كمسؤول ووصل وحدة USB أو قرص NTFS منفصل. أداة الإعداد تتحقق من المساحة ونظام الملفات وصلاحيات حساب الخدمة، ثم تحدّث إعدادات API بأمان وتعيد تشغيله.</p>
+      <pre>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\VetMed\scripts\set-backup-destination.ps1" -AutoDetect</pre>
+      <p>لاختيار مسار محدد بدل الاكتشاف التلقائي:</p>
+      <pre>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\VetMed\scripts\set-backup-destination.ps1" -Destination "E:\VetMedBackups"</pre>
+      <p>القرص يجب أن يكون NTFS ومنفصلًا عن قرص Windows/بيانات العيادة، وبمساحة خالية لا تقل عن 2 جيجابايت. بعد ظهور رسالة نجاح، اضغط «تحديث» هنا.</p>
     </div>}
     {snapshot.configured && !snapshot.directory_available && <div className="notice warning backup-config-notice">
       <b>وجهة النسخ غير متاحة</b>
@@ -97,7 +99,7 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
         <label>كلمة مرور تشفير النسخة<input type="password" autoComplete="new-password" minLength={16} maxLength={256} required value={passphrase} onChange={e=>setPassphrase(e.target.value)} /></label>
         <label>تأكيد كلمة المرور<input type="password" autoComplete="new-password" minLength={16} maxLength={256} required value={confirmPassphrase} onChange={e=>setConfirmPassphrase(e.target.value)} /></label>
         <small className="muted">استخدم كلمة مرور طويلة وفريدة (16 حرفًا على الأقل). لا تُحفظ داخل البرنامج ولا يمكن استعادة النسخة بدونها. احتفظ بها خارج جهاز الخادم.</small>
-        <button type="submit" className="primary full" disabled={creating}>{creating?'جارٍ إنشاء النسخة المشفرة…':'إنشاء والتحقق من ملف النسخة'}</button>
+        <button type="submit" className="primary full" disabled={creating}>{creating?'جارٍ إنشاء النسخة المشفرة…':'إنشاء نسخة مشفرة'}</button>
       </form>
     </section>}
 
@@ -118,7 +120,8 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
       <ol>
         <li>تحقق من سلامة الملف من هذه الصفحة، واحتفظ بنسخة من الحالة الحالية قبل الاستعادة.</li>
         <li>أوقف مهمة Windows باسم <code>VetMed API</code> وتأكد أن المنفذ <code>8765</code> لا يستقبل اتصالات.</li>
-        <li>شغّل <code>scripts\restore-backup.ps1</code> من مجلد المشروع مع مسار ملف النسخة والخيار <code>-ConfirmDestructive</code>.</li>
+        <li>من جهاز الخادم، افتح PowerShell كمسؤول وشغّل أداة الاستعادة المثبتة مع مسار ملف النسخة والخيار <code>-ConfirmDestructive</code>:</li>
+        <pre>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\VetMed\scripts\restore-backup.ps1" -File "E:\VetMedBackups\VetMed_YYYYMMDD_HHMMSS_ffffff.vmbak" -ConfirmDestructive</pre>
         <li>اترك API متوقفًا حتى تفحص سجلات المرضى، المرفقات، وقيمة سلسلة التدقيق، ثم أعد تشغيل الخدمة.</li>
       </ol>
       <div className="notice warning">لا توجد استعادة مباشرة داخل الجلسة الحالية عمدًا. فشل الاستعادة أو فشل الرجوع التلقائي في PostgreSQL يتطلب بقاء الخادم متوقفًا ومراجعة مسؤول قاعدة البيانات.</div>
