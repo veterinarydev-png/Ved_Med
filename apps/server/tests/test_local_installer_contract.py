@@ -905,11 +905,11 @@ def test_first_run_rebuilds_only_older_python_venv_before_installing_runtime_dep
     repository_root = Path(__file__).resolve().parents[3]
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     assert "$existingPythonVersion" in first_run
-    assert "$existingPythonVersion -cne '3.14'" in first_run
+    assert "[version]$existingPythonVersion -lt [version]'3.14.10'" in first_run
     assert "Remove-Item -LiteralPath $VenvDirectory -Recurse -Force" in first_run
     assert "The API task was stopped before setup began." in first_run
     assert "Clinic records, PostgreSQL data and uploaded files are stored elsewhere." in first_run
-    assert "The Vet med API environment is not running Python 3.14" in first_run
+    assert "The Vet med API environment must run Python 3.14.10 or newer 3.14" in first_run
     assert first_run.index("Remove-Item -LiteralPath $VenvDirectory -Recurse -Force") < first_run.index("& $VenvPython -m pip install --disable-pip-version-check --upgrade pip")
 
 
@@ -920,4 +920,14 @@ def test_manual_api_task_installer_uses_python_314_and_rebuilds_old_venv_only():
     assert "-3.14" in script
     assert "py -3 -m venv" not in script
     assert "Remove-Item -LiteralPath $VenvDirectory -Recurse -Force" in script
-    assert "$venvVersion -cne '3.14'" in script
+    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in script
+
+
+def test_python_runtime_rejects_pre_security_314_patches():
+    repository_root = Path(__file__).resolve().parents[3]
+    first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
+    manual = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
+    downloader = (repository_root / "scripts" / "download-python314-installer.ps1").read_text(encoding="utf-8")
+    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in first_run
+    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in manual
+    assert "$pythonVersion = '3.14.10'" in downloader
