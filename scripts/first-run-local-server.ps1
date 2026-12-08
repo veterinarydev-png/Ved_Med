@@ -748,8 +748,9 @@ if (!(Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
     }
 }
 $venvVersion = (& $VenvPython -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")').Trim()
-$venvVersionExitCode = & $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)'
-if ($LASTEXITCODE -ne 0 -or $venvVersionExitCode -ne 0) {
+& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+$venvVersionExitCode = $LASTEXITCODE
+if ($venvVersionExitCode -ne 0) {
     throw "The Vet med API environment must run Python 3.14.10 or newer 3.14 (detected '$venvVersion')."
 }
 & $VenvPython -m pip install --disable-pip-version-check --upgrade pip

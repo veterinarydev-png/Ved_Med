@@ -931,3 +931,17 @@ def test_python_runtime_rejects_pre_security_314_patches():
     assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in first_run
     assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in manual
     assert "$pythonVersion = '3.14.10'" in downloader
+
+
+def test_python_314_venv_runtime_checks_capture_last_exit_code_not_stdout():
+    repository_root = Path(__file__).resolve().parents[3]
+    first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
+    manual = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
+    first_check = first_run.index("& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
+    first_capture = first_run.index("$venvVersionExitCode = $LASTEXITCODE", first_check)
+    manual_check = manual.index("& $Python -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
+    manual_capture = manual.index("$venvVersionExitCode = $LASTEXITCODE", manual_check)
+    assert first_capture > first_check
+    assert manual_capture > manual_check
+    assert "if ($venvVersionExitCode -ne 0)" in first_run
+    assert "if ($venvVersionExitCode -ne 0)" in manual
