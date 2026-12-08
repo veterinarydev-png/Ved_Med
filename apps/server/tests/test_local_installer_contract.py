@@ -945,3 +945,56 @@ def test_python_314_venv_runtime_checks_capture_last_exit_code_not_stdout():
     assert manual_capture > manual_check
     assert "if ($venvVersionExitCode -ne 0)" in first_run
     assert "if ($venvVersionExitCode -ne 0)" in manual
+
+
+
+def test_windows_first_run_acceptance_sets_private_profile_only_on_disposable_github_hosted_2022_runner():
+    repository_root = Path(__file__).resolve().parents[3]
+    acceptance = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    provisioning = _first_run_script()
+
+    hosted_guard = acceptance.index("if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted')")
+    os_guard = acceptance.index("if ([string]$runnerOs.Caption -notmatch 'Windows Server 2022')", hosted_guard)
+    profile_scan = acceptance.index("foreach ($profile in @(Get-NetConnectionProfile -ErrorAction Stop))", os_guard)
+    eligible_check = acceptance.index("if ($eligibleProfiles.Count -eq 0)", profile_scan)
+    profile_change = acceptance.index(
+        "Set-NetConnectionProfile -InterfaceIndex $profile.InterfaceIndex -NetworkCategory Private -ErrorAction Stop",
+        eligible_check,
+    )
+    profile_verify = acceptance.index(
+        "if ($verifiedProfile.NetworkCategory -ne 'Private')",
+        profile_change,
+    )
+    actual_setup = acceptance.index(
+        "Write-Host '[INFO] Running the actual clean-machine PostgreSQL/API first-run provisioning flow.'",
+        profile_verify,
+    )
+
+    assert hosted_guard < os_guard < profile_scan < eligible_check < profile_change < profile_verify < actual_setup
+    assert "Get-NetIPConfiguration -InterfaceIndex $profile.InterfaceIndex" in acceptance
+    assert "$configuration.IPv4DefaultGateway" in acceptance
+    assert "Get-NetRoute -InterfaceIndex $profile.InterfaceIndex" in acceptance
+
+    # The test fixture may change only a disposable GitHub-hosted Windows
+    # Server 2022 runner. Production provisioning must remain fail-closed.
+    assert "Where-Object { $_.NetworkCategory -eq 'Private' }" in provisioning
+    assert "No active Private network profile was found" in provisioning
+    assert provisioning.index("$serverIp = Get-ServerIPv4") < provisioning.index(
+        "Stop-ScheduledTask -TaskName 'VetMed API'"
+    )
+
+
+def test_windows_first_run_acceptance_log_read_failure_cannot_mask_original_error():
+    repository_root = Path(__file__).resolve().parents[3]
+    acceptance = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    failure_start = acceptance.index("if ($setup.ExitCode -ne 0)")
+    failure_end = acceptance.index("$bootstrapTokenFile =", failure_start)
+    failure_block = acceptance[failure_start:failure_end]
+
+    assert "Get-Content -LiteralPath $log -Tail 120 -ErrorAction Stop" in failure_block
+    assert "catch {" in failure_block
+    assert "The protected setup log exists but the test process could not read it" in failure_block
+    assert "The original first-run failure is preserved below" in failure_block
+    assert "icacls.exe $log 2>&1" in failure_block
+    assert "Write-ApiTaskDiagnostics -Reason" in failure_block
+    assert "First-run provisioning failed with exit code" in failure_block
