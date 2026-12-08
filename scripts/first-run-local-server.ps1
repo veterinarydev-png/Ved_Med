@@ -82,7 +82,7 @@ function Install-PythonRuntime {
     # Install from the official python.org x64 installer. Its SHA-256 and
     # Authenticode publisher are verified before the installer is executed.
     # This avoids relying on optional Windows package-management components.
-    $pythonDownloader = Join-Path $ScriptsRoot 'download-python312-installer.ps1'
+    $pythonDownloader = Join-Path $ScriptsRoot 'download-python313-installer.ps1'
     if (!(Test-Path -LiteralPath $pythonDownloader -PathType Leaf)) {
         throw 'The official Python 3.13 downloader is missing from the installed Vet med server package.'
     }
@@ -226,7 +226,7 @@ $requiredSource = @(
     (Join-Path $PackageRoot 'scripts\renew-lan-server-certificate.ps1'),
     (Join-Path $PackageRoot 'scripts\assert-postgres17-install-safe.ps1'),
     (Join-Path $PackageRoot 'scripts\download-postgres17-installer.ps1'),
-    (Join-Path $PackageRoot 'scripts\download-python312-installer.ps1')
+    (Join-Path $PackageRoot 'scripts\download-python313-installer.ps1')
 )
 foreach ($path in $requiredSource) {
     if (!(Test-Path -LiteralPath $path)) { throw "The installer is missing a required server component: $path" }

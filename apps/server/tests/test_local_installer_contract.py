@@ -817,9 +817,9 @@ def test_first_run_installs_python_from_verified_python_org_installer_without_wi
     bundle = (repository_root / "scripts" / "prepare-server-bundle.ps1").read_text(encoding="utf-8")
     assert "winget" not in first_run.lower()
     assert "Require-Winget" not in first_run
-    assert "download-python312-installer.ps1" in first_run
-    assert "scripts\\download-python312-installer.ps1" in first_run
-    assert "'download-python312-installer.ps1'" in bundle
+    assert "download-python313-installer.ps1" in first_run
+    assert "scripts\\download-python313-installer.ps1" in first_run
+    assert "'download-python313-installer.ps1'" in bundle
     assert "InstallAllUsers=1" in first_run
     assert "Include_launcher=1" in first_run
     assert "$pythonProcess.ExitCode -ne 3010" in first_run
@@ -828,7 +828,7 @@ def test_first_run_installs_python_from_verified_python_org_installer_without_wi
 
 def test_python_downloader_pins_official_python_org_sha256_and_authenticode_publisher_without_winget():
     repository_root = Path(__file__).resolve().parents[3]
-    script = (repository_root / "scripts" / "download-python312-installer.ps1").read_text(encoding="utf-8")
+    script = (repository_root / "scripts" / "download-python313-installer.ps1").read_text(encoding="utf-8")
     assert "$pythonVersion = '3.13.17'" in script
     assert 'https://www.python.org/ftp/python/$pythonVersion/$installerName' in script
     assert "$expectedSha256 = '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190'" in script
