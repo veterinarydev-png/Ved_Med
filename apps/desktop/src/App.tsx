@@ -19,6 +19,7 @@ function ErrorNotice({ children }: {children: ReactNode}) {
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const sessionGeneration = useRef(0);
   const [clinicProfile, setClinicProfile] = useState<ClinicProfile>({name:'Vet med Veterinary Clinic',phone:'',email:null,address:null,license_number:null,currency:'EGP',currency_locked:false,local_first:true});
   const [permissions, setPermissions] = useState<string[]>([]);
   const [section, setSection] = useState<Section>('overview');
@@ -49,6 +50,7 @@ export default function App() {
   const [auditLoaded, setAuditLoaded] = useState(false);
   const [auditLiveConnected, setAuditLiveConnected] = useState(false);
   const auditLastId = useRef(0);
+  const auditRequestId = useRef(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditVerification, setAuditVerification] = useState<{valid:boolean;first_invalid_event_id:number|null}|null>(null);
   const [showOwnerForm, setShowOwnerForm] = useState(false);
@@ -63,6 +65,8 @@ export default function App() {
   const [ownerPhotoRefresh, setOwnerPhotoRefresh] = useState(0);
   const [petPhotoRefresh, setPetPhotoRefresh] = useState(0);
   const [selectedPetPhotoAvailable, setSelectedPetPhotoAvailable] = useState(false);
+  const canViewAudit = !!user && !user.must_change_password && permissionsReady &&
+    (user.is_admin || permissions.includes('audit.view'));
 
   useEffect(() => { api.publicClinic().then(value => setClinicProfile(current => ({...current, ...value}))).catch(() => undefined); }, []);
   useEffect(() => { if (!user) return; api.clinic().then(setClinicProfile).catch(() => undefined); }, [user?.id]);
@@ -159,25 +163,31 @@ export default function App() {
       }
       else if (active) setOwners([]);
     }
-    if (section === 'audit' && (user.is_admin || permissions.includes('audit.view'))) void loadAudit();
     return () => { active = false; };
   }, [user, section, query, permissions, permissionsReady]);
 
   useEffect(() => {
-    if (!user?.is_admin || section !== 'audit' || !auditLoaded) {
+    if (section === 'audit' && canViewAudit) void loadAudit();
+  }, [user, section, canViewAudit]);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token || !canViewAudit || !user?.is_admin || section !== 'audit' || !auditLoaded) {
       setAuditLiveConnected(false);
       return;
     }
     const controller = new AbortController();
     let active = true;
     let retryTimer: number | undefined;
+    const isCurrent = () => active && getToken() === token;
 
     const connect = async () => {
+      if (!isCurrent()) return;
       try {
         await api.watchAudit(
           auditLastId.current,
           row => {
-            if (!active) return;
+            if (!isCurrent()) return;
             const id = Number(row.id) || 0;
             if (id <= auditLastId.current) return;
             auditLastId.current = id;
@@ -190,12 +200,12 @@ export default function App() {
             });
           },
           controller.signal,
-          () => { if (active) setAuditLiveConnected(true); },
+          () => { if (isCurrent()) setAuditLiveConnected(true); },
         );
       } catch {
         if (active && !controller.signal.aborted) setAuditLiveConnected(false);
       }
-      if (active && !controller.signal.aborted) {
+      if (isCurrent()) {
         retryTimer = window.setTimeout(() => { void connect(); }, 1500);
       }
     };
@@ -207,7 +217,7 @@ export default function App() {
       setAuditLiveConnected(false);
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
-  }, [user?.id, user?.is_admin, section, auditLoaded]);
+  }, [user?.id, user?.is_admin, section, auditLoaded, canViewAudit]);
 
   const stats = useMemo(() => ({ owners: owners.length }), [owners]);
   const can = (key: string) => !!user?.is_admin || permissions.includes(key);
@@ -215,31 +225,33 @@ export default function App() {
   function navigate(target: Section) { setSection(target); setMobileNavOpen(false); }
 
   async function loadAudit() {
+    const token = getToken();
+    if (!canViewAudit || !token) return;
+    const requestId = ++auditRequestId.current;
     setAuditLoading(true); setAuditLoaded(false); setError(''); setAuditVerification(null);
+    setAuditRows([]);
     try {
       const rows = await api.audit();
-      auditLastId.current = Math.max(
-        auditLastId.current,
-        ...rows.map(row => Number(row.id) || 0),
-      );
-      setAuditRows(current => {
-        const byId = new Map<string, Record<string, unknown>>();
-        for (const row of [...current, ...rows]) byId.set(String(row.id), row);
-        return [...byId.values()]
-          .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
-          .slice(0, 200);
-      });
+      if (requestId !== auditRequestId.current || getToken() !== token) return;
+      auditLastId.current = Math.max(0, ...rows.map(row => Number(row.id) || 0));
+      setAuditRows(rows);
       setAuditLoaded(true);
     }
-    catch (e) { setError((e as Error).message); }
-    finally { setAuditLoading(false); }
+    catch (e) { if (requestId === auditRequestId.current) setError((e as Error).message); }
+    finally { if (requestId === auditRequestId.current) setAuditLoading(false); }
   }
 
   async function verifyAudit() {
+    const token = getToken();
+    if (!canViewAudit || !token) return;
+    const requestId = ++auditRequestId.current;
     setAuditLoading(true); setError('');
-    try { setAuditVerification(await api.verifyAudit()); }
-    catch (e) { setError((e as Error).message); }
-    finally { setAuditLoading(false); }
+    try {
+      const result = await api.verifyAudit();
+      if (requestId === auditRequestId.current && getToken() === token) setAuditVerification(result);
+    }
+    catch (e) { if (requestId === auditRequestId.current) setError((e as Error).message); }
+    finally { if (requestId === auditRequestId.current) setAuditLoading(false); }
   }
 
   async function submitBootstrap(event: FormEvent<HTMLFormElement>) {
@@ -274,16 +286,18 @@ export default function App() {
       setBusy(false);
       return;
     }
+    const generation = sessionGeneration.current;
     try {
       const updated = await api.changePassword({
         current_password: String(data.get('current_password')),
         new_password: newPassword,
       });
+      if (sessionGeneration.current !== generation) return;
       setUser(updated);
       setShowPasswordChange(false);
       setError('');
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    } catch (e) { if (sessionGeneration.current === generation) setError((e as Error).message); }
+    finally { if (sessionGeneration.current === generation) setBusy(false); }
   }
 
   async function refreshOwners() {
@@ -527,8 +541,16 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  async function logout() {
-    try { await api.logout(); } catch { /* the local token is cleared regardless */ }
+  function logout() {
+    // Start revocation with the current token, then discard the local session immediately.
+    if (getToken()) void api.logout().catch(() => undefined);
+    sessionGeneration.current += 1;
+    auditRequestId.current += 1;
+    auditLastId.current = 0;
+    setAuditRows([]); setAuditLoaded(false); setAuditLiveConnected(false);
+    setAuditLoading(false); setAuditVerification(null);
+    setSection('overview'); setMobileNavOpen(false);
+    setPermissions([]); setPermissionsReady(false); setBusy(false);
     clearToken(); setUser(null); setShowPasswordChange(false); setError(''); setSelectedOwner(null); setSelectedPet(null);
   }
 
@@ -573,7 +595,7 @@ export default function App() {
         <button type="button" className={section === 'overview' ? 'nav active' : 'nav'} onClick={() => navigate('overview')}><span>▦</span> نظرة عامة</button>
         {can('owners.view') && <button type="button" className={section === 'owners' ? 'nav active' : 'nav'} onClick={() => {navigate('owners'); setSelectedOwner(null); setSelectedPet(null);}}><span>♧</span> أصحاب الحيوانات</button>}
         {can('pets.view') && can('owners.view') && <button type="button" className={section === 'cases' ? 'nav active' : 'nav'} onClick={() => navigate('cases')}><span>▤</span> الملفات الطبية</button>}
-        {can('audit.view') && <button type="button" className={section === 'audit' ? 'nav active' : 'nav'} onClick={() => navigate('audit')}><span>◷</span> سجل التدقيق</button>}
+        {canViewAudit && <button type="button" className={section === 'audit' ? 'nav active' : 'nav'} onClick={() => navigate('audit')}><span>◷</span> سجل التدقيق</button>}
         {can('users.view') && <button type="button" className={section === 'users' ? 'nav active' : 'nav'} onClick={() => navigate('users')}><span>♙</span> المستخدمون والصلاحيات</button>}
         {can('finance.view') && <button type="button" className={section === 'finance' ? 'nav active' : 'nav'} onClick={() => navigate('finance')}><span>💰</span> المالية</button>}
         {can('inventory.view') && <button type="button" className={section === 'inventory' ? 'nav active' : 'nav'} onClick={() => navigate('inventory')}><span>💊</span> المخزون والأدوية</button>}
@@ -633,7 +655,7 @@ export default function App() {
         {section === 'inventory' && <InventoryPage canCreate={can('inventory.create')} canManage={can('inventory.manage')} canPay={can('finance.create')} canViewFinance={can('finance.view')}/>}
         {section === 'backups' && <BackupPage canCreate={can('backups.create')} canVerify={can('backups.verify')}/>}
         {section === 'settings' && <><div className="page-heading"><div><p className="eyebrow">CLINIC CONFIGURATION</p><h1>إعدادات العيادة</h1><p className="muted">بيانات الهوية التي تظهر في التقارير والإيصالات.</p></div></div><ClinicSettingsPage onSaved={setClinicProfile}/></>}
-        {section === 'audit' && <>
+        {section === 'audit' && canViewAudit && <>
           <div className="page-heading">
             <div><p className="eyebrow">SECURITY & TRACEABILITY</p><h1>سجل التدقيق</h1><p className="muted">{user.is_admin ? (auditLiveConnected ? 'اتصال مباشر: تظهر أنشطة الموظفين فور تسجيلها.' : 'جارٍ الاتصال بسجل نشاط الموظفين المباشر…') : 'أحداث الدخول والتغييرات المسجلة، مع فحص سلامة سلسلة التدقيق.'}</p></div>
             <div className="heading-actions">

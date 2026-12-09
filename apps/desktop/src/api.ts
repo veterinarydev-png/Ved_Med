@@ -27,7 +27,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
   const response = await fetch(`${apiBase}${path}`, { ...init, headers });
-  if (response.status === 401 && path !== '/api/auth/login') clearToken();
+  if (response.status === 401 && path !== '/api/auth/login' && getToken() === token) clearToken();
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
@@ -182,7 +182,7 @@ export const api = {
       `${apiBase}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
       { headers, signal },
     );
-    if (response.status === 401) clearToken();
+    if (response.status === 401 && getToken() === token) clearToken();
     if (!response.ok) {
       let message = `Activity stream failed (${response.status})`;
       try {
