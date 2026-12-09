@@ -881,6 +881,35 @@ def test_anesthesia_records_and_monitoring_observations_are_scoped_and_audited(c
     assert any(e["entity_type"] == "anesthesia_record" and e["field_name"] == "asa_status"
                and e["old_value"] == '"II"' and e["new_value"] == '"III"' for e in events)
     assert any(e["entity_type"] == "anesthesia_observation" and e["action"] == "CREATE" for e in events)
+
+    deleted = client.delete(f"/api/anesthesia/{anesthesia_id}", headers=admin_headers)
+    assert deleted.status_code == 200, deleted.text
+    assert client.get(f"/api/visits/{visit['id']}/anesthesia", headers=admin_headers).json() == []
+
+    staff_id = next(row["id"] for row in client.get("/api/users", headers=admin_headers).json()
+                    if row["username"] == "staff")
+    permission_url = f"/api/users/{staff_id}/permissions"
+    assert client.put(permission_url, headers=admin_headers, json=[
+        {"permission_key": "audit.view", "allowed": True},
+        {"permission_key": "anesthesia.view", "allowed": True},
+        {"permission_key": "pets.view", "allowed": False},
+    ]).status_code == 200
+
+    clinical_types = {"visit", "procedure", "anesthesia_record", "anesthesia_observation"}
+    for url in ("/api/audit/events?limit=200", "/api/audit/events?limit=200&after_id=0"):
+        restricted = client.get(url, headers=staff_headers)
+        assert restricted.status_code == 200, restricted.text
+        assert not any(e["entity_type"] in clinical_types for e in restricted.json())
+
+    assert client.put(permission_url, headers=admin_headers, json=[
+        {"permission_key": "pets.view", "allowed": True},
+    ]).status_code == 200
+    allowed = client.get("/api/audit/events?limit=200", headers=staff_headers)
+    assert allowed.status_code == 200, allowed.text
+    assert any(e["entity_type"] == "anesthesia_record" and e["action"] == "DELETE"
+               and '"Propofol"' in e["old_value"] for e in allowed.json())
+    assert any(e["entity_type"] == "anesthesia_observation" and e["action"] == "CREATE" for e in allowed.json())
+    assert not any(e["entity_type"] == "procedure" for e in allowed.json())
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 

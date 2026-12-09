@@ -3702,28 +3702,37 @@ def _redact_inventory_audit_value(value):
     return value
 
 
+_AUDIT_PATIENT_ENTITY_PERMISSIONS = {
+    "visit": "visits.view",
+    "vital_sign": "vitals.view",
+    "diagnosis": "diagnoses.view",
+    "prescription": "prescriptions.view",
+    "vaccination": "vaccinations.view",
+    "followup": "followups.view",
+    "diagnostic_test": "diagnostics.view",
+    "procedure": "procedures.view",
+    "anesthesia_record": "anesthesia.view",
+    "anesthesia_observation": "anesthesia.view",
+    "hospitalization": "hospitalization.view",
+    "attachment": "attachments.view",
+    "pet_medical_record": "reports.view",
+}
+
+
 def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
-    """Apply the source module's view permission before exposing audit diffs.
+    """Apply the source module and parent patient permissions to audit diffs.
 
     Audit access is not a back door around clinical/financial permissions: old/new
     values can contain the exact private field that a caller is otherwise unable
     to read through the normal API.
     """
+    patient_permission = _AUDIT_PATIENT_ENTITY_PERMISSIONS.get(row.entity_type)
+    if patient_permission is not None:
+        # The audit row can outlive the source record.
+        return "pets.view" in permissions and patient_permission in permissions
     entity_permission = {
         "owner": "owners.view",
         "pet": "pets.view",
-        "visit": "visits.view",
-        "vital_sign": "vitals.view",
-        "diagnosis": "diagnoses.view",
-        "prescription": "prescriptions.view",
-        "vaccination": "vaccinations.view",
-        "followup": "followups.view",
-        "diagnostic_test": "diagnostics.view",
-        "procedure": "procedures.view",
-        "anesthesia_record": "anesthesia.view",
-        "anesthesia_observation": "anesthesia.view",
-        "hospitalization": "hospitalization.view",
-        "attachment": "attachments.view",
         "profile_photo": "attachments.view",
         "invoice": "finance.view",
         "expense": "expenses.view",
@@ -3740,7 +3749,6 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
         "user": "users.view",
         "session": "users.view",
         "user_profile_photo": "users.view",
-        "pet_medical_record": "reports.view",
     }
     if row.entity_type == "clinic":
         return bool({"clinic.view", "clinic.manage"} & permissions)
