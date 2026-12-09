@@ -56,3 +56,23 @@ def test_staff_authentication_is_username_password_and_admin_provisioned(client,
     assert email_sign_in.status_code == 422
     assert phone_sign_in.status_code == 422
     assert username_sign_in.status_code == 200, username_sign_in.text
+
+
+def test_login_throttle_is_case_insensitive_for_the_same_account(client):
+    from app.security import login_throttled, record_login_attempt
+
+    factory = client.app.state.test_session_factory
+    address = "192.0.2.45"
+    with factory() as db:
+        for _ in range(8):
+            record_login_attempt(db, "Desk-User", address, False)
+        db.commit()
+        assert login_throttled(db, "dEsK-uSeR", address) is True
+
+
+def test_session_expiry_normalizes_existing_timezone_offset():
+    from datetime import datetime, timedelta, timezone
+    from app.security import _utc_datetime
+
+    local_expiry = datetime(2026, 12, 9, 15, 30, tzinfo=timezone(timedelta(hours=3)))
+    assert _utc_datetime(local_expiry) == datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc)
