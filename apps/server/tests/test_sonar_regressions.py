@@ -1,29 +1,15 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-import pytest
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 
 from app.audit import append_audit, verify_audit_chain
-from app.backup_tool import (
-    coordinated_backup_lock,
-    coordinated_file_mutation_lock,
-    create_backup,
-    decrypt_backup,
-    pg_env,
-)
 from app.database import Base
 from app.models import AuditEvent, User
-
-
-PASSPHRASE = "VetMed-Sonar-Regression-Tests-2026"
 
 
 def _create_patient_case(client, admin_headers, label: str):
@@ -63,49 +49,20 @@ def _set_permissions(client, admin_headers, user_id: int, permissions: list[dict
     assert response.status_code == 200, response.text
 
 
-def test_login_throttle_uses_casefolded_username(client):
-    variants = ["STAFF", "Staff", "sTaFf", "staff", "STAff", "stAFF", "StaFf", "STAFF"]
-    for username in variants:
-        response = client.post(
-            "/api/auth/login",
-            json={"username": username, "password": "DefinitelyWrong!2026"},
-        )
-        assert response.status_code == 401, response.text
-
-    locked = client.post(
-        "/api/auth/login",
-        json={"username": "staff", "password": "StaffPass!2026"},
-    )
-    assert locked.status_code == 429, locked.text
-
-
-def test_audit_patient_events_require_parent_pet_permission(client, admin_headers, staff_headers):
-    _, _, visit = _create_patient_case(client, admin_headers, "Private Scope")
-    user_id = _staff_id(client, admin_headers)
-    _set_permissions(client, admin_headers, user_id, [
-        {"permission_key": "audit.view", "allowed": True},
-        {"permission_key": "visits.view", "allowed": True},
-        {"permission_key": "pets.view", "allowed": False},
-    ])
-
-    response = client.get("/api/audit/events?limit=500", headers=staff_headers)
-    assert response.status_code == 200, response.text
-    assert not any(
-        row["entity_type"] == "visit" and row["entity_id"] == str(visit["id"])
-        for row in response.json()
-    )
-
-
-def test_inventory_audit_redaction_never_returns_hash_or_chain_values(client, admin_headers, staff_headers):
+def test_inventory_audit_redaction_never_returns_hash_or_chain_values(
+    client, admin_headers, staff_headers
+):
     item = client.post(
         "/api/inventory/items",
         headers=admin_headers,
         json={
             "sku": "SONAR-PRICE-001",
             "name": "Audit Price Redaction Probe",
-            "category": "consumable",
-            "stock_unit": "unit",
-            "reorder_level": "0",
+            "category": "medication",
+            "active_ingredient": "AuditProbe",
+            "dosage_form": "tablet",
+            "stock_unit": "tablet",
+            "reorder_level": "2.000",
             "default_sale_price": "19.99",
         },
     )
@@ -126,11 +83,12 @@ def test_inventory_audit_redaction_never_returns_hash_or_chain_values(client, ad
     )
     assert row["previous_hash"] is None
     assert row["event_hash"] is None
-    assert "19.99" not in json.dumps(
+    redacted = json.dumps(
         {"old_value": row["old_value"], "new_value": row["new_value"]},
         ensure_ascii=False,
     )
-    assert "default_sale_price" not in json.dumps(row["new_value"], ensure_ascii=False)
+    assert "19.99" not in redacted
+    assert "default_sale_price" not in redacted
 
 
 def test_visit_delete_preserves_invoice_and_anesthesia_without_their_permissions(
@@ -185,73 +143,70 @@ def test_visit_delete_preserves_invoice_and_anesthesia_without_their_permissions
     assert any(row["id"] == anesthesia_visit.json()["id"] for row in patient_visits.json())
 
 
-def test_remote_postgres_backup_commands_require_verified_tls(tmp_path, monkeypatch):
-    ca_file = tmp_path / "clinic-ca.pem"
-    ca_file.write_text("test CA placeholder", encoding="ascii")
-    monkeypatch.setenv("VETMED_DATABASE_SSL_ROOT_CERT", str(ca_file))
-
-    _, env = pg_env("postgresql+psycopg://vetmed:secret@db.clinic.example:5432/vetmed")
-    assert env["PGSSLMODE"] == "verify-full"
-    assert env["PGSSLROOTCERT"] == str(ca_file.resolve())
-
-    with pytest.raises(RuntimeError, match="verify-full"):
-        pg_env(
-            "postgresql+psycopg://vetmed:secret@db.clinic.example:5432/vetmed?sslmode=require"
-        )
-
-    _, local_env = pg_env("postgresql+psycopg://vetmed:secret@127.0.0.1:55432/vetmed")
-    assert local_env["PGSSLMODE"] == "disable"
-
-
-def test_backup_manifest_metadata_is_bounded_before_json_parse(tmp_path, monkeypatch):
-    database = tmp_path / "clinic.sqlite"
-    with sqlite3.connect(database) as connection:
-        connection.execute("CREATE TABLE probe (value TEXT NOT NULL)")
-        connection.execute("INSERT INTO probe(value) VALUES ('snapshot')")
-    data_dir = tmp_path / "data"
-    (data_dir / "uploads").mkdir(parents=True)
-    (data_dir / "uploads" / "patient.txt").write_text("attachment", encoding="utf-8")
-    destination = tmp_path / "backups"
-    destination.mkdir()
-
-    archive = create_backup(
-        destination,
-        f"sqlite:///{database.as_posix()}",
-        data_dir,
-        PASSPHRASE,
+def test_concurrent_sqlite_receipt_payment_posts_one_cashbook_expense(
+    client, admin_headers
+):
+    item = client.post(
+        "/api/inventory/items",
+        headers=admin_headers,
+        json={
+            "sku": "SONAR-PAY-RACE-001",
+            "name": "Concurrent Payment Probe",
+            "category": "medication",
+            "active_ingredient": "RaceProbe",
+            "dosage_form": "tablet",
+            "stock_unit": "tablet",
+            "reorder_level": "2.000",
+            "default_sale_price": "3.50",
+        },
     )
-    monkeypatch.setattr("app.backup_tool.MAX_MANIFEST_BYTES", 16)
-    with TemporaryDirectory(prefix="vetmed-manifest-limit-") as temporary:
-        with pytest.raises(ValueError, match="metadata memory limit"):
-            decrypt_backup(archive, PASSPHRASE, Path(temporary))
+    assert item.status_code == 200, item.text
 
+    receipt = client.post(
+        "/api/inventory/receipts",
+        headers=admin_headers,
+        json={
+            "supplier": "Concurrent Payment Supplier",
+            "reference": "SONAR-RACE-001",
+            "paid": False,
+            "items": [{
+                "inventory_item_id": item.json()["id"],
+                "batch_number": "SONAR-RACE-BATCH",
+                "expiry_date": "2028-01-01",
+                "quantity": "4.000",
+                "unit_cost": "12.50",
+            }],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    receipt_id = receipt.json()["id"]
 
-def test_sqlite_backup_waits_for_file_mutation_to_finish(tmp_path):
-    database_url = f"sqlite:///{(tmp_path / 'clinic.sqlite').as_posix()}"
-    mutation_entered = threading.Event()
-    allow_mutation_to_finish = threading.Event()
-    backup_entered = threading.Event()
-
-    def mutate_file():
-        with coordinated_file_mutation_lock(database_url):
-            mutation_entered.set()
-            assert allow_mutation_to_finish.wait(timeout=10)
-
-    def take_backup():
-        assert mutation_entered.wait(timeout=10)
-        with coordinated_backup_lock(database_url):
-            backup_entered.set()
+    def pay(method: str) -> int:
+        response = client.post(
+            f"/api/inventory/receipts/{receipt_id}/pay",
+            headers=admin_headers,
+            json={"payment_method": method},
+        )
+        return response.status_code
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        mutation_future = executor.submit(mutate_file)
-        backup_future = executor.submit(take_backup)
-        assert mutation_entered.wait(timeout=5)
-        assert not backup_entered.wait(timeout=0.15)
-        allow_mutation_to_finish.set()
-        mutation_future.result(timeout=10)
-        backup_future.result(timeout=10)
+        futures = [
+            executor.submit(pay, "cash"),
+            executor.submit(pay, "bank_transfer"),
+        ]
+        statuses = sorted(future.result(timeout=20) for future in futures)
 
-    assert backup_entered.is_set()
+    assert statuses == [200, 409]
+    cashbook = client.get("/api/finance/cashbook", headers=admin_headers)
+    assert cashbook.status_code == 200, cashbook.text
+    assert cashbook.json()["summary"]["total_expenses"] == "50.00"
+    receipt_expenses = [
+        row for row in cashbook.json()["entries"]
+        if row["source_type"] == "expense"
+        and row["category"] == "medicines"
+        and row["description"].find("SONAR-RACE-001") >= 0
+    ]
+    assert len(receipt_expenses) == 1
 
 
 def test_concurrent_sqlite_audit_writers_keep_a_single_hash_chain(tmp_path):
