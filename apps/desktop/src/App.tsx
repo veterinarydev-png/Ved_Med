@@ -542,25 +542,46 @@ export default function App() {
   }
 
   async function downloadMedicalAttachment(id:number, fileName:string) {
+    const context = attachmentPreviewContext.current;
+    const generation = accountGeneration.current;
+    const isCurrentRequest = () =>
+      generation === accountGeneration.current &&
+      context.petId !== null &&
+      attachmentPreviewContext.current.petId === context.petId &&
+      attachmentPreviewContext.current.userId === context.userId;
+    if (!isCurrentRequest()) return;
     setError('');
     try {
       const blob = await api.downloadAttachment(id);
+      // Do not release a protected patient's file into a different account or case.
+      if (!isCurrentRequest()) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = fileName;
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { if (isCurrentRequest()) setError((e as Error).message); }
   }
 
   async function deleteMedicalAttachment(id:number) {
     if (!selectedPet || !window.confirm('حذف هذا المرفق من الملف الطبي؟ سيتم تسجيل العملية في سجل التدقيق.')) return;
+    const petId = selectedPet.id;
+    const userId = currentUserId.current;
+    const generation = accountGeneration.current;
+    const isCurrentRequest = () =>
+      generation === accountGeneration.current &&
+      userId !== null &&
+      currentUserId.current === userId &&
+      attachmentPreviewContext.current.petId === petId &&
+      attachmentPreviewContext.current.userId === userId;
     setBusy(true); setError('');
     try {
       await api.deleteAttachment(id);
-      const report = await api.petMedicalReport(selectedPet.id);
+      if (!isCurrentRequest()) return;
+      const report = await api.petMedicalReport(petId);
+      if (!isCurrentRequest()) return;
       setMedicalReport(report); setVisits(report.visits || []);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    } catch (e) { if (isCurrentRequest()) setError((e as Error).message); }
+    finally { if (isCurrentRequest()) setBusy(false); }
   }
 
   async function addVisit(event: FormEvent<HTMLFormElement>) {
