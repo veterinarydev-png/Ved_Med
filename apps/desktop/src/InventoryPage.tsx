@@ -328,7 +328,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
 
   useEffect(()=>{
     if(!itemOpen&&!receiptOpen&&!adjustmentBatch&&!stocktakeBatch&&!supplierReturnBatch&&!settlementReturn&&!payReceipt) return;
-    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setSettlementReturn(null);setPayReceipt(null);}};
+    const handle=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!busy){setItemOpen(false);setConversionItem(null);setReceiptOpen(false);setAdjustmentBatch(null);setStocktakeBatch(null);setSupplierReturnBatch(null);setSettlementReturn(null);setPayReceipt(null);}};
     window.addEventListener('keydown',handle);
     return ()=>window.removeEventListener('keydown',handle);
   },[itemOpen,receiptOpen,adjustmentBatch,stocktakeBatch,supplierReturnBatch,settlementReturn,payReceipt,busy]);
@@ -420,7 +420,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </tbody></table></div>}
     </section>
 
-    {itemOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setItemOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={editingItem!==null?'تعديل صنف المخزون':'إضافة صنف للمخزون'}>
+    {itemOpen && <div className="modal-backdrop"><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={editingItem!==null?'تعديل صنف المخزون':'إضافة صنف للمخزون'}>
       <div className="modal-heading"><h2>{editingItem!==null?'تعديل بيانات الصنف':'إضافة صنف للمخزون'}</h2><button type="button" onClick={()=>setItemOpen(false)} disabled={busy}>×</button></div>
       <form className="form-stack" onSubmit={saveItem}>
         <div className="form-row"><label>SKU / كود الصنف<input required minLength={2} maxLength={48} value={itemDraft.sku} onChange={e=>setItemDraft(v=>({...v,sku:e.target.value.toUpperCase()}))}/></label><label>اسم الصنف<input required minLength={2} maxLength={180} value={itemDraft.name} onChange={e=>setItemDraft(v=>({...v,name:e.target.value}))}/></label></div>
@@ -434,7 +434,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {conversionItem && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setConversionItem(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إدارة وحدات العبوة">
+    {conversionItem && <div className="modal-backdrop"><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إدارة وحدات العبوة">
       <div className="modal-heading"><div><h2>وحدات استلام {conversionItem.name}</h2><p className="muted">وحدة الرصيد الأساسية: {conversionItem.stock_unit}</p></div><button type="button" onClick={()=>setConversionItem(null)} disabled={busy}>×</button></div>
       <p className="muted">كل وحدة هنا تُحوّل كمية الشراء إلى وحدة المخزون الأساسية. مثال: علبة = 10 كبسولات. لا يمكن تعديل معامل تحويل استُخدم؛ أوقفه وأنشئ إصدارًا جديدًا.</p>
       {unitConversions.length>0 && <div className="table-wrap"><table><thead><tr><th>اسم وحدة الشراء</th><th>المعامل</th><th>الإصدار</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
@@ -448,7 +448,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {receiptOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setReceiptOpen(false)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="استلام دفعة مخزون">
+    {receiptOpen && <div className="modal-backdrop"><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="استلام دفعة مخزون">
       <div className="modal-heading"><h2>استلام دفعة مخزون</h2><button type="button" onClick={()=>setReceiptOpen(false)} disabled={busy}>×</button></div>
       <form className="form-stack" onSubmit={receiveBatch}>
         <label>المورد<input required minLength={2} maxLength={180} value={receiptDraft.supplier} onChange={e=>setReceiptDraft(v=>({...v,supplier:e.target.value}))}/></label>
@@ -467,7 +467,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {stocktakeBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setStocktakeBatch(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="جرد فعلي لدفعة المخزون">
+    {stocktakeBatch && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="جرد فعلي لدفعة المخزون">
       <div className="modal-heading"><h2>جرد فعلي للدفعة</h2><button type="button" onClick={()=>setStocktakeBatch(null)} disabled={busy}>×</button></div>
       <p className="muted">{stocktakeBatch.item_name} · {stocktakeBatch.batch_number} · وحدة القياس {stocktakeBatch.stock_unit}</p>
       <form className="form-stack" onSubmit={saveStocktake}>
@@ -480,7 +480,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {adjustmentBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setAdjustmentBatch(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="تسوية دفعة مخزون">
+    {adjustmentBatch && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="تسوية دفعة مخزون">
       <div className="modal-heading"><h2>تسوية كمية الدفعة</h2><button type="button" onClick={()=>setAdjustmentBatch(null)} disabled={busy}>×</button></div>
       <p className="muted">{adjustmentBatch.item_name} · {adjustmentBatch.batch_number} · المتبقي {adjustmentBatch.remaining_quantity} {adjustmentBatch.stock_unit}</p>
       <form className="form-stack" onSubmit={saveAdjustment}>
@@ -492,7 +492,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {supplierReturnBatch && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSupplierReturnBatch(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إرجاع مخزون إلى المورد">
+    {supplierReturnBatch && <div className="modal-backdrop"><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label="إرجاع مخزون إلى المورد">
       <div className="modal-heading"><h2>إرجاع دفعة إلى المورد</h2><button type="button" onClick={()=>setSupplierReturnBatch(null)} disabled={busy}>×</button></div>
       <p className="muted">{supplierReturnBatch.item_name} · {supplierReturnBatch.batch_number} · المتاح للإرجاع {supplierReturnBatch.remaining_quantity} {supplierReturnBatch.stock_unit}{canViewFinance && supplierReturnBatch.unit_cost ? ` · تكلفة الوحدة ${supplierReturnBatch.unit_cost} ج.م.` : ''}</p>
       <form className="form-stack" onSubmit={saveSupplierReturn}>
@@ -505,7 +505,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form>
     </section></div>}
 
-    {settlementReturn && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setSettlementReturn(null)}}><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={canPay ? "تحصيل إشعار دائن من مورد" : "سجل تحصيلات إشعار المورد"}>
+    {settlementReturn && <div className="modal-backdrop"><section className="modal inventory-modal" role="dialog" aria-modal="true" aria-label={canPay ? "تحصيل إشعار دائن من مورد" : "سجل تحصيلات إشعار المورد"}>
       <div className="modal-heading"><h2>{canPay ? "تحصيل إشعار دائن من المورد" : "سجل تحصيلات إشعار المورد"}</h2><button type="button" onClick={()=>setSettlementReturn(null)} disabled={busy}>×</button></div>
       <p className="muted">{settlementReturn.return_code} · {settlementReturn.supplier}</p>
       {canViewFinance && <div className="notice warning">قيمة الإشعار: {settlementReturn.total_credit} ج.م. · المحصّل سابقًا: {settlementReturn.settled_amount} ج.م. · الرصيد المتبقي: {settlementReturn.outstanding_credit} ج.م.</div>}
@@ -533,7 +533,7 @@ export default function InventoryPage({canCreate,canManage,canPay,canViewFinance
       </form> : <p className="muted">عرض فقط. لا تملك صلاحية تسجيل تحصيل مالي لهذا الإشعار.</p>}
     </section></div>}
 
-    {payReceipt && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setPayReceipt(null)}}><section className="modal" role="dialog" aria-modal="true" aria-label="سداد فاتورة المورد">
+    {payReceipt && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="سداد فاتورة المورد">
       <div className="modal-heading"><h2>سداد فاتورة استلام</h2><button type="button" onClick={()=>setPayReceipt(null)} disabled={busy}>×</button></div>
       <p className="muted">{payReceipt.receipt_code} · {payReceipt.supplier}{canViewFinance && payReceipt.total_cost ? ` · ${payReceipt.total_cost} ج.م.` : ''}</p>
       <form className="form-stack" onSubmit={settleReceipt}>
