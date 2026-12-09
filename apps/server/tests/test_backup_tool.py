@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from cryptography.exceptions import InvalidTag
+from psycopg.conninfo import conninfo_to_dict
 
 import app.backup_tool as backup_tool
 from app.backup_tool import _atomic_restore_copy, _extract_verified_tar, create_backup, decrypt_backup, restore_backup
@@ -27,6 +28,45 @@ def _set_value(database: Path, value: str) -> None:
 def _read_value(database: Path) -> str:
     with sqlite3.connect(database) as connection:
         return connection.execute("SELECT value FROM recovery_probe").fetchone()[0]
+
+
+def test_postgres_cli_preserves_explicit_libpq_policy_and_hides_password(monkeypatch):
+    monkeypatch.delenv("PGSERVICE", raising=False)
+    monkeypatch.setenv("PGSSLMODE", "disable")
+    monkeypatch.setenv("PGPASSWORD", "inherited")
+    url = (
+        "postgresql+psycopg://clinic:secret%40value@ignored:5432/clinic"
+        "?host=primary.example:5433&host=standby.example:5434"
+        "&sslmode=verify-full&sslrootcert=certs%2FClinic+CA.pem&gssencmode=disable"
+    )
+
+    args, env = backup_tool.pg_env(url)
+    assert args[0] == "--dbname"
+    assert conninfo_to_dict(args[1]) == {
+        "user": "clinic",
+        "host": "primary.example,standby.example",
+        "port": "5433,5434",
+        "dbname": "clinic",
+        "sslmode": "verify-full",
+        "sslrootcert": "certs/Clinic CA.pem",
+        "gssencmode": "disable",
+    }
+    assert env["PGPASSWORD"] == "secret@value"
+    assert "secret" not in args[1]
+    assert env["PGSSLMODE"] == "disable"
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("postgresql+psycopg://clinic@db/clinic?sslpassword=key-secret", "TLS key passwords"),
+        ("postgresql+psycopg://clinic:pw@db/clinic?service=clinic", "configure the password"),
+        ("postgresql+psycopg://db/clinic?conninfo=password%3Dhidden", "require libpq connection options"),
+    ],
+)
+def test_postgres_cli_refuses_to_drop_credentials_or_put_them_in_argv(url, message):
+    with pytest.raises(ValueError, match=message):
+        backup_tool.pg_env(url)
 
 
 def test_encrypted_backup_verifies_and_rejects_wrong_passphrase(tmp_path):

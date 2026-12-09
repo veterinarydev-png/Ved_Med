@@ -19,6 +19,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from sqlalchemy.dialects.postgresql.psycopg import PGDialect_psycopg
 from sqlalchemy.engine import make_url
 
 from .config import DATA_DIR, DATABASE_URL
@@ -47,29 +48,43 @@ def derive_key(passphrase: str, salt: bytes) -> bytes:
     return kdf.derive(passphrase.encode("utf-8"))
 
 
+def pg_connect_options(url: str) -> dict[str, str | int]:
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "postgresql":
+        raise ValueError("Not a PostgreSQL URL")
+    # Match the API's query precedence and SQLAlchemy's multi-host URL handling.
+    _, options = PGDialect_psycopg().create_connect_args(parsed)
+    return options
+
+
 def pg_env(url: str) -> tuple[list[str], dict[str, str]]:
-    parsed = make_url(url)
-    if parsed.get_backend_name() != "postgresql":
-        raise ValueError("Not a PostgreSQL URL")
+    from psycopg.conninfo import make_conninfo
+    from psycopg.pq import Conninfo
+
+    options = pg_connect_options(url)
     env = os.environ.copy()
-    if parsed.password:
-        env["PGPASSWORD"] = parsed.password
-    base = []
-    if parsed.host:
-        base += ["--host", parsed.host]
-    if parsed.port:
-        base += ["--port", str(parsed.port)]
-    if parsed.username:
-        base += ["--username", parsed.username]
-    return base, env
+    password = options.pop("password", None)
+    if password is not None:
+        # Service settings take precedence over PGPASSWORD, so moving an
+        # inline password to the environment could change which password wins.
+        if "service" in options or "PGSERVICE" in env:
+            raise ValueError("For PostgreSQL backups using a service, configure the password in the service or a passfile")
+        env["PGPASSWORD"] = password
 
+    # Some libpq secrets have no environment variable. Require a service file
+    # rather than exposing them in argv or silently dropping the setting.
+    libpq_options = {option.keyword.decode(): option.dispchar for option in Conninfo.parse(b"")}
+    if options.keys() - libpq_options.keys():
+        raise ValueError("PostgreSQL backups require libpq connection options in the database URL")
+    secret_options = {key for key, display in libpq_options.items() if b"*" in display} | {
+        "scram_client_key", "scram_server_key",
+    }
+    if secret_options.intersection(options):
+        raise ValueError("Configure PostgreSQL TLS key passwords and other libpq secrets in a service file for backups")
 
-def pg_connection_string(url: str) -> str:
-    """Return a libpq/psycopg DSN, not SQLAlchemy's driver-qualified URL."""
-    parsed = make_url(url)
-    if parsed.get_backend_name() != "postgresql":
-        raise ValueError("Not a PostgreSQL URL")
-    return parsed.set(drivername="postgresql").render_as_string(hide_password=False)
+    # Explicit conninfo entries take precedence over service and environment
+    # defaults. A bare URI still lets libpq choose defaults for an empty URL.
+    return ["--dbname", make_conninfo(**options) or "postgresql://"], env
 
 
 def dump_database(folder: Path, database_url: str) -> tuple[str, str]:
@@ -79,7 +94,7 @@ def dump_database(folder: Path, database_url: str) -> tuple[str, str]:
             raise RuntimeError("pg_dump is unavailable. Install PostgreSQL command-line tools on the server PC.")
         args, env = pg_env(database_url)
         target = folder / "database.dump"
-        command = ["pg_dump", *args, "--dbname", parsed.database or "vetmed", "--format=custom", "--no-owner", "--file", str(target)]
+        command = ["pg_dump", *args, "--format=custom", "--no-owner", "--file", str(target)]
         subprocess.run(command, env=env, check=True, capture_output=True, text=True)
         return target.name, "postgresql"
     if parsed.get_backend_name() == "sqlite":
@@ -291,7 +306,7 @@ def coordinated_backup_lock(database_url: str):
         import psycopg
     except ImportError as exc:
         raise RuntimeError("psycopg is required for coordinated PostgreSQL backup") from exc
-    with psycopg.connect(pg_connection_string(database_url)) as connection:
+    with psycopg.connect(**pg_connect_options(database_url)) as connection:
         connection.execute("SELECT pg_advisory_lock(812734893)")
         try:
             yield
@@ -392,7 +407,7 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
                 raise RuntimeError("PostgreSQL restore requires matching PostgreSQL URL and pg_dump/pg_restore tools")
             args, env = pg_env(database_url)
             db_backup = stage / "pre_restore.dump"
-            subprocess.run(["pg_dump", *args, "--dbname", parsed.database or "vetmed", "--format=custom", "--no-owner", "--file", str(db_backup)], env=env, check=True)
+            subprocess.run(["pg_dump", *args, "--format=custom", "--no-owner", "--file", str(db_backup)], env=env, check=True)
         else:
             if parsed.get_backend_name() != "sqlite":
                 raise RuntimeError("Backup database type does not match the configured database")
@@ -423,8 +438,7 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
                 shutil.rmtree(live_uploads)
             shutil.copytree(staged_uploads, live_uploads)
             if info["database_engine"] == "postgresql":
-                args, env = pg_env(database_url)
-                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
+                subprocess.run(["pg_restore", *args, "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
             else:
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
@@ -441,9 +455,8 @@ def restore_backup(path: Path, database_url: str, data_dir: Path, passphrase: st
 
             database_rollback_error: Exception | None = None
             if info["database_engine"] == "postgresql" and db_backup and db_backup.exists():
-                args, env = pg_env(database_url)
                 try:
-                    subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
+                    subprocess.run(["pg_restore", *args, "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
                 except Exception as exc:
                     database_rollback_error = exc
             elif info["database_engine"] != "postgresql" and db_backup and db_backup.exists():

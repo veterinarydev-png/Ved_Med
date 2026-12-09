@@ -1130,15 +1130,6 @@ def test_legacy_vmbk01_backup_remains_readable(tmp_path):
 
 
 
-def test_postgres_backup_uses_driver_free_libpq_connection_string():
-    from app.backup_tool import pg_connection_string
-    value = pg_connection_string("postgresql+psycopg://vetmed:secret@127.0.0.1:5432/vetmed")
-    assert value.startswith("postgresql://")
-    assert "+psycopg" not in value
-    assert "vetmed:secret@127.0.0.1:5432/vetmed" in value
-
-
-
 def test_non_admin_cannot_create_staff_even_when_users_create_permission_is_granted(client, staff_headers):
     from app.models import User, UserPermission
     factory = client.app.state.test_session_factory
