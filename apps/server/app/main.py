@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import tempfile
-import threading
 from io import BytesIO
 import re
 import uuid
@@ -590,22 +589,7 @@ def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_
     return user
 
 
-_SQLITE_MUTATION_LOCK = threading.RLock()
-
-
-def _serialize_sqlite_mutation(function):
-    """Serialize balance/stock/auth transactions in supported single-process SQLite mode."""
-    @wraps(function)
-    def wrapper(*args, **kwargs):
-        if engine.dialect.name == "sqlite":
-            with _SQLITE_MUTATION_LOCK:
-                return function(*args, **kwargs)
-        return function(*args, **kwargs)
-    return wrapper
-
-
 @app.post("/api/auth/login")
-@_serialize_sqlite_mutation
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     _, ip = request_context(request)
     username = payload.username.strip()
@@ -628,7 +612,6 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
 
 
 @app.post("/api/auth/change-password", response_model=UserOut)
-@_serialize_sqlite_mutation
 def change_password(
     payload: ChangePasswordIn,
     request: Request,
@@ -770,7 +753,6 @@ def set_user_permissions(user_id: int, permissions: list[PermissionIn], request:
 
 
 @app.patch("/api/users/{user_id}/disable")
-@_serialize_sqlite_mutation
 def disable_user(user_id: int, request: Request, user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
     if not user.is_admin:
         raise HTTPException(403, "Only an administrator can disable user accounts")
@@ -791,7 +773,6 @@ def disable_user(user_id: int, request: Request, user: User = Depends(require_pe
 
 
 @app.post("/api/users/{user_id}/reset-password")
-@_serialize_sqlite_mutation
 def reset_user_password(user_id: int, payload: dict, request: Request, user: User = Depends(require_permission("users.manage")), db: Session = Depends(get_db)):
     if not user.is_admin:
         raise HTTPException(403, "Only an administrator can reset another user's password")
@@ -960,7 +941,6 @@ def add_diagnosis(visit_id: int, payload: DiagnosisIn, request: Request, user: U
 
 
 @app.post("/api/visits/{visit_id}/prescriptions")
-@_serialize_sqlite_mutation
 def add_prescription(visit_id: int, payload: PrescriptionIn, request: Request, user: User = Depends(require_permission("prescriptions.create")), db: Session = Depends(get_db)):
     ensure_visit_scope(db, user, visit_id)
     inventory_item = None
@@ -1219,7 +1199,6 @@ def list_invoices(owner_id: int | None = None, user: User = Depends(require_perm
 
 
 @app.post("/api/finance/invoices")
-@_serialize_sqlite_mutation
 def create_invoice(payload: InvoiceCreate, request: Request, user: User = Depends(require_permission("finance.create")), db: Session = Depends(get_db)):
     fingerprint_payload = payload.model_dump(mode="json", exclude={"idempotency_key"})
     request_fingerprint = hashlib.sha256(
@@ -1605,7 +1584,6 @@ def log_invoice_print(invoice_id: int, request: Request, user: User = Depends(re
 
 
 @app.post("/api/finance/invoices/{invoice_id}/payments")
-@_serialize_sqlite_mutation
 def add_payment(invoice_id: int, payload: PaymentIn, request: Request, user: User = Depends(require_permission("finance.create")), db: Session = Depends(get_db)):
     invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
     if not invoice:
@@ -1633,7 +1611,6 @@ def add_payment(invoice_id: int, payload: PaymentIn, request: Request, user: Use
 
 
 @app.post("/api/finance/invoices/{invoice_id}/refunds")
-@_serialize_sqlite_mutation
 def refund_payment(invoice_id: int, payload: RefundIn, request: Request, user: User = Depends(require_permission("finance.manage")), db: Session = Depends(get_db)):
     invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
     if not invoice:
@@ -1693,7 +1670,6 @@ def list_expenses(
 
 
 @app.post("/api/finance/expenses")
-@_serialize_sqlite_mutation
 def create_expense(
     payload: ExpenseCreate,
     request: Request,
@@ -1826,7 +1802,6 @@ def cashbook(
 
 
 @app.post("/api/finance/cashbook/opening-balance")
-@_serialize_sqlite_mutation
 def set_opening_balance(
     payload: OpeningBalanceCreate,
     request: Request,
@@ -2234,7 +2209,6 @@ def deactivate_inventory_unit_conversion(
 
 
 @app.post("/api/inventory/receipts")
-@_serialize_sqlite_mutation
 def create_inventory_receipt(
     payload: InventoryReceiptCreate,
     request: Request,
@@ -2436,7 +2410,6 @@ def create_inventory_receipt(
 
 
 @app.post("/api/inventory/receipts/{receipt_id}/pay")
-@_serialize_sqlite_mutation
 def pay_inventory_receipt(
     receipt_id: int,
     payload: InventoryReceiptPay,
@@ -2595,7 +2568,6 @@ def list_stock_movements(
 
 
 @app.post("/api/inventory/batches/{batch_id}/adjustments")
-@_serialize_sqlite_mutation
 def adjust_inventory_batch(
     batch_id: int,
     payload: InventoryAdjustmentCreate,
@@ -2650,7 +2622,6 @@ def adjust_inventory_batch(
 
 
 @app.post("/api/inventory/batches/{batch_id}/stocktake")
-@_serialize_sqlite_mutation
 def stocktake_inventory_batch(
     batch_id: int,
     payload: InventoryStocktake,
@@ -2816,7 +2787,6 @@ def list_supplier_returns(
 
 
 @app.post("/api/inventory/supplier-returns")
-@_serialize_sqlite_mutation
 def create_supplier_return(
     payload: SupplierReturnCreate,
     request: Request,
@@ -2985,7 +2955,6 @@ def create_supplier_return(
 
 
 @app.post("/api/inventory/supplier-returns/{return_id}/settlements")
-@_serialize_sqlite_mutation
 def settle_supplier_credit_note(
     return_id: int,
     payload: SupplierCreditSettlementCreate,
