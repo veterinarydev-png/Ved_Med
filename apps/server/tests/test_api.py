@@ -44,6 +44,45 @@ def test_owner_pet_visit_clinical_flow(client, staff_headers):
     assert detail.json()["pet"]["name"] == "Max"
 
 
+def test_visit_deletion_preserves_financial_and_anesthesia_records(client, admin_headers):
+    owner = client.post(
+        "/api/owners", headers=admin_headers,
+        json={"full_name": "Deletion Guard Owner", "phone": "+201011100001"},
+    ).json()
+    pet = client.post(
+        f"/api/owners/{owner['id']}/pets", headers=admin_headers,
+        json={"name": "Deletion Guard Patient", "species": "Dog"},
+    ).json()
+
+    invoiced_visit = client.post(
+        f"/api/pets/{pet['id']}/visits", headers=admin_headers,
+        json={"chief_complaint": "Invoice retention test"},
+    ).json()
+    invoice = client.post(
+        "/api/finance/invoices", headers=admin_headers,
+        json={"visit_id": invoiced_visit["id"], "items": [{"description": "Consultation", "quantity": "1", "unit_price": "100"}]},
+    )
+    assert invoice.status_code == 200, invoice.text
+    rejected_invoice_delete = client.delete(f"/api/visits/{invoiced_visit['id']}", headers=admin_headers)
+    assert rejected_invoice_delete.status_code == 409
+    assert client.get(f"/api/finance/invoices/{invoice.json()['id']}", headers=admin_headers).status_code == 200
+
+    anesthetized_visit = client.post(
+        f"/api/pets/{pet['id']}/visits", headers=admin_headers,
+        json={"chief_complaint": "Anesthesia retention test"},
+    ).json()
+    anesthesia = client.post(
+        f"/api/visits/{anesthetized_visit['id']}/anesthesia", headers=admin_headers,
+        json={"asa_status": "II"},
+    )
+    assert anesthesia.status_code == 200, anesthesia.text
+    rejected_anesthesia_delete = client.delete(f"/api/visits/{anesthetized_visit['id']}", headers=admin_headers)
+    assert rejected_anesthesia_delete.status_code == 409
+    remaining = client.get(f"/api/visits/{anesthetized_visit['id']}/anesthesia", headers=admin_headers)
+    assert remaining.status_code == 200
+    assert len(remaining.json()) == 1
+
+
 def test_finance_is_denied_without_finance_permission(client, staff_headers):
     response = client.get("/api/finance/invoices", headers=staff_headers)
     assert response.status_code == 403
@@ -1130,6 +1169,25 @@ def test_legacy_vmbk01_backup_remains_readable(tmp_path):
 
 
 
+def test_remote_postgres_backup_requires_verified_tls_and_trusted_ca(tmp_path):
+    from urllib.parse import quote
+    from app.backup_tool import pg_connection_string, pg_env
+
+    remote_url = "postgresql+psycopg://vetmed:secret@db.example.test:5432/vetmed"
+    with pytest.raises(RuntimeError, match="sslmode=verify-full"):
+        pg_env(remote_url)
+
+    ca_file = tmp_path / "clinic-root-ca.pem"
+    ca_file.write_text("test CA material", encoding="ascii")
+    configured = remote_url + f"?sslmode=verify-full&sslrootcert={quote(str(ca_file))}"
+    _args, env = pg_env(configured)
+    assert env["PGSSLMODE"] == "verify-full"
+    assert env["PGSSLROOTCERT"] == str(ca_file.resolve())
+    dsn = pg_connection_string(configured)
+    assert "sslmode=verify-full" in dsn
+    assert f"sslrootcert={ca_file.resolve()}" in dsn
+
+
 def test_postgres_backup_uses_driver_free_libpq_connection_string():
     from app.backup_tool import pg_connection_string
     value = pg_connection_string("postgresql+psycopg://vetmed:secret@127.0.0.1:5432/vetmed")
@@ -1312,6 +1370,7 @@ def test_audit_view_does_not_bypass_clinical_or_finance_view_permissions(client,
         {"permission_key": "diagnoses.view", "allowed": False},
         {"permission_key": "medical_history.view", "allowed": False},
         {"permission_key": "finance.view", "allowed": False},
+        {"permission_key": "pets.view", "allowed": False},
     ]
     assert client.put(f"/api/users/{staff_id}/permissions", headers=admin_headers, json=permissions).status_code == 200
 
@@ -1322,12 +1381,21 @@ def test_audit_view_does_not_bypass_clinical_or_finance_view_permissions(client,
     assert "SECRET_DIAGNOSIS_NAME" not in payload
     assert "SECRET_ALLERGY" not in payload
     assert not any(row["entity_type"] in {"visit", "diagnosis", "invoice"} for row in response.json())
+    assert all(row["event_hash"] is None and row["previous_hash"] is None for row in response.json())
 
-    # Granting a source-module view permission makes only that module's audit rows visible.
+    # A module permission is not enough without the parent-patient permission.
     assert client.put(
         f"/api/users/{staff_id}/permissions", headers=admin_headers,
         json=[{"permission_key": "diagnoses.view", "allowed": True}],
     ).status_code == 200
+    blocked_by_patient_scope = client.get("/api/audit/events?limit=500", headers=staff_headers)
+    assert not any(row["entity_type"] == "diagnosis" for row in blocked_by_patient_scope.json())
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "pets.view", "allowed": True}],
+    ).status_code == 200
+
+    # Granting both patient and source-module permissions exposes only that source module.
     granted = client.get("/api/audit/events?limit=500", headers=staff_headers)
     assert granted.status_code == 200
     assert any(row["entity_type"] == "diagnosis" for row in granted.json())
