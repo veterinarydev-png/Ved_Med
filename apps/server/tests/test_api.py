@@ -209,6 +209,13 @@ def test_new_staff_must_change_temporary_password_before_clinic_access(client, a
     assert login.status_code == 200, login.text
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
+    peer_login = client.post(
+        "/api/auth/login",
+        json={"username": "firstday", "password": "TempStaffPass!2026", "device_id": "PEER-PC"},
+    )
+    assert peer_login.status_code == 200, peer_login.text
+    peer_headers = {"Authorization": f"Bearer {peer_login.json()['access_token']}"}
+
     me = client.get("/api/auth/me", headers=headers)
     assert me.status_code == 200
     assert me.json()["must_change_password"] is True
@@ -233,6 +240,7 @@ def test_new_staff_must_change_temporary_password_before_clinic_access(client, a
     assert changed.status_code == 200, changed.text
     assert changed.json()["must_change_password"] is False
     assert client.get("/api/owners", headers=headers).status_code == 200
+    assert client.get("/api/auth/me", headers=peer_headers).status_code == 401
     assert client.post(
         "/api/auth/login",
         json={"username": "firstday", "password": "TempStaffPass!2026", "device_id": "OLD-PASSWORD"},
@@ -291,12 +299,19 @@ def test_only_primary_admin_can_create_admins_or_manage_admin_accounts(client, a
 
 def test_password_reset_forces_the_employee_to_change_password(client, admin_headers):
     staff = next(row for row in client.get("/api/users", headers=admin_headers).json() if row["username"] == "staff")
+    pre_reset_login = client.post(
+        "/api/auth/login",
+        json={"username": "staff", "password": "StaffPass!2026", "device_id": "PRE-RESET-PC"},
+    )
+    assert pre_reset_login.status_code == 200, pre_reset_login.text
+    pre_reset_headers = {"Authorization": f"Bearer {pre_reset_login.json()['access_token']}"}
     reset = client.post(
         f"/api/users/{staff['id']}/reset-password",
         headers=admin_headers,
         json={"new_password": "TempResetPass!2026"},
     )
     assert reset.status_code == 200, reset.text
+    assert client.get("/api/auth/me", headers=pre_reset_headers).status_code == 401
 
     login = client.post(
         "/api/auth/login",

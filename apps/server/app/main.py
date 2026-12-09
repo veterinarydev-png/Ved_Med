@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text
+from sqlalchemy import and_, case, func, inspect, or_, select, text as sql_text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from .database import SessionLocal
@@ -573,7 +573,15 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         db.commit()
         raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
     user = db.scalar(select(User).where(func.lower(User.username) == username.lower()))
-    ok = bool(user and user.is_active and verify_password(user.password_hash, payload.password))
+    ok = False
+    if user and user.is_active and verify_password(user.password_hash, payload.password):
+        # Lock the account through session creation, but only if the verified hash is still current.
+        matched = db.execute(
+            update(User.__table__)
+            .where(User.id == user.id, User.password_hash == user.password_hash, User.is_active.is_(True))
+            .values(password_hash=User.password_hash)
+        )
+        ok = matched.rowcount == 1
     record_login_attempt(db, username, ip, ok)
     if not ok:
         if user:
@@ -602,6 +610,8 @@ def change_password(
     current_session = request.state.session
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
+    # Autoflush is disabled. Lock the account before taking the set of sessions to revoke.
+    db.flush()
     db.query(AuthSession).filter(
         AuthSession.user_id == user.id,
         AuthSession.id != current_session.id,
@@ -723,6 +733,7 @@ def disable_user(user_id: int, request: Request, user: User = Depends(require_pe
     if target.is_admin and not user.is_primary_admin:
         raise HTTPException(403, "Only the primary administrator can disable another administrator")
     target.is_active = False
+    db.flush()
     db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
     log_event(db, request, user, "USER_DISABLED", "user", user_id, old_value=True, new_value=False)
     db.commit()
@@ -745,6 +756,7 @@ def reset_user_password(user_id: int, payload: dict, request: Request, user: Use
         raise HTTPException(403, "Only the primary administrator can reset another administrator's password")
     target.password_hash = hash_password(password)
     target.must_change_password = True
+    db.flush()
     db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
     log_event(
         db, request, user, "PASSWORD_RESET", "user", user_id,
