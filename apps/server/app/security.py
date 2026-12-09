@@ -15,6 +15,18 @@ from .config import SESSION_TTL_HOURS
 from .database import get_db
 from .models import AuthSession, LoginAttempt, User, UserPermission
 
+
+def normalize_username(value: str) -> str:
+    """Use one case-insensitive key for login throttling and account lookup."""
+    return value.strip().casefold()
+
+
+def _utc_datetime(value: datetime) -> datetime:
+    """Normalize DB timestamps without discarding an existing UTC offset."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
 _password_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 _bearer = HTTPBearer(auto_error=False)
 
@@ -62,7 +74,7 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     session = db.scalar(select(AuthSession).where(AuthSession.token_hash == token_digest(credentials.credentials)))
     now = datetime.now(timezone.utc)
-    if not session or session.revoked_at is not None or session.expires_at.replace(tzinfo=timezone.utc) <= now:
+    if not session or session.revoked_at is not None or _utc_datetime(session.expires_at) <= now:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or revoked")
     user = db.get(User, session.user_id)
     if not user or not user.is_active:
@@ -99,7 +111,7 @@ def require_permission(permission_key: str):
 
 
 def record_login_attempt(db: Session, username: str, ip: str, succeeded: bool) -> None:
-    db.add(LoginAttempt(username=username[:80], ip_address=ip[:64], succeeded=succeeded))
+    db.add(LoginAttempt(username=normalize_username(username)[:80], ip_address=ip[:64], succeeded=succeeded))
 
 
 def login_throttled(db: Session, username: str, ip: str) -> bool:
@@ -109,7 +121,7 @@ def login_throttled(db: Session, username: str, ip: str) -> bool:
         LoginAttempt.attempted_at >= since,
     )
     by_user_and_ip = db.scalar(select(__import__("sqlalchemy").func.count()).select_from(LoginAttempt).where(
-        LoginAttempt.username == username, LoginAttempt.ip_address == ip, *conditions,
+        LoginAttempt.username == normalize_username(username)[:80], LoginAttempt.ip_address == ip[:64], *conditions,
     )) or 0
     by_ip = db.scalar(select(__import__("sqlalchemy").func.count()).select_from(LoginAttempt).where(
         LoginAttempt.ip_address == ip, *conditions,
