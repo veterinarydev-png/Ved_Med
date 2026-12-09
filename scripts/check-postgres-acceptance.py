@@ -9,13 +9,15 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import create_engine, delete, text, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 SERVER_SOURCE = Path(__file__).resolve().parents[1] / "apps" / "server"
 sys.path.insert(0, str(SERVER_SOURCE))
 
 from app.models import (
+    AnesthesiaObservation,
+    AnesthesiaRecord,
     AuditEvent,
     CashbookEntry,
     InventoryBatch,
@@ -35,7 +37,7 @@ from app.models import (
     Visit,
 )
 
-EXPECTED_REVISION = "0013_primary_admin_policy"
+EXPECTED_REVISION = "0014_restrict_anesthesia_visit"
 
 
 def require(condition: bool, message: str) -> None:
@@ -160,6 +162,25 @@ def main() -> None:
             )
             session.add(visit)
             session.flush()
+
+            anesthesia = AnesthesiaRecord(visit_id=visit.id, created_by=user.id)
+            session.add(anesthesia)
+            session.flush()
+            observation = AnesthesiaObservation(
+                anesthesia_record_id=anesthesia.id, recorded_by=user.id, spo2_percent=97,
+            )
+            session.add(observation)
+            session.flush()
+            try:
+                with session.begin_nested():
+                    session.execute(delete(Visit).where(Visit.id == visit.id))
+            except IntegrityError as exc:
+                require(
+                    exc.orig.diag.constraint_name == "anesthesia_records_visit_id_fkey",
+                    "Visit deletion failed for a reason other than its anesthesia record.",
+                )
+            else:
+                raise RuntimeError("Visit deletion was accepted despite linked anesthesia.")
 
             vaccination = Vaccination(
                 visit_id=visit.id,
@@ -358,7 +379,8 @@ def main() -> None:
             require(conversion_rejected == 4, f"Expected 4 rejected package-unit definition mutations, received {conversion_rejected}.")
             session.rollback()
 
-        print("PostgreSQL 17 migration: PASS (Alembic head 0013_primary_admin_policy)")
+        print(f"PostgreSQL 17 migration: PASS (Alembic head {EXPECTED_REVISION})")
+        print("PostgreSQL visit deletion guard: PASS (visit with anesthesia preserved)")
         print("PostgreSQL append-only guards: PASS (16 UPDATE/DELETE attempts rejected across 7 protected ledger tables)")
         print("PostgreSQL package-unit immutability: PASS (3 definition mutations rejected)")
         print("PostgreSQL acceptance: PASS")

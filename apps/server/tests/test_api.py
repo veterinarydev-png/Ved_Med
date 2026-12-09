@@ -884,6 +884,38 @@ def test_anesthesia_records_and_monitoring_observations_are_scoped_and_audited(c
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 
+def test_visit_delete_preserves_anesthesia_without_a_procedure(client, admin_headers, staff_headers):
+    owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Clinical Owner", "phone": "+201011122233"}).json()
+    pet = client.post(f"/api/owners/{owner['id']}/pets", headers=admin_headers, json={"name": "Clinical Patient", "species": "Dog"}).json()
+    visit = client.post(f"/api/pets/{pet['id']}/visits", headers=admin_headers, json={"chief_complaint": "Monitoring"}).json()
+    visit_url = f"/api/visits/{visit['id']}"
+    created = client.post(
+        f"{visit_url}/anesthesia", headers=admin_headers,
+        json={"asa_status": "II", "initial_observation": {"spo2_percent": 97}},
+    )
+    assert created.status_code == 200, created.text
+    anesthesia_url = f"/api/anesthesia/{created.json()['id']}"
+
+    staff_id = next(row["id"] for row in client.get("/api/users", headers=admin_headers).json() if row["username"] == "staff")
+    assert client.put(
+        f"/api/users/{staff_id}/permissions", headers=admin_headers,
+        json=[{"permission_key": "visits.delete", "allowed": True}],
+    ).status_code == 200
+    assert client.delete(anesthesia_url, headers=staff_headers).status_code == 403
+    assert client.delete(visit_url, headers=staff_headers).status_code == 409
+    saved, = client.get(f"{visit_url}/anesthesia", headers=admin_headers).json()
+    assert saved["id"] == created.json()["id"]
+    observation, = saved["observations"]
+    assert observation["id"] == created.json()["observations"][0]["id"]
+    assert observation["spo2_percent"] == 97
+    events = client.get("/api/audit/events?limit=100", headers=admin_headers).json()
+    assert not any(e["action"] == "DELETE" and e["entity_type"] == "visit" for e in events)
+
+    assert client.delete(anesthesia_url, headers=admin_headers).status_code == 200
+    assert client.delete(visit_url, headers=staff_headers).status_code == 200
+    assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
 def test_anesthesia_cannot_link_procedure_from_another_visit(client, admin_headers):
     owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Scope Owner", "phone": "+201022244466"}).json()
     pet = client.post(f"/api/owners/{owner['id']}/pets", headers=admin_headers, json={"name": "Scope Pet", "species": "Cat"}).json()

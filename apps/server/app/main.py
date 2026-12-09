@@ -29,7 +29,7 @@ from .config import (
     APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
     DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
 )
-from .database import Base, engine, get_db
+from .database import Base, SQLITE_VISIT_ANESTHESIA_GUARD, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
@@ -127,6 +127,8 @@ async def lifespan(application: FastAPI):
             db.commit()
         with engine.begin() as connection:
             if engine.dialect.name == "sqlite":
+                # Legacy local databases retain their original foreign key, and SQLite may not enforce it.
+                connection.exec_driver_sql(SQLITE_VISIT_ANESTHESIA_GUARD)
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
@@ -3376,16 +3378,31 @@ def update_visit(visit_id: int, payload: VisitCreate, request: Request, user: Us
 @app.delete("/api/visits/{visit_id}")
 def delete_visit(visit_id: int, request: Request, user: User = Depends(require_permission("visits.delete")), db: Session = Depends(get_db)):
     row = ensure_visit_scope(db, user, visit_id)
+    # Take the parent lock before the audit lock, matching the order used by child inserts.
+    if db.get_bind().dialect.name == "postgresql":
+        if db.scalar(select(Visit.id).where(Visit.id == row.id).with_for_update()) is None:
+            raise HTTPException(404, "Visit not found")
+    conflict_detail = "Delete linked clinical records before deleting this visit. The visit has been preserved."
     linked = sum([
         db.scalar(select(func.count()).select_from(VitalSign).where(VitalSign.visit_id == row.id)) or 0,
         db.scalar(select(func.count()).select_from(Diagnosis).where(Diagnosis.visit_id == row.id)) or 0,
         db.scalar(select(func.count()).select_from(Prescription).where(Prescription.visit_id == row.id)) or 0,
         db.scalar(select(func.count()).select_from(DiagnosticTest).where(DiagnosticTest.visit_id == row.id)) or 0,
         db.scalar(select(func.count()).select_from(ProcedureRecord).where(ProcedureRecord.visit_id == row.id)) or 0,
+        db.scalar(select(func.count()).select_from(AnesthesiaRecord).where(AnesthesiaRecord.visit_id == row.id)) or 0,
     ])
     if linked:
-        raise HTTPException(409, "Delete linked clinical records before deleting this visit. The visit has been preserved.")
-    _delete_record(db, request, user, row, "visit")
+        raise HTTPException(409, conflict_detail)
+    try:
+        _delete_record(db, request, user, row, "visit")
+    except IntegrityError as exc:
+        db.rollback()
+        # An anesthesia record can be added after the API check.
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint == "anesthesia_records_visit_id_fkey" or str(exc.orig) == "visit_has_anesthesia_records":
+            request.state.audit_event_written = False
+            raise HTTPException(409, conflict_detail) from exc
+        raise
     return {"ok": True}
 
 

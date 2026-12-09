@@ -5,6 +5,15 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import DATABASE_URL
 
+SQLITE_VISIT_ANESTHESIA_GUARD = """
+CREATE TRIGGER IF NOT EXISTS visit_anesthesia_no_delete
+BEFORE DELETE ON visits
+WHEN EXISTS (SELECT 1 FROM anesthesia_records WHERE visit_id = OLD.id)
+BEGIN
+    SELECT RAISE(ABORT, 'visit_has_anesthesia_records');
+END
+"""
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(
     DATABASE_URL,

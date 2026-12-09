@@ -93,7 +93,7 @@ def test_0013_migration_adds_policy_to_existing_0012_database_and_preserves_user
                     },
                 )
 
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0013_primary_admin_policy")
 
         with engine.connect() as connection:
             version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
