@@ -207,7 +207,7 @@ export const api = {
     const token = getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(
-      `${apiBase}/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`,
+      apiUrl(`/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`),
       { headers, signal },
     );
     if (response.status === 401) clearToken();
