@@ -576,6 +576,43 @@ def test_clinical_edit_and_delete_are_permission_gated_and_audited(client, admin
     assert client.get(f"/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 
+def test_visit_with_invoice_cannot_be_deleted(client, admin_headers, staff_headers):
+    owner = client.post("/api/owners", headers=admin_headers, json={"full_name": "Billing Owner", "phone": "+201077777777"})
+    assert owner.status_code == 200, owner.text
+    pet = client.post(f"/api/owners/{owner.json()['id']}/pets", headers=admin_headers, json={"name": "Billing Pet", "species": "Dog"})
+    assert pet.status_code == 200, pet.text
+    pet_id = pet.json()["id"]
+    visit = client.post(f"/api/pets/{pet_id}/visits", headers=admin_headers, json={"chief_complaint": "Checkup"})
+    assert visit.status_code == 200, visit.text
+    visit_id = visit.json()["id"]
+    invoice = client.post("/api/finance/invoices", headers=admin_headers, json={
+        "visit_id": visit_id,
+        "items": [{"description": "Checkup", "quantity": "1", "unit_price": "50"}],
+    })
+    assert invoice.status_code == 200, invoice.text
+    invoice_id = invoice.json()["id"]
+
+    assert client.delete(f"/api/visits/{visit_id}", headers=staff_headers).status_code == 403
+    blocked = client.delete(f"/api/visits/{visit_id}", headers=admin_headers)
+    assert blocked.status_code == 409, blocked.text
+    assert "has an invoice" in blocked.json()["detail"]
+
+    listed = client.get("/api/finance/invoices", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    assert invoice_id in {row["id"] for row in listed.json()}
+    detail = client.get(f"/api/finance/invoices/{invoice_id}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["visit_id"] == visit_id
+    assert Decimal(detail.json()["total"]) == Decimal("50.00")
+
+    events = client.get("/api/audit/events?limit=100", headers=admin_headers)
+    assert events.status_code == 200, events.text
+    assert not any(
+        row["action"] == "DELETE" and row["entity_type"] == "visit" and row["entity_id"] == str(visit_id)
+        for row in events.json()
+    )
+
+
 def test_pet_timeline_respects_each_event_module_permission(client, admin_headers, staff_headers):
     owner = client.post(
         "/api/owners", headers=admin_headers,

@@ -3385,7 +3385,19 @@ def delete_visit(visit_id: int, request: Request, user: User = Depends(require_p
     ])
     if linked:
         raise HTTPException(409, "Delete linked clinical records before deleting this visit. The visit has been preserved.")
-    _delete_record(db, request, user, row, "visit")
+    invoice_exists = select(select(Invoice.id).where(Invoice.visit_id == visit_id).exists())
+    invoice_conflict = "This visit has an invoice and cannot be deleted."
+    if db.scalar(invoice_exists):
+        raise HTTPException(409, invoice_conflict)
+    try:
+        _delete_record(db, request, user, row, "visit")
+    except IntegrityError as exc:
+        # The foreign key still protects invoices committed after the precheck.
+        db.rollback()
+        if db.scalar(invoice_exists):
+            request.state.audit_event_written = False
+            raise HTTPException(409, invoice_conflict) from exc
+        raise
     return {"ok": True}
 
 
