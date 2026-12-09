@@ -51,6 +51,10 @@ export default function App() {
   const auditLastId = useRef(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditVerification, setAuditVerification] = useState<{valid:boolean;first_invalid_event_id:number|null}|null>(null);
+  const auditRequestId = useRef(0);
+  const accountGeneration = useRef(0);
+  const currentUserId = useRef<number | null>(null);
+  const clinicalRequestId = useRef(0);
   const [showOwnerForm, setShowOwnerForm] = useState(false);
   const [showOwnerEdit, setShowOwnerEdit] = useState(false);
   const [showPetForm, setShowPetForm] = useState(false);
@@ -63,6 +67,29 @@ export default function App() {
   const [ownerPhotoRefresh, setOwnerPhotoRefresh] = useState(0);
   const [petPhotoRefresh, setPetPhotoRefresh] = useState(0);
   const [selectedPetPhotoAvailable, setSelectedPetPhotoAvailable] = useState(false);
+
+  function setActiveUser(nextUser: User | null) {
+    accountGeneration.current += 1;
+    currentUserId.current = nextUser?.id ?? null;
+    auditRequestId.current += 1;
+    clinicalRequestId.current += 1;
+    setUser(nextUser);
+    setPermissions([]);
+    setPermissionsReady(false);
+    setOwners([]);
+    setOwnerPets([]);
+    setVisits([]);
+    setMedicalReport(null);
+    setSelectedOwner(null);
+    setSelectedPet(null);
+    setAuditRows([]);
+    setAuditLoaded(false);
+    setAuditLiveConnected(false);
+    setAuditVerification(null);
+    setAttachmentPreview(null);
+    setAttachmentPreviewLoading(null);
+    auditLastId.current = 0;
+  }
 
   useEffect(() => { api.publicClinic().then(value => setClinicProfile(current => ({...current, ...value}))).catch(() => undefined); }, []);
   useEffect(() => { if (!user) return; api.clinic().then(setClinicProfile).catch(() => undefined); }, [user?.id]);
@@ -107,7 +134,7 @@ export default function App() {
 
   useEffect(() => {
     if (!getToken()) { setLoading(false); return; }
-    api.me().then(setUser).catch(() => { clearToken(); setUser(null); }).finally(() => setLoading(false));
+    api.me().then(setActiveUser).catch(() => { clearToken(); setActiveUser(null); }).finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -193,7 +220,10 @@ export default function App() {
           () => { if (active) setAuditLiveConnected(true); },
         );
       } catch {
-        if (active && !controller.signal.aborted) setAuditLiveConnected(false);
+        if (active && !controller.signal.aborted) {
+          setAuditLiveConnected(false);
+          if (!getToken()) setActiveUser(null);
+        }
       }
       if (active && !controller.signal.aborted) {
         retryTimer = window.setTimeout(() => { void connect(); }, 1500);
@@ -215,9 +245,13 @@ export default function App() {
   function navigate(target: Section) { setSection(target); setMobileNavOpen(false); }
 
   async function loadAudit() {
+    const requestId = ++auditRequestId.current;
+    const generation = accountGeneration.current;
+    const userId = currentUserId.current;
     setAuditLoading(true); setAuditLoaded(false); setError(''); setAuditVerification(null);
     try {
       const rows = await api.audit();
+      if (requestId !== auditRequestId.current || generation !== accountGeneration.current || userId !== currentUserId.current) return;
       auditLastId.current = Math.max(
         auditLastId.current,
         ...rows.map(row => Number(row.id) || 0),
@@ -231,8 +265,12 @@ export default function App() {
       });
       setAuditLoaded(true);
     }
-    catch (e) { setError((e as Error).message); }
-    finally { setAuditLoading(false); }
+    catch (e) {
+      if (requestId === auditRequestId.current && generation === accountGeneration.current && userId === currentUserId.current) setError((e as Error).message);
+    }
+    finally {
+      if (requestId === auditRequestId.current && generation === accountGeneration.current && userId === currentUserId.current) setAuditLoading(false);
+    }
   }
 
   async function verifyAudit() {
@@ -250,7 +288,7 @@ export default function App() {
     try {
       await api.bootstrap({ token: String(data.get('token')), username, full_name: String(data.get('full_name')), password });
       const result = await api.login(username, password);
-      setToken(result.access_token); setUser(result.user); setShowBootstrap(false);
+      setToken(result.access_token); setActiveUser(result.user); setShowBootstrap(false);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -260,7 +298,7 @@ export default function App() {
     const data = new FormData(event.currentTarget);
     try {
       const result = await api.login(String(data.get('username')), String(data.get('password')));
-      setToken(result.access_token); setUser(result.user);
+      setToken(result.access_token); setActiveUser(result.user);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -294,26 +332,41 @@ export default function App() {
   }
 
   async function openOwner(owner: Owner) {
-    setError(''); setSelectedOwner(owner); setSelectedPet(null); setVisits([]); setMedicalReport(null);
+    const generation = accountGeneration.current;
+    const userId = currentUserId.current;
+    const requestId = ++clinicalRequestId.current;
+    setError(''); setSelectedOwner(owner); setSelectedPet(null); setVisits([]); setMedicalReport(null); setOwnerPets([]);
     try {
       const result = await api.owner(owner.id);
+      if (generation !== accountGeneration.current || userId !== currentUserId.current || requestId !== clinicalRequestId.current) return;
       setOwnerPets(result.pets || []);
       navigate('cases');
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      if (generation === accountGeneration.current && userId === currentUserId.current && requestId === clinicalRequestId.current) setError((e as Error).message);
+    }
   }
 
   async function openPet(pet: Pet) {
-    setError(''); setSelectedPet(pet); setMedicalReport(null); setReportLoading(true);
+    const generation = accountGeneration.current;
+    const userId = currentUserId.current;
+    const requestId = ++clinicalRequestId.current;
+    setError(''); setSelectedPet(pet); setMedicalReport(null); setVisits([]); setReportLoading(true);
     try {
       if (user?.is_admin || permissions.includes('reports.view')) {
         const report = await api.petMedicalReport(pet.id);
+        if (generation !== accountGeneration.current || userId !== currentUserId.current || requestId !== clinicalRequestId.current) return;
         setMedicalReport(report);
         setVisits(report.visits || []);
       } else {
-        setVisits(await api.visits(pet.id));
+        const records = await api.visits(pet.id);
+        if (generation !== accountGeneration.current || userId !== currentUserId.current || requestId !== clinicalRequestId.current) return;
+        setVisits(records);
       }
-    } catch (e) { setError((e as Error).message); }
-    finally { setReportLoading(false); }
+    } catch (e) {
+      if (generation === accountGeneration.current && userId === currentUserId.current && requestId === clinicalRequestId.current) setError((e as Error).message);
+    } finally {
+      if (generation === accountGeneration.current && userId === currentUserId.current && requestId === clinicalRequestId.current) setReportLoading(false);
+    }
   }
 
   async function uploadOwnerPhoto(file: File) {
@@ -529,7 +582,7 @@ export default function App() {
 
   async function logout() {
     try { await api.logout(); } catch { /* the local token is cleared regardless */ }
-    clearToken(); setUser(null); setShowPasswordChange(false); setError(''); setSelectedOwner(null); setSelectedPet(null);
+    clearToken(); setActiveUser(null); setShowPasswordChange(false); setError('');
   }
 
   if (loading) return <div className="loading-screen">جاري تحميل Vet med…</div>;
