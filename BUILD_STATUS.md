@@ -12,7 +12,9 @@
 - GitLab is no longer part of the project CI plan; the obsolete `.gitlab-ci.yml` file is removed.
 - The primary repository intentionally contains no GitHub Actions workflows. Do not trigger Actions here.
 - The designated test copy is `mahmoudfarhatwork-hub/Ved_Med`. GitHub Actions should run there against an exact copied source SHA. Only commits with reviewed, passing evidence should be transferred back to the primary repository.
-- Until the secondary workflow is configured and its run is inspected, there is no passing CI result for the current source head. Local code inspection is not a substitute for a test run.
+- The secondary test workflow is configured in draft PR #8. Run [#48395241012](https://github.com/mahmoudfarhatwork-hub/Ved_Med/actions/runs/48395241012) on source mirror head `67d16a49df6b79425b0ab871e68f8abf821c26dd` failed before job steps started: all five Linux jobs report `runner_id = 0`, no steps and no downloadable logs; the Windows installer job was skipped.
+- Earlier run [#47516063559](https://github.com/mahmoudfarhatwork-hub/Ved_Med/actions/runs/47516063559) on 5 December 2026 shows the same no-runner/empty-steps pattern. This is an Actions runner/account execution blocker; it is not evidence that the tests passed or that the source code caused the failures.
+- No automated test case has executed on the current source head yet. Local code inspection is not a substitute for a test run.
 
 ## Current source/release state
 
