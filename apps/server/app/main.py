@@ -53,7 +53,7 @@ from .schemas import (
 from .schema_guard import assert_database_schema_current
 from .security import (
     get_current_user, hash_password, issue_session, login_throttled,
-    record_login_attempt, require_permission, token_digest, verify_password,
+    record_login_attempt, require_permission, token_digest, verify_password, _utc_datetime,
 )
 from .models import utcnow
 
@@ -583,7 +583,7 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         record_login_attempt(db, username, ip, False)
         db.commit()
         raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
-    user = db.scalar(select(User).where(func.lower(User.username) == username.lower()))
+    user = db.scalar(select(User).where(func.lower(User.username) == username.lower()).with_for_update().execution_options(populate_existing=True))
     ok = bool(user and user.is_active and verify_password(user.password_hash, payload.password))
     record_login_attempt(db, username, ip, ok)
     if not ok:
@@ -604,6 +604,15 @@ def change_password(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Serialize password rotation against new logins. On PostgreSQL the row lock
+    # prevents a login that verified the old hash from committing a fresh session
+    # after this transaction revokes every previous session.
+    user = db.scalar(
+        select(User).where(User.id == user.id).with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if not user or not user.is_active:
+        raise HTTPException(401, "Account is no longer active")
     if not verify_password(user.password_hash, payload.current_password):
         raise HTTPException(400, "Current password is incorrect")
     if payload.current_password == payload.new_password:
@@ -3719,6 +3728,16 @@ def delete_visit(visit_id: int, request: Request, user: User = Depends(require_p
     ])
     if linked:
         raise HTTPException(409, "Delete linked clinical records before deleting this visit. The visit has been preserved.")
+    invoice_count = db.scalar(
+        select(func.count()).select_from(Invoice).where(Invoice.visit_id == row.id)
+    ) or 0
+    if invoice_count:
+        raise HTTPException(409, "This visit has linked financial invoices and cannot be deleted. Archive the patient record instead.")
+    anesthesia_count = db.scalar(
+        select(func.count()).select_from(AnesthesiaRecord).where(AnesthesiaRecord.visit_id == row.id)
+    ) or 0
+    if anesthesia_count:
+        raise HTTPException(409, "This visit has anesthesia records. Delete them only through the anesthesia workflow with its required permission; the visit has been preserved.")
     _delete_record(db, request, user, row, "visit")
     return {"ok": True}
 
@@ -4081,6 +4100,17 @@ def _audit_event_visible_to(row: AuditEvent, permissions: set[str]) -> bool:
     needed = entity_permission.get(row.entity_type)
     if needed is None or needed not in permissions:
         return False
+    # Clinical module permissions never bypass the parent patient-access gate
+    # used by the corresponding APIs (ensure_parent_pet_view/ensure_visit_scope).
+    patient_scoped_entities = {
+        "pet", "visit", "vital_sign", "diagnosis", "prescription", "vaccination",
+        "followup", "diagnostic_test", "procedure", "anesthesia_record",
+        "anesthesia_observation", "hospitalization", "attachment", "pet_medical_record",
+    }
+    if row.entity_type in patient_scoped_entities and "pets.view" not in permissions:
+        return False
+    if row.entity_type == "visit" and row.action == "VIEW_ANESTHESIA" and "anesthesia.view" not in permissions:
+        return False
     if row.entity_type == "pet" and (row.field_name == "medical_history" or row.action == "VIEW_HISTORY"):
         return "medical_history.view" in permissions
     if row.entity_type in {"pet", "owner"} and row.action in {
@@ -4145,8 +4175,8 @@ def audit_events(
             "entity_id": row.entity_id, "field_name": field_name,
             "old_value": old_value, "new_value": new_value,
             "device_id": row.device_id, "ip_address": row.ip_address,
-            "occurred_at": row.occurred_at, "previous_hash": row.previous_hash,
-            "event_hash": row.event_hash,
+            "occurred_at": row.occurred_at, "previous_hash": row.previous_hash if user.is_admin else None,
+            "event_hash": row.event_hash if user.is_admin else None,
         })
     return result
 
@@ -4162,11 +4192,27 @@ async def audit_event_stream(
         raise HTTPException(status_code=403, detail="Administrator access required")
 
     session_factory = getattr(request.app.state, "test_session_factory", SessionLocal)
+    stream_session_id = getattr(getattr(request.state, "session", None), "id", None)
+    stream_user_id = user.id
+    if stream_session_id is None:
+        raise HTTPException(status_code=401, detail="Authenticated session is unavailable")
 
     async def generate_events():
         cursor = max(after_id, 0)
         while not await request.is_disconnected():
             with session_factory() as stream_db:
+                stream_session = stream_db.get(AuthSession, stream_session_id)
+                stream_user = stream_db.get(User, stream_user_id)
+                now = utcnow()
+                if (
+                    stream_session is None
+                    or stream_session.revoked_at is not None
+                    or _utc_datetime(stream_session.expires_at) <= _utc_datetime(now)
+                    or stream_user is None
+                    or not stream_user.is_active
+                    or not stream_user.is_admin
+                ):
+                    return
                 entries = stream_db.execute(
                     select(AuditEvent, User.username, User.full_name)
                     .outerjoin(User, AuditEvent.actor_user_id == User.id)
