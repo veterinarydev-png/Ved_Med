@@ -62,6 +62,9 @@ try { $ApiUri = [uri]$ApiBaseUrl } catch { throw "Invalid API URL: $ApiBaseUrl" 
 if (!$ApiUri.IsAbsoluteUri -or $ApiUri.Scheme -notin @('http', 'https')) {
     throw 'ApiBaseUrl must be an absolute HTTP(S) origin, for example https://vetmed.local:8765.'
 }
+if ($ApiUri.Scheme -eq 'http' -and !$ApiUri.IsLoopback) {
+    throw 'Remote clinic API endpoints must use HTTPS. Plain HTTP is permitted only for loopback development.'
+}
 if ($ApiUri.UserInfo -or $ApiUri.Query -or $ApiUri.Fragment -or $ApiUri.AbsolutePath -ne '/') {
     throw 'ApiBaseUrl must contain only scheme, hostname and optional port; paths, credentials, queries and fragments are not accepted.'
 }
