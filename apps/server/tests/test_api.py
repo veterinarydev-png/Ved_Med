@@ -423,6 +423,87 @@ def test_password_reset_forces_the_employee_to_change_password(client, admin_hea
     assert changed.json()["must_change_password"] is False
 
 
+def test_login_throttle_uses_casefolded_username(client):
+    variants = ["STAFF", "Staff", "sTaFf", "staff", "STAff", "stAFF", "StaFf", "STAFF"]
+    for username in variants:
+        response = client.post(
+            "/api/auth/login",
+            json={"username": username, "password": "DefinitelyWrong!2026", "device_id": "LOGIN-CASE-TEST"},
+        )
+        assert response.status_code == 401, response.text
+
+    locked = client.post(
+        "/api/auth/login",
+        json={"username": "staff", "password": "StaffPass!2026", "device_id": "LOGIN-CASE-TEST"},
+    )
+    assert locked.status_code == 429, locked.text
+
+
+def test_password_change_revokes_other_sessions_and_preserves_current_session(client, admin_headers):
+    second_login = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "StrongPass!2026", "device_id": "SECOND-ADMIN-SESSION"},
+    )
+    assert second_login.status_code == 200, second_login.text
+    second_headers = {"Authorization": f"Bearer {second_login.json()['access_token']}"}
+
+    changed = client.post(
+        "/api/auth/change-password",
+        headers=admin_headers,
+        json={"current_password": "StrongPass!2026", "new_password": "AdminRotatedPass!2026"},
+    )
+    assert changed.status_code == 200, changed.text
+
+    # The session used to rotate the password remains usable; every other
+    # session created with the old password is revoked.
+    assert client.get("/api/auth/me", headers=admin_headers).status_code == 200
+    assert client.get("/api/auth/me", headers=second_headers).status_code == 401
+    assert client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "StrongPass!2026", "device_id": "OLD-ADMIN-PASSWORD"},
+    ).status_code == 401
+    assert client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "AdminRotatedPass!2026", "device_id": "NEW-ADMIN-PASSWORD"},
+    ).status_code == 200
+
+
+def test_concurrent_old_password_login_cannot_survive_password_rotation(client, admin_headers):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def login_with_old_password():
+        return client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "StrongPass!2026", "device_id": "RACING-OLD-PASSWORD"},
+        )
+
+    def rotate_password():
+        return client.post(
+            "/api/auth/change-password",
+            headers=admin_headers,
+            json={"current_password": "StrongPass!2026", "new_password": "AdminRaceRotated!2026"},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        login_future = executor.submit(login_with_old_password)
+        change_future = executor.submit(rotate_password)
+        login_response = login_future.result(timeout=20)
+        change_response = change_future.result(timeout=20)
+
+    assert change_response.status_code == 200, change_response.text
+    if login_response.status_code == 200:
+        raced_headers = {"Authorization": f"Bearer {login_response.json()['access_token']}"}
+        assert client.get("/api/auth/me", headers=raced_headers).status_code == 401
+    else:
+        assert login_response.status_code == 401, login_response.text
+
+    assert client.get("/api/auth/me", headers=admin_headers).status_code == 200
+    assert client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "AdminRaceRotated!2026", "device_id": "ROTATED-PASSWORD"},
+    ).status_code == 200
+
+
 def test_database_allows_only_one_primary_administrator(client, admin_headers):
     from sqlalchemy.exc import IntegrityError
     from app.models import User
