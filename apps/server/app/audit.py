@@ -55,6 +55,14 @@ def append_audit(
     bind = db.get_bind()
     if bind.dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(812734891)"))
+    elif bind.dialect.name == "sqlite":
+        connection = db.connection()
+        proxied = connection.connection
+        dbapi_connection = getattr(proxied, "driver_connection", proxied)
+        # SELECT-only transactions may not yet hold SQLite's writer reservation.
+        # Begin immediately so no second writer can read the old chain head.
+        if not dbapi_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
     previous = db.scalar(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1))
     prev_hash = previous.event_hash if previous else "0" * 64
     occurred = datetime.now(timezone.utc)
