@@ -33,7 +33,15 @@ MAX_EXTRACTED_BYTES = 50 * 1024 * 1024 * 1024
 MAX_BACKUP_FILES = 250_000
 MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
-_SQLITE_BACKUP_LOCK = threading.RLock()
+_SQLITE_BACKUP_LOCK = threading.Lock()
+
+
+def acquire_sqlite_backup_lock() -> None:
+    _SQLITE_BACKUP_LOCK.acquire()
+
+
+def release_sqlite_backup_lock() -> None:
+    _SQLITE_BACKUP_LOCK.release()
 
 
 def sha256(path: Path) -> str:
@@ -234,6 +242,8 @@ def _extract_verified_tar(tar_path: Path, payload_dir: Path) -> None:
             total_size += member.size
             if member.size < 0 or total_size > MAX_EXTRACTED_BYTES:
                 raise ValueError("Backup expands beyond the configured extraction limit")
+            if name.name == "manifest.json" and member.size > MAX_MANIFEST_BYTES:
+                raise ValueError("Backup manifest exceeds the configured metadata memory limit")
             target.parent.mkdir(parents=True, exist_ok=True)
             source = archive.extractfile(member)
             if source is None:
@@ -303,7 +313,8 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
     manifest_size = manifest_path.stat().st_size
     if manifest_size > MAX_MANIFEST_BYTES:
         raise ValueError("Backup manifest exceeds the configured metadata memory limit")
-    manifest_bytes = manifest_path.read_bytes()
+    with manifest_path.open("rb") as manifest_stream:
+        manifest_bytes = manifest_stream.read(MAX_MANIFEST_BYTES + 1)
     if len(manifest_bytes) > MAX_MANIFEST_BYTES:
         raise ValueError("Backup manifest exceeds the configured metadata memory limit")
     manifest = json.loads(manifest_bytes)
