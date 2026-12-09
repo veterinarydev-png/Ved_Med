@@ -1,0 +1,192 @@
+stages:
+  - windows
+
+variables:
+  GIT_DEPTH: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+
+# Requires a dedicated Windows Server 2022 shell runner tagged:
+#   windows-2022, vetmed-ci
+# The runner image must have Python 3.14, Node.js 22/npm 10, Rust MSVC,
+# Visual Studio C++ Build Tools, and the Windows SDK preinstalled.
+windows-tests-and-installer-build:
+  stage: windows
+  tags:
+    - windows-2022
+    - vetmed-ci
+  interruptible: false
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      Set-StrictMode -Version Latest
+
+      if ($env:OS -ne 'Windows_NT') {
+        throw 'This job requires a Windows shell runner.'
+      }
+      $os = Get-CimInstance -ClassName Win32_OperatingSystem
+      if ([string]$os.Caption -notmatch 'Windows Server 2022') {
+        throw "Expected Windows Server 2022; detected '$($os.Caption)'."
+      }
+
+      foreach ($command in @('py', 'node', 'npm', 'cargo', 'cl', 'dotnet')) {
+        if (!(Get-Command $command -ErrorAction SilentlyContinue)) {
+          throw "Required Windows build tool is missing: $command"
+        }
+      }
+
+      & py -3.14 --version
+      if ($LASTEXITCODE -ne 0) { throw 'Python 3.14 is not installed on the Windows runner.' }
+      & node --version
+      if ($LASTEXITCODE -ne 0) { throw 'Node.js is unavailable.' }
+      & npm --version
+      if ($LASTEXITCODE -ne 0) { throw 'npm is unavailable.' }
+      & cargo -V
+      if ($LASTEXITCODE -ne 0) { throw 'Rust Cargo is unavailable.' }
+
+      & py -3.14 -m pip install --only-binary=:all: -r apps/server/requirements-dev.txt
+      if ($LASTEXITCODE -ne 0) { throw 'Could not install the locked Python test dependencies.' }
+
+      $env:PYTHONPATH = Join-Path $env:CI_PROJECT_DIR 'apps\server'
+      Push-Location (Join-Path $env:CI_PROJECT_DIR 'apps\server')
+      try {
+        & py -3.14 -m pytest -q -W 'error::DeprecationWarning' -W 'error::starlette.exceptions.StarletteDeprecationWarning' tests
+        if ($LASTEXITCODE -ne 0) { throw 'Backend pytest suite failed.' }
+        & py -3.14 -m compileall -q app migrations tests
+        if ($LASTEXITCODE -ne 0) { throw 'Python compileall failed.' }
+      }
+      finally {
+        Pop-Location
+      }
+
+      & py -3.14 scripts/check-release-version.py
+      if ($LASTEXITCODE -ne 0) { throw 'Release version consistency check failed.' }
+
+      $scripts = @((Get-ChildItem .\scripts -File | Where-Object { $_.Extension -in @('.ps1', '.psm1') }).FullName)
+      $scripts += (Resolve-Path .\BUILD_VET_MED_ONE_CLICK.ps1).Path
+      foreach ($script in $scripts) {
+        $tokens = $null
+        $errors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors) | Out-Null
+        if ($errors.Count -gt 0) {
+          $details = ($errors | ForEach-Object { $_.Message }) -join '; '
+          throw "PowerShell syntax error in ${script}: $details"
+        }
+      }
+
+      $api = if ([string]::IsNullOrWhiteSpace($env:VETMED_API_BASE_URL)) {
+        'https://vetmed.local:8765'
+      } else {
+        $env:VETMED_API_BASE_URL
+      }
+      & .\scripts\build-desktop-windows.ps1 -ApiBaseUrl $api
+      if ($LASTEXITCODE -ne 0) { throw 'Vet med NSIS Windows installer build failed.' }
+
+      $bundle = Join-Path $env:CI_PROJECT_DIR 'apps\desktop\src-tauri\target\release\bundle\nsis'
+      $installer = Get-ChildItem -LiteralPath $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+      $manifest = Join-Path $bundle 'Vet-med-release-manifest.txt'
+      if (!$installer) { throw "NSIS installer was not produced in $bundle." }
+      if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Installer SHA-256 manifest is missing.' }
+
+      Write-Host "[PASS] Built $($installer.Name) ($($installer.Length) bytes)." -ForegroundColor Green
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+      - apps/desktop/src-tauri/target/release/bundle/nsis/Vet-med-release-manifest.txt
+
+# Interactive/admin acceptance must run on a disposable Windows VM. The
+# installer smoke test creates a per-machine install and scheduled-task probes.
+windows-installer-smoke:
+  stage: windows
+  tags:
+    - windows-2022
+    - vetmed-disposable
+    - vetmed-admin
+    - vetmed-interactive
+  needs:
+    - job: windows-tests-and-installer-build
+      artifacts: true
+  when: manual
+  allow_failure: false
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      $bundle = Join-Path $env:CI_PROJECT_DIR 'apps\desktop\src-tauri\target\release\bundle\nsis'
+      $installer = Get-ChildItem -LiteralPath $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+      if (!$installer) { throw 'Installer artifact was not downloaded.' }
+
+      & dotnet build .\tests\windows-ui\FlaUI.Smoke.csproj --configuration Release --verbosity minimal
+      if ($LASTEXITCODE -ne 0) { throw 'FlaUI UI automation test build failed.' }
+
+      $uiTest = '.\tests\windows-ui\bin\Release\net10.0-windows\FlaUI.Smoke.dll'
+      if (!(Test-Path -LiteralPath $uiTest -PathType Leaf)) { throw 'FlaUI test assembly is missing.' }
+      & .\scripts\test-installer-smoke.ps1 -InstallerPath $installer.FullName -UiSmokeTestDll $uiTest
+      if ($LASTEXITCODE -ne 0) { throw 'Windows install/launch/uninstall smoke test failed.' }
+
+# First-run provisions a real PostgreSQL 17 service, machine TLS and a scheduled
+# API task. Run only on a clean, disposable, elevated Windows VM with the image
+# PostgreSQL 14 service stopped and disabled. This job intentionally remains manual.
+windows-first-run-acceptance:
+  stage: windows
+  tags:
+    - windows-2022
+    - vetmed-disposable
+    - vetmed-admin
+    - vetmed-interactive
+  needs:
+    - job: windows-tests-and-installer-build
+      artifacts: true
+  when: manual
+  allow_failure: false
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      $bundle = Join-Path $env:CI_PROJECT_DIR 'apps\desktop\src-tauri\target\release\bundle\nsis'
+      $installer = Get-ChildItem -LiteralPath $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+      if (!$installer) { throw 'Installer artifact was not downloaded.' }
+
+      $downloadDirectory = Join-Path $env:CI_PROJECT_DIR '.ci-downloads'
+      $downloadOutput = @(& .\scripts\download-postgres17-installer.ps1 -DownloadDirectory $downloadDirectory)
+      if ($LASTEXITCODE -ne 0 -or !$downloadOutput.Count) { throw 'Could not download and verify the signed PostgreSQL 17 installer.' }
+      $postgresInstaller = [string]$downloadOutput[-1]
+
+      & .\scripts\test-first-run-windows.ps1 -InstallerPath $installer.FullName -PostgresInstallerPath $postgresInstaller
+      if ($LASTEXITCODE -ne 0) { throw 'Windows first-run PostgreSQL/TLS/server acceptance failed.' }
+
+# Optional PostgreSQL 17 acceptance against a dedicated throwaway database.
+# Configure VETMED_CI_POSTGRES_URL as a masked variable, and set
+# VETMED_CI_DATABASE_DISPOSABLE=true only for a database that may be migrated,
+# backed up, restored and have temporary test rows written to it.
+windows-postgres17-acceptance:
+  stage: windows
+  tags:
+    - windows-2022
+    - vetmed-postgres17
+  rules:
+    - if: '$VETMED_CI_DATABASE_DISPOSABLE == "true" && $VETMED_CI_POSTGRES_URL'
+      when: manual
+    - when: never
+  allow_failure: false
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      $env:VETMED_DATABASE_URL = $env:VETMED_CI_POSTGRES_URL
+      if (!$env:VETMED_DATABASE_URL.StartsWith('postgresql')) {
+        throw 'VETMED_CI_POSTGRES_URL must be a PostgreSQL URL.'
+      }
+      Push-Location (Join-Path $env:CI_PROJECT_DIR 'apps\server')
+      try {
+        & py -3.14 -m alembic upgrade head
+        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL migrations failed.' }
+        & py -3.14 ..\..\scripts\check-postgres-acceptance.py
+        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL schema/append-only acceptance failed.' }
+        & py -3.14 ..\..\scripts\check-postgres-fefo-concurrency.py
+        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL inventory/finance concurrency acceptance failed.' }
+        & py -3.14 ..\..\scripts\check-postgres-backup-restore.py
+        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL encrypted backup/restore acceptance failed.' }
+      }
+      finally {
+        Pop-Location
+      }
