@@ -231,6 +231,59 @@ def test_admin_audit_stream_emits_staff_activity_as_server_sent_event(client, ad
     assert event["action"] == "CREATE"
 
 
+def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_headers):
+    import asyncio
+    from starlette.requests import Request
+    from app.main import audit_event_stream
+    from app.models import AuthSession, User
+    from app.security import token_digest
+
+    token = admin_headers["Authorization"].split(" ", 1)[1]
+    factory = client.app.state.test_session_factory
+    with factory() as db:
+        session = db.query(AuthSession).filter_by(token_hash=token_digest(token)).one()
+        session_id = session.id
+        admin = db.get(User, session.user_id)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/audit/stream",
+        "raw_path": b"/api/audit/stream",
+        "query_string": b"after_id=999999999",
+        "headers": [],
+        "client": ("testclient", 12345),
+        "server": ("testserver", 80),
+        "app": client.app,
+    }
+    request = Request(scope)
+
+    async def never_disconnected():
+        return False
+
+    request.is_disconnected = never_disconnected
+    request.state.session = session
+
+    async def verify_revocation():
+        response = await audit_event_stream(request, after_id=999999999, user=admin)
+        iterator = response.body_iterator
+        first = await iterator.__anext__()
+        assert first.startswith(": keep-alive")
+
+        with factory() as db:
+            current = db.get(AuthSession, session_id)
+            current.revoked_at = utcnow()
+            db.commit()
+
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(iterator.__anext__(), timeout=2)
+
+    asyncio.run(verify_revocation())
+
+
 def test_new_staff_must_change_temporary_password_before_clinic_access(client, admin_headers):
     created = client.post(
         "/api/users",
