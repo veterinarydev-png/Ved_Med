@@ -202,9 +202,7 @@ def test_concurrent_sqlite_receipt_payment_posts_one_cashbook_expense(
     assert cashbook.json()["summary"]["total_expenses"] == "50.00"
     receipt_expenses = [
         row for row in cashbook.json()["entries"]
-        if row["source_type"] == "expense"
-        and row["category"] == "medicines"
-        and row["description"].find("SONAR-RACE-001") >= 0
+        if row["source_type"] == "expense" and row["category"] == "medicines"
     ]
     assert len(receipt_expenses) == 1
 
