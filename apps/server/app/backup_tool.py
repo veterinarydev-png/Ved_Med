@@ -229,6 +229,8 @@ def _extract_verified_tar(tar_path: Path, payload_dir: Path) -> None:
                 continue
             if not member.isfile():
                 raise ValueError("Unsupported archive member type")
+            if name.as_posix() == "manifest.json" and member.size > MAX_MANIFEST_BYTES:
+                raise ValueError("Backup manifest exceeds the configured metadata memory limit")
             total_size += member.size
             if member.size < 0 or total_size > MAX_EXTRACTED_BYTES:
                 raise ValueError("Backup expands beyond the configured extraction limit")
