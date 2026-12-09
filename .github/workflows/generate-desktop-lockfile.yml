@@ -34,14 +34,15 @@ jobs:
           node-version: '22'
 
       - name: Pin npm 10.9.2
-        run: npm install --global npm@10.9.2
+        run: npm install --global npm@10.9.2 --ignore-scripts
 
       - name: Generate lockfile and validate clean install
         working-directory: apps/desktop
         run: |
           npm --version
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm rebuild esbuild --foreground-scripts --no-audit --no-fund
           npm run typecheck
           npm run build
           node -e "const p=require('./package.json'); const l=require('./package-lock.json'); if(l.lockfileVersion!==3 || l.version!==p.version || l.packages[''].version!==p.version) throw new Error('package-lock.json metadata mismatch'); if(l.packages['node_modules/@tauri-apps/api'].version.split('.')[1]!==l.packages['node_modules/@tauri-apps/cli'].version.split('.')[1]) throw new Error('Tauri npm package minor versions do not match'); console.log('Verified npm lockfile for desktop version '+p.version)"
