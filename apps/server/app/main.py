@@ -27,6 +27,8 @@ from .database import SessionLocal
 
 from .audit import append_audit, verify_audit_chain
 from .backup_tool import (
+    acquire_sqlite_backup_lock,
+    release_sqlite_backup_lock,
     coordinated_file_mutation_lock,
     create_backup as create_encrypted_backup,
     decrypt_backup,
@@ -3342,6 +3344,14 @@ def _coordinate_file_mutation(function):
     if asyncio.iscoroutinefunction(function):
         @wraps(function)
         async def async_wrapper(*args, **kwargs):
+            if DATABASE_URL.startswith("sqlite"):
+                # Acquire the process-wide lock off the event loop, then hold it
+                # across awaits so concurrent uploads cannot race a SQLite backup.
+                await asyncio.to_thread(acquire_sqlite_backup_lock)
+                try:
+                    return await function(*args, **kwargs)
+                finally:
+                    release_sqlite_backup_lock()
             with coordinated_file_mutation_lock(DATABASE_URL):
                 return await function(*args, **kwargs)
         return async_wrapper
