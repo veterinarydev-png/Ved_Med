@@ -235,7 +235,7 @@ def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_hea
     import asyncio
     from starlette.requests import Request
     from app.main import audit_event_stream
-    from app.models import AuthSession, User
+    from app.models import AuthSession, User, utcnow
     from app.security import token_digest
 
     token = admin_headers["Authorization"].split(" ", 1)[1]
