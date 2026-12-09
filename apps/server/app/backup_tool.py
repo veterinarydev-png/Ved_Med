@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import tarfile
+import threading
 from contextlib import contextmanager
 import tempfile
 from datetime import datetime, timezone
@@ -30,7 +31,9 @@ MAGIC_STREAM = b"VMBK02"  # Chunked AES-GCM format to avoid loading whole backup
 MAX_ARCHIVE_BYTES = 20 * 1024 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 50 * 1024 * 1024 * 1024
 MAX_BACKUP_FILES = 250_000
+MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
+_SQLITE_BACKUP_LOCK = threading.RLock()
 
 
 def sha256(path: Path) -> str:
@@ -48,13 +51,53 @@ def derive_key(passphrase: str, salt: bytes) -> bytes:
     return kdf.derive(passphrase.encode("utf-8"))
 
 
+def _pg_ssl_options(parsed) -> tuple[str, str | None]:
+    """Require verified TLS for remote PostgreSQL; allow the packaged loopback DB."""
+    host = (parsed.host or "").strip().lower()
+    loopback = host in {"localhost", "127.0.0.1", "::1"}
+    query = dict(parsed.query)
+    configured_mode = str(query.get("sslmode") or "").strip().lower()
+    root_cert = str(
+        query.get("sslrootcert") or os.getenv("VETMED_DATABASE_SSL_ROOT_CERT", "")
+    ).strip()
+
+    if loopback:
+        # The Windows installer binds its dedicated PostgreSQL instance to
+        # loopback on this same host. Remote hosts never use this exception.
+        mode = configured_mode or "disable"
+        if mode in {"verify-ca", "verify-full"} and not root_cert:
+            raise RuntimeError("PostgreSQL TLS verification requires a trusted CA file.")
+        if root_cert and not Path(root_cert).expanduser().is_file():
+            raise RuntimeError(f"PostgreSQL trusted CA file does not exist: {root_cert}")
+        return mode, str(Path(root_cert).expanduser().resolve()) if root_cert else None
+
+    if configured_mode and configured_mode != "verify-full":
+        raise RuntimeError(
+            "Remote PostgreSQL backup/restore requires sslmode=verify-full; weaker SSL modes are refused."
+        )
+    if not root_cert:
+        raise RuntimeError(
+            "Remote PostgreSQL backup/restore requires sslrootcert or VETMED_DATABASE_SSL_ROOT_CERT."
+        )
+    cert_path = Path(root_cert).expanduser()
+    if not cert_path.is_file():
+        raise RuntimeError(f"PostgreSQL trusted CA file does not exist: {cert_path}")
+    return "verify-full", str(cert_path.resolve())
+
+
 def pg_env(url: str) -> tuple[list[str], dict[str, str]]:
     parsed = make_url(url)
     if parsed.get_backend_name() != "postgresql":
         raise ValueError("Not a PostgreSQL URL")
+    sslmode, root_cert = _pg_ssl_options(parsed)
     env = os.environ.copy()
     if parsed.password:
         env["PGPASSWORD"] = parsed.password
+    env["PGSSLMODE"] = sslmode
+    if root_cert:
+        env["PGSSLROOTCERT"] = root_cert
+    else:
+        env.pop("PGSSLROOTCERT", None)
     base = []
     if parsed.host:
         base += ["--host", parsed.host]
@@ -66,11 +109,18 @@ def pg_env(url: str) -> tuple[list[str], dict[str, str]]:
 
 
 def pg_connection_string(url: str) -> str:
-    """Return a libpq/psycopg DSN, not SQLAlchemy's driver-qualified URL."""
+    """Return a libpq/psycopg DSN with the same verified TLS policy as pg_dump."""
     parsed = make_url(url)
     if parsed.get_backend_name() != "postgresql":
         raise ValueError("Not a PostgreSQL URL")
-    return parsed.set(drivername="postgresql").render_as_string(hide_password=False)
+    sslmode, root_cert = _pg_ssl_options(parsed)
+    query = dict(parsed.query)
+    query["sslmode"] = sslmode
+    if root_cert:
+        query["sslrootcert"] = root_cert
+    else:
+        query.pop("sslrootcert", None)
+    return parsed.set(drivername="postgresql", query=query).render_as_string(hide_password=False)
 
 
 def dump_database(folder: Path, database_url: str) -> tuple[str, str]:
@@ -250,7 +300,13 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
     manifest_path = payload_dir / "manifest.json"
     if not manifest_path.is_file():
         raise ValueError("Backup manifest is missing")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_size = manifest_path.stat().st_size
+    if manifest_size > MAX_MANIFEST_BYTES:
+        raise ValueError("Backup manifest exceeds the configured metadata memory limit")
+    manifest_bytes = manifest_path.read_bytes()
+    if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+        raise ValueError("Backup manifest exceeds the configured metadata memory limit")
+    manifest = json.loads(manifest_bytes)
     if manifest.get("format") != "VetMedBackup" or manifest.get("version") != 1:
         raise ValueError("Unsupported backup manifest")
     files = manifest.get("files")
@@ -297,9 +353,12 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
 @contextmanager
 def coordinated_backup_lock(database_url: str):
     parsed = make_url(database_url)
-    if parsed.get_backend_name() != "postgresql":
-        yield
+    if parsed.get_backend_name() == "sqlite":
+        with _SQLITE_BACKUP_LOCK:
+            yield
         return
+    if parsed.get_backend_name() != "postgresql":
+        raise RuntimeError("Coordinated backup locks support only PostgreSQL and local SQLite.")
     try:
         import psycopg
     except ImportError as exc:
@@ -322,9 +381,12 @@ def coordinated_file_mutation_lock(database_url: str):
     It uses the same advisory-lock key as coordinated_backup_lock.
     """
     parsed = make_url(database_url)
-    if parsed.get_backend_name() != "postgresql":
-        yield
+    if parsed.get_backend_name() == "sqlite":
+        with _SQLITE_BACKUP_LOCK:
+            yield
         return
+    if parsed.get_backend_name() != "postgresql":
+        raise RuntimeError("Coordinated backup locks support only PostgreSQL and local SQLite.")
     try:
         import psycopg
     except ImportError as exc:
@@ -341,9 +403,12 @@ def coordinated_file_mutation_lock(database_url: str):
 def coordinated_restore_lock(database_url: str):
     """Take the maintenance lock and refuse restore while any other DB session exists."""
     parsed = make_url(database_url)
-    if parsed.get_backend_name() != "postgresql":
-        yield
+    if parsed.get_backend_name() == "sqlite":
+        with _SQLITE_BACKUP_LOCK:
+            yield
         return
+    if parsed.get_backend_name() != "postgresql":
+        raise RuntimeError("Coordinated backup locks support only PostgreSQL and local SQLite.")
     try:
         import psycopg
     except ImportError as exc:
