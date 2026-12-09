@@ -9,7 +9,6 @@ import shutil
 import sqlite3
 import subprocess
 import tarfile
-import threading
 from contextlib import contextmanager
 import tempfile
 from datetime import datetime, timezone
@@ -23,7 +22,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from sqlalchemy.engine import make_url
 
 from .config import DATA_DIR, DATABASE_URL
-from .database import SessionLocal
+from .database import SessionLocal, acquire_sqlite_write_lock, release_sqlite_write_lock
 from .audit import append_audit
 
 MAGIC = b"VMBK01"  # Legacy one-shot AES-GCM format; retained for restore compatibility.
@@ -33,15 +32,6 @@ MAX_EXTRACTED_BYTES = 50 * 1024 * 1024 * 1024
 MAX_BACKUP_FILES = 250_000
 MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
-_SQLITE_BACKUP_LOCK = threading.Lock()
-
-
-def acquire_sqlite_backup_lock() -> None:
-    _SQLITE_BACKUP_LOCK.acquire()
-
-
-def release_sqlite_backup_lock() -> None:
-    _SQLITE_BACKUP_LOCK.release()
 
 
 def sha256(path: Path) -> str:
@@ -365,8 +355,11 @@ def decrypt_backup(path: Path, passphrase: str, folder: Path) -> dict:
 def coordinated_backup_lock(database_url: str):
     parsed = make_url(database_url)
     if parsed.get_backend_name() == "sqlite":
-        with _SQLITE_BACKUP_LOCK:
+        acquire_sqlite_write_lock()
+        try:
             yield
+        finally:
+            release_sqlite_write_lock()
         return
     if parsed.get_backend_name() != "postgresql":
         raise RuntimeError("Coordinated backup locks support only PostgreSQL and local SQLite.")
@@ -393,8 +386,11 @@ def coordinated_file_mutation_lock(database_url: str):
     """
     parsed = make_url(database_url)
     if parsed.get_backend_name() == "sqlite":
-        with _SQLITE_BACKUP_LOCK:
+        acquire_sqlite_write_lock()
+        try:
             yield
+        finally:
+            release_sqlite_write_lock()
         return
     if parsed.get_backend_name() != "postgresql":
         raise RuntimeError("Coordinated backup locks support only PostgreSQL and local SQLite.")
@@ -415,8 +411,11 @@ def coordinated_restore_lock(database_url: str):
     """Take the maintenance lock and refuse restore while any other DB session exists."""
     parsed = make_url(database_url)
     if parsed.get_backend_name() == "sqlite":
-        with _SQLITE_BACKUP_LOCK:
+        acquire_sqlite_write_lock()
+        try:
             yield
+        finally:
+            release_sqlite_write_lock()
         return
     if parsed.get_backend_name() != "postgresql":
         raise RuntimeError("Coordinated backup locks support only PostgreSQL and local SQLite.")
