@@ -233,9 +233,10 @@ def test_admin_audit_stream_emits_staff_activity_as_server_sent_event(client, ad
 
 def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_headers):
     import asyncio
+    import json
     from starlette.requests import Request
     from app.main import audit_event_stream
-    from app.models import AuthSession, User, utcnow
+    from app.models import AuditEvent, AuthSession, User, utcnow
     from app.security import token_digest
 
     token = admin_headers["Authorization"].split(" ", 1)[1]
@@ -244,6 +245,19 @@ def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_hea
         session = db.query(AuthSession).filter_by(token_hash=token_digest(token)).one()
         session_id = session.id
         admin = db.get(User, session.user_id)
+        latest = db.query(AuditEvent).order_by(AuditEvent.id.desc()).first()
+        cursor = latest.id if latest else 0
+
+    first_owner = client.post(
+        "/api/owners", headers=admin_headers,
+        json={"full_name": "Stream Revocation First", "phone": "+201011100101"},
+    )
+    second_owner = client.post(
+        "/api/owners", headers=admin_headers,
+        json={"full_name": "Stream Revocation Second", "phone": "+201011100102"},
+    )
+    assert first_owner.status_code == 200, first_owner.text
+    assert second_owner.status_code == 200, second_owner.text
 
     scope = {
         "type": "http",
@@ -253,7 +267,7 @@ def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_hea
         "scheme": "http",
         "path": "/api/audit/stream",
         "raw_path": b"/api/audit/stream",
-        "query_string": b"after_id=999999999",
+        "query_string": f"after_id={cursor}".encode(),
         "headers": [],
         "client": ("testclient", 12345),
         "server": ("testserver", 80),
@@ -268,10 +282,14 @@ def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_hea
     request.state.session = session
 
     async def verify_revocation():
-        response = await audit_event_stream(request, after_id=999999999, user=admin)
+        response = await audit_event_stream(request, after_id=cursor, user=admin)
         iterator = response.body_iterator
         first = await iterator.__anext__()
-        assert first.startswith(": keep-alive")
+        assert first.startswith("id:")
+        payload_line = next(line for line in first.splitlines() if line.startswith("data:"))
+        payload = json.loads(payload_line.partition(":")[2].strip())
+        assert payload["entity_type"] == "owner"
+        assert payload["entity_id"] == str(first_owner.json()["id"])
 
         with factory() as db:
             current = db.get(AuthSession, session_id)
@@ -282,7 +300,6 @@ def test_audit_stream_stops_after_its_admin_session_is_revoked(client, admin_hea
             await asyncio.wait_for(iterator.__anext__(), timeout=2)
 
     asyncio.run(verify_revocation())
-
 
 def test_new_staff_must_change_temporary_password_before_clinic_access(client, admin_headers):
     created = client.post(
