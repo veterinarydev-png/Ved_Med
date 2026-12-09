@@ -7,12 +7,22 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from .models import AuditEvent, User
 
 _chain_lock = threading.RLock()
+
+_AUDIT_LOCK_INFO_KEY = "_vetmed_audit_chain_lock_held"
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _release_audit_chain_lock(session: Session, transaction) -> None:
+    # Hold the process lock until the caller commits or rolls back. Releasing it
+    # after flush allowed the next SQLite writer to read the same previous hash.
+    if transaction.parent is None and session.info.pop(_AUDIT_LOCK_INFO_KEY, False):
+        _chain_lock.release()
 
 
 def _stable(value: Any) -> str | None:
@@ -39,38 +49,40 @@ def append_audit(
     A PostgreSQL advisory transaction lock serializes writers. SQLite is supported
     only for a single-process developer/test database.
     """
-    with _chain_lock:
-        bind = db.get_bind()
-        if bind.dialect.name == "postgresql":
-            db.execute(text("SELECT pg_advisory_xact_lock(812734891)"))
-        previous = db.scalar(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1))
-        prev_hash = previous.event_hash if previous else "0" * 64
-        occurred = datetime.now(timezone.utc)
-        payload = {
-            "actor_user_id": actor.id if actor else None,
-            "action": action,
-            "entity_type": entity_type,
-            "entity_id": str(entity_id) if entity_id is not None else None,
-            "field_name": field_name,
-            "old_value": _stable(old_value),
-            "new_value": _stable(new_value),
-            "device_id": (device_id or "unknown")[:120],
-            "ip_address": (ip_address or "unknown")[:64],
-            "occurred_at": occurred.isoformat(timespec="microseconds"),
-            "previous_hash": prev_hash,
-        }
-        digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-        row = AuditEvent(
-            actor_user_id=payload["actor_user_id"], action=action, entity_type=entity_type,
-            entity_id=payload["entity_id"], field_name=field_name,
-            old_value=payload["old_value"], new_value=payload["new_value"],
-            device_id=payload["device_id"], ip_address=payload["ip_address"],
-            occurred_at=occurred, previous_hash=prev_hash, event_hash=digest,
-            event_uuid=__import__("uuid").uuid4().__str__(),
-        )
-        db.add(row)
-        db.flush()
-        return row
+    if not db.info.get(_AUDIT_LOCK_INFO_KEY):
+        _chain_lock.acquire()
+        db.info[_AUDIT_LOCK_INFO_KEY] = True
+    bind = db.get_bind()
+    if bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(812734891)"))
+    previous = db.scalar(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1))
+    prev_hash = previous.event_hash if previous else "0" * 64
+    occurred = datetime.now(timezone.utc)
+    payload = {
+        "actor_user_id": actor.id if actor else None,
+        "action": action,
+        "entity_type": entity_type,
+        "entity_id": str(entity_id) if entity_id is not None else None,
+        "field_name": field_name,
+        "old_value": _stable(old_value),
+        "new_value": _stable(new_value),
+        "device_id": (device_id or "unknown")[:120],
+        "ip_address": (ip_address or "unknown")[:64],
+        "occurred_at": occurred.isoformat(timespec="microseconds"),
+        "previous_hash": prev_hash,
+    }
+    digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    row = AuditEvent(
+        actor_user_id=payload["actor_user_id"], action=action, entity_type=entity_type,
+        entity_id=payload["entity_id"], field_name=field_name,
+        old_value=payload["old_value"], new_value=payload["new_value"],
+        device_id=payload["device_id"], ip_address=payload["ip_address"],
+        occurred_at=occurred, previous_hash=prev_hash, event_hash=digest,
+        event_uuid=__import__("uuid").uuid4().__str__(),
+    )
+    db.add(row)
+    db.flush()
+    return row
 
 
 def verify_audit_chain(db: Session) -> tuple[bool, int | None]:
