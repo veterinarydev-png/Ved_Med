@@ -29,7 +29,9 @@ jobs:
           fetch-depth: 0
 
       - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
 
       - name: Generate and validate locked dependencies
         working-directory: apps/desktop/src-tauri
