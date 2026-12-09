@@ -408,6 +408,22 @@ def list_backups(user: User = Depends(require_permission("backups.view"))):
     }
 
 
+def _commit_backup_audit(db: Session, request: Request, user: User, action: str,
+                        entity_id: str | None = None, new_value=None) -> None:
+    # Backup creation itself holds the shared SQLite lock while it snapshots the
+    # database and uploads. Reacquire it for the audit transaction after that
+    # snapshot lock is released, so the chain append is serialized with all API writes.
+    sqlite_locked = DATABASE_URL.startswith("sqlite")
+    if sqlite_locked:
+        acquire_sqlite_write_lock()
+    try:
+        log_event(db, request, user, action, "backup", entity_id, new_value=new_value)
+        db.commit()
+    finally:
+        if sqlite_locked:
+            release_sqlite_write_lock()
+
+
 @app.post("/api/backups")
 def create_backup_route(
     payload: BackupPassphraseIn,
@@ -419,12 +435,10 @@ def create_backup_route(
     try:
         output = create_encrypted_backup(BACKUP_DIR, DATABASE_URL, DATA_DIR, payload.passphrase)
     except Exception as exc:
-        log_event(db, request, user, "BACKUP_CREATE_FAILED", "backup", new_value={"error_type": type(exc).__name__})
-        db.commit()
+        _commit_backup_audit(db, request, user, "BACKUP_CREATE_FAILED", new_value={"error_type": type(exc).__name__})
         raise HTTPException(503, "Backup creation failed. Check the server configuration and keep the clinic database unchanged") from exc
     details = {"size_bytes": output.stat().st_size, "sha256": backup_sha256(output)}
-    log_event(db, request, user, "BACKUP_CREATE", "backup", output.name, new_value=details)
-    db.commit()
+    _commit_backup_audit(db, request, user, "BACKUP_CREATE", output.name, details)
     return {"filename": output.name, **details, "modified_at": datetime.fromtimestamp(output.stat().st_mtime, timezone.utc)}
 
 
@@ -457,11 +471,9 @@ def verify_backup_route(
             "sha256": backup_sha256(path),
         }
     except Exception as exc:
-        log_event(db, request, user, "BACKUP_VERIFY_FAILED", "backup", filename, new_value={"error_type": type(exc).__name__})
-        db.commit()
+        _commit_backup_audit(db, request, user, "BACKUP_VERIFY_FAILED", filename, {"error_type": type(exc).__name__})
         raise HTTPException(422, "Backup verification failed. Check the passphrase and file integrity") from exc
-    log_event(db, request, user, "BACKUP_VERIFY", "backup", filename, new_value={"sha256": result["sha256"], "file_count": result["file_count"]})
-    db.commit()
+    _commit_backup_audit(db, request, user, "BACKUP_VERIFY", filename, {"sha256": result["sha256"], "file_count": result["file_count"]})
     return result
 
 
