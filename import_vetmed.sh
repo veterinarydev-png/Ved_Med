@@ -6,6 +6,12 @@ echo " Vet med 0.4.11 - AUTO IMPORT"
 echo "=========================================="
 
 REPO_DIR="$(git rev-parse --show-toplevel)"
+CURRENT_BRANCH="$(git -C "$REPO_DIR" branch --show-current)"
+if [[ "$CURRENT_BRANCH" == "main" || "$CURRENT_BRANCH" == "master" ]]; then
+  echo "ERROR: This legacy importer is disabled on protected default branches."
+  echo "Switch to a review branch before importing; never overwrite or push an old baseline to main."
+  exit 1
+fi
 EXPECTED_SHA="2643b737683b4c98ecc4b7e42c91cc1670fac64109285be327dec00581beb35c"
 
 echo
@@ -21,7 +27,7 @@ ARCHIVE="$(find "$REPO_DIR" \
   -not -path "*/.git/*" \
   -print -quit)"
 
-if [ -z "$ARCHIVE" ]; then
+if [[ -z "$ARCHIVE" ]]; then
   echo
   echo "ERROR: No Vet_med .tar.xz archive found."
   echo "Upload the archive somewhere inside the main Codespace project."
@@ -43,7 +49,7 @@ echo
 echo "Actual:"
 echo "$ACTUAL_SHA"
 
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
   echo
   echo "=========================================="
   echo " ERROR: SHA-256 MISMATCH"
@@ -60,7 +66,7 @@ echo "[4/10] Moving archive to canonical location..."
 
 CANONICAL="$REPO_DIR/Vet_med_0.4.11_baseline.tar.xz"
 
-if [ "$ARCHIVE" != "$CANONICAL" ]; then
+if [[ "$ARCHIVE" != "$CANONICAL" ]]; then
   mv "$ARCHIVE" "$CANONICAL"
 fi
 
@@ -75,7 +81,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 tar -xJf "$CANONICAL" -C "$TMP_DIR"
 
-if [ ! -d "$TMP_DIR/Vet_med" ]; then
+if [[ ! -d "$TMP_DIR/Vet_med" ]]; then
   echo "ERROR: Archive does not contain Vet_med/."
   exit 1
 fi
@@ -106,7 +112,7 @@ REQUIRED_FILES=(
 )
 
 for FILE in "${REQUIRED_FILES[@]}"; do
-  if [ ! -f "$REPO_DIR/$FILE" ]; then
+  if [[ ! -f "$REPO_DIR/$FILE" ]]; then
     echo "ERROR: Missing required file:"
     echo "$FILE"
     exit 1
@@ -136,7 +142,7 @@ fi
 echo
 echo "[10/10] Pushing to GitHub..."
 
-git push origin main
+echo "Automatic push is disabled. Review this branch and submit its changes through a pull request."
 
 echo
 echo "=========================================="
