@@ -23,6 +23,17 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
   const [verifyTarget,setVerifyTarget] = useState<BackupEntry|null>(null);
   const [verifyPassphrase,setVerifyPassphrase] = useState('');
   const [verification,setVerification] = useState<BackupVerifyResult|null>(null);
+  useEffect(() => {
+    if (!verifyTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !verifying) {
+        setVerifyTarget(null);
+        setVerifyPassphrase('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [verifyTarget, verifying]);
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
 
@@ -127,7 +138,7 @@ export default function BackupPage({canCreate,canVerify}:{canCreate:boolean;canV
       <div className="notice warning">لا توجد استعادة مباشرة داخل الجلسة الحالية عمدًا. فشل الاستعادة أو فشل الرجوع التلقائي في PostgreSQL يتطلب بقاء الخادم متوقفًا ومراجعة مسؤول قاعدة البيانات.</div>
     </section>
 
-    {verifyTarget && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!verifying){setVerifyTarget(null);setVerifyPassphrase('');}}}><section className="modal" role="dialog" aria-modal="true" aria-label="التحقق من نسخة احتياطية">
+    {verifyTarget && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="التحقق من نسخة احتياطية">
       <div className="modal-heading"><h2>التحقق من ملف النسخة</h2><button type="button" onClick={()=>{setVerifyTarget(null);setVerifyPassphrase('');}} disabled={verifying}>×</button></div>
       <p className="muted">{verifyTarget.filename}</p>
       <form className="form-stack" onSubmit={verify}>
