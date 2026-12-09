@@ -45,7 +45,10 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: Install locked desktop dependencies
         working-directory: apps/desktop
-        run: npm ci --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the reviewed esbuild install script
+        working-directory: apps/desktop
+        run: npm rebuild esbuild --foreground-scripts --no-audit --no-fund
       - name: Type-check and build desktop frontend
         working-directory: apps/desktop
         run: npm run build
@@ -64,7 +67,7 @@ jobs:
         run: python scripts/check-release-version.py
       - name: Install API and test dependencies
         working-directory: apps/server
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --only-binary=:all: -r requirements-dev.txt
       - name: Run API test suite
         working-directory: apps/server
         env:
@@ -90,7 +93,7 @@ jobs:
         env:
           POSTGRES_DB: vetmed
           POSTGRES_USER: vetmed
-          POSTGRES_PASSWORD: vetmed_ci_only
+          POSTGRES_PASSWORD: "${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}"
         ports:
           - 5432:5432
         options: >-
@@ -100,7 +103,7 @@ jobs:
           --health-retries 20
     env:
       VETMED_ENV: production
-      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}@localhost:5432/vetmed
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -110,7 +113,7 @@ jobs:
           cache-dependency-path: apps/server/requirements-dev.txt
       - name: Install API and test dependencies
         working-directory: apps/server
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --only-binary=:all: -r requirements-dev.txt
       - name: Run every Alembic migration on PostgreSQL 17
         working-directory: apps/server
         run: |
@@ -130,7 +133,7 @@ jobs:
         env:
           POSTGRES_DB: vetmed
           POSTGRES_USER: vetmed
-          POSTGRES_PASSWORD: vetmed_ci_only
+          POSTGRES_PASSWORD: "${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}"
         ports:
           - 5432:5432
         options: >-
@@ -140,7 +143,7 @@ jobs:
           --health-retries 20
     env:
       VETMED_ENV: production
-      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}@localhost:5432/vetmed
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -150,7 +153,7 @@ jobs:
           cache-dependency-path: apps/server/requirements-dev.txt
       - name: Install API and test dependencies
         working-directory: apps/server
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --only-binary=:all: -r requirements-dev.txt
       - name: Prepare PostgreSQL 17 schema
         working-directory: apps/server
         run: python -m alembic upgrade head
@@ -167,7 +170,7 @@ jobs:
         env:
           POSTGRES_DB: vetmed
           POSTGRES_USER: vetmed
-          POSTGRES_PASSWORD: vetmed_ci_only
+          POSTGRES_PASSWORD: "${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}"
         ports:
           - 5432:5432
         options: >-
@@ -177,7 +180,7 @@ jobs:
           --health-retries 20
     env:
       VETMED_ENV: production
-      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}@localhost:5432/vetmed
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -189,7 +192,7 @@ jobs:
         shell: bash
         run: |
           sudo install -d /usr/share/keyrings
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+          curl -fsSL --proto '=https' --proto-redir '=https' https://www.postgresql.org/media/keys/ACCC4CF8.asc \
             | sudo gpg --dearmor --yes -o /usr/share/keyrings/postgresql.gpg
           echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list
@@ -201,7 +204,7 @@ jobs:
           pg_restore --version
       - name: Install API and test dependencies
         working-directory: apps/server
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --only-binary=:all: -r requirements-dev.txt
       - name: Prepare PostgreSQL 17 schema
         working-directory: apps/server
         run: python -m alembic upgrade head
@@ -226,7 +229,7 @@ jobs:
         env:
           POSTGRES_DB: vetmed
           POSTGRES_USER: vetmed
-          POSTGRES_PASSWORD: vetmed_ci_only
+          POSTGRES_PASSWORD: "${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}"
         ports:
           - 5432:5432
         options: >-
@@ -235,7 +238,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      VETMED_SHARED_DB_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+      VETMED_SHARED_DB_URL: postgresql+psycopg://vetmed:${{ format('VetMed-CI-{0}-{1}-Only!', github.run_id, github.run_attempt) }}@localhost:5432/vetmed
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -245,7 +248,7 @@ jobs:
           cache-dependency-path: apps/server/requirements-dev.txt
       - name: Install API and test dependencies
         working-directory: apps/server
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --only-binary=:all: -r requirements-dev.txt
       - name: Verify two independent clients share one local clinic database
         run: python scripts/run-shared-clinic-lan.py
 
@@ -276,8 +279,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: apps/desktop/package.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
+          toolchain: stable
           targets: x86_64-pc-windows-msvc
       - name: Assert isolated Windows 2022 PostgreSQL baseline
         shell: pwsh
