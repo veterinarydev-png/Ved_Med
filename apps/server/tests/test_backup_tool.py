@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import sys
+import threading
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -71,6 +72,49 @@ def test_backup_and_file_mutation_locks_share_one_postgresql_advisory_key(monkey
         "SELECT pg_advisory_lock_shared(812734893)",
         "SELECT pg_advisory_unlock_shared(812734893)",
     ]
+
+
+def test_sqlite_backup_and_file_mutation_share_one_exclusive_lock(tmp_path):
+    database = tmp_path / "clinic.sqlite"
+    url = f"sqlite:///{database.as_posix()}"
+    mutation_entered = threading.Event()
+    allow_mutation_to_finish = threading.Event()
+    backup_entered = threading.Event()
+
+    def mutate_files():
+        with coordinated_file_mutation_lock(url):
+            mutation_entered.set()
+            assert allow_mutation_to_finish.wait(timeout=3)
+
+    def create_snapshot():
+        with coordinated_backup_lock(url):
+            backup_entered.set()
+
+    mutation_thread = threading.Thread(target=mutate_files, daemon=True)
+    backup_thread = threading.Thread(target=create_snapshot, daemon=True)
+    mutation_thread.start()
+    assert mutation_entered.wait(timeout=2)
+    backup_thread.start()
+    assert not backup_entered.wait(timeout=0.15)
+    allow_mutation_to_finish.set()
+    mutation_thread.join(timeout=2)
+    backup_thread.join(timeout=2)
+    assert backup_entered.is_set()
+    assert not mutation_thread.is_alive()
+    assert not backup_thread.is_alive()
+
+
+def test_decrypt_rejects_manifest_over_memory_limit(tmp_path, monkeypatch):
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "database.sqlite").write_bytes(b"test database")
+    backup = tmp_path / "oversized-manifest.vmbak"
+    backup_tool.pack_backup(PASSPHRASE, payload, backup)
+    monkeypatch.setattr(backup_tool, "MAX_MANIFEST_BYTES", 32)
+
+    with tempfile.TemporaryDirectory(prefix="vetmed-test-metadata-") as temporary:
+        with pytest.raises(ValueError, match="metadata memory limit"):
+            decrypt_backup(backup, PASSPHRASE, Path(temporary))
 
 
 def test_restore_lock_rejects_active_postgresql_client_sessions_and_releases_lock(monkeypatch):
