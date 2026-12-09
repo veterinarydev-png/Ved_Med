@@ -38,8 +38,8 @@ function Refresh-Path {
 function Install-WingetPackage([string]$Id, [string]$Name, [string]$Override = '') {
     if (!(Has-Command 'winget')) { throw "winget is missing. Install Microsoft's App Installer, then rerun to install $Name." }
     Write-Host "[Vet med] Installing $Name through winget..." -ForegroundColor Cyan
-    $Args = @('install', '--id', $Id, '--exact', '--accept-source-agreements', '--accept-package-agreements', '--silent')
-    if ($Override) { $Args += @('--override', $Override) }
+    $WingetArguments = @('install', '--id', $Id, '--exact', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+    if ($Override) { $WingetArguments += @('--override', $Override) }
     & winget @Args
     if ($LASTEXITCODE -ne 0) { throw "winget could not install $Name (exit code $LASTEXITCODE). Install it manually and rerun." }
     Refresh-Path
