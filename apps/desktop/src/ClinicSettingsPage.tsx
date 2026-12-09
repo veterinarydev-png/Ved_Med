@@ -46,7 +46,7 @@ export default function ClinicSettingsPage({onSaved}: {onSaved:(profile:ClinicPr
       <div className="form-row"><label>رقم الهاتف<input maxLength={40} value={profile.phone} onChange={e=>update('phone',e.target.value)} placeholder="+20…"/></label><label>البريد الإلكتروني<input type="email" maxLength={160} value={profile.email || ''} onChange={e=>update('email',e.target.value)}/></label></div>
       <label>العنوان<textarea rows={3} maxLength={2000} value={profile.address || ''} onChange={e=>update('address',e.target.value)}/></label>
       <div className="form-row"><label>رقم الترخيص<input maxLength={100} value={profile.license_number || ''} onChange={e=>update('license_number',e.target.value)}/></label><div className="fixed-currency-field"><span>العملة المالية</span><strong>الجنيه المصري (EGP · ج.م.)</strong><small>عملة ثابتة للنظام بالكامل، ولا يوجد خيار للدولار أو العملات الأجنبية.</small></div></div>
-      <div className="clinic-settings-footer"><small className="muted">التعديلات لا تغيّر سجلات الفواتير السابقة أو المبالغ المحفوظة.</small><button className="primary" disabled={saving}>{saving?'جارٍ الحفظ…':'حفظ بيانات العيادة'}</button></div>
+      <div className="clinic-settings-footer"><small className="muted">التعديلات لا تغيّر سجلات الفواتير السابقة أو المبالغ المحفوظة.</small><button type="submit" className="primary" disabled={saving}>{saving?'جارٍ الحفظ…':'حفظ بيانات العيادة'}</button></div>
     </form>
     {message && <div className="inline-success">{message}</div>}
   </section>;
