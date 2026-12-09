@@ -11,10 +11,9 @@
 - Baseline inspected for this maintenance update: `afbf236bb85ee643b9fd0d6d914b994f1a997ea7`.
 - GitLab is no longer part of the project CI plan; the obsolete `.gitlab-ci.yml` file is removed.
 - The primary repository intentionally contains no GitHub Actions workflows. Do not trigger Actions here.
-- The designated test copy is `mahmoudfarhatwork-hub/Ved_Med`. GitHub Actions should run there against an exact copied source SHA. Only commits with reviewed, passing evidence should be transferred back to the primary repository.
-- The secondary test workflow is configured in draft PR #8. Run [#48395241012](https://github.com/mahmoudfarhatwork-hub/Ved_Med/actions/runs/48395241012) on source mirror head `67d16a49df6b79425b0ab871e68f8abf821c26dd` failed before job steps started: all five Linux jobs report `runner_id = 0`, no steps and no downloadable logs; the Windows installer job was skipped.
-- Earlier run [#47516063559](https://github.com/mahmoudfarhatwork-hub/Ved_Med/actions/runs/47516063559) on 5 December 2026 shows the same no-runner/empty-steps pattern. This is an Actions runner/account execution blocker; it is not evidence that the tests passed or that the source code caused the failures.
-- No automated test case has executed on the current source head yet. Local code inspection is not a substitute for a test run.
+- The designated Actions test mirror is `inkstick339-spec/Test2_ved_med`. The complete source snapshot is copied there on branch `ci/test-run-2026-12-09`; the Windows release workflow is retained only in that test repository. The primary repository itself must remain free of GitHub Actions workflows.
+- The previous test mirror `mahmoudfarhatwork-hub/Ved_Med` is retired for CI after repeated hosted-runner allocation failures (`runner_id = 0`, no job steps or logs). Those attempts were infrastructure blockers, not source test results.
+- Automated validation of this exact source snapshot is pending until the new test mirror's Actions run completes. Do not report the new tests or installer build as passing before checking the run's final conclusion and installer artifact.
 
 ## Current source/release state
 
