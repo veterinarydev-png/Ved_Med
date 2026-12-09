@@ -4254,7 +4254,7 @@ async def audit_event_stream(
                     .outerjoin(User, AuditEvent.actor_user_id == User.id)
                     .where(AuditEvent.id > cursor)
                     .order_by(AuditEvent.id.asc())
-                    .limit(100)
+                    .limit(1)
                 ).all()
 
             if entries:
