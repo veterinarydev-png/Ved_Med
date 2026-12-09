@@ -770,5 +770,5 @@ function Modal({ title, onClose, children, className = '' }: {title: string; onC
     window.addEventListener('keydown',handleKeyDown);
     return () => window.removeEventListener('keydown',handleKeyDown);
   },[onClose]);
-  return <div className="modal-backdrop" onMouseDown={e => {if (e.target === e.currentTarget) onClose();}}><section className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><h2>{title}</h2><button type="button" onClick={onClose} aria-label="إغلاق">×</button></div>{children}</section></div>;
+  return <div className="modal-backdrop"><section className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><h2>{title}</h2><button type="button" onClick={onClose} aria-label="إغلاق">×</button></div>{children}</section></div>;
 }
