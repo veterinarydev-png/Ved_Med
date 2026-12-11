@@ -143,3 +143,8 @@ flowchart TB
 Buttons that mutate medical or financial data are rendered only when the current account has the matching create/edit/delete/print permission; the API repeats the permission check. The patient timeline only displays event families the caller may view. Audit-chain verification is an explicit action and its result is shown to the authorized operator.
 
 The following operational tools are still script-led rather than in-app buttons: Windows server deployment, USB backup, backup verification and destructive restore. They require a real Windows/PostgreSQL recovery drill before production acceptance.
+
+
+## Source and acceptance status — 11 December 2026
+
+This architecture describes the Local V1 source design, not proof of production deployment. The reviewed primary source commit is `53cbf68bb456688c1a9746b190d2de67b90bb4cf`; `0.4.21` remains unreleased and `v0.4.20` is the latest published installer. A successful test-mirror workflow does not establish real two-PC LAN, Windows restart/recovery or backup-restore acceptance. See [BUILD_STATUS.md](../BUILD_STATUS.md) for current release gates.
