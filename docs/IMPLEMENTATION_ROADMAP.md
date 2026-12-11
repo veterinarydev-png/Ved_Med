@@ -94,3 +94,15 @@ A release is not production-certified until the clinic records successful tests 
 - Retention/privacy review, code signing and SmartScreen handling.
 
 Use dummy data until all production gates are signed off.
+
+
+## Current status override — 11 December 2026
+
+This dated section supersedes older PR-state statements elsewhere in this roadmap:
+
+- Source candidate remains 0.4.21; latest published installer remains v0.4.20.
+- Primary Local V1 source commit reviewed: `53cbf68bb456688c1a9746b190d2de67b90bb4cf`.
+- Test mirror Workflow #22 passed 7/7 jobs on a different copied-source SHA. Exact-primary-SHA CI evidence is still required.
+- Real two-PC LAN, Windows reboot/recovery, separate-destination restore, signing and clinic acceptance remain open.
+- PR #29 Local/Cloud/Hybrid remains Draft and is not production-ready.
+- See [BUILD_STATUS.md](../BUILD_STATUS.md) for authoritative release gates.
