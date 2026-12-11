@@ -32,6 +32,8 @@ def create_certificates(output: Path, dns_name: str, server_ip: str) -> None:
         .add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, key_encipherment=False,
                                      content_commitment=False, data_encipherment=False, key_agreement=False,
                                      crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
         .sign(ca_key, hashes.SHA384())
     )
     san_items = [x509.DNSName(dns_name), x509.IPAddress(ipaddress.ip_address(server_ip))]
@@ -48,6 +50,8 @@ def create_certificates(output: Path, dns_name: str, server_ip: str) -> None:
         .add_extension(x509.KeyUsage(digital_signature=True, key_encipherment=True, key_cert_sign=False,
                                      content_commitment=False, data_encipherment=False, key_agreement=False,
                                      crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
     (output / "vetmed-root-ca.key.pem").write_bytes(ca_key.private_bytes(
@@ -89,6 +93,13 @@ def renew_server_certificate(output: Path, dns_name: str, server_ip: str) -> Non
         raise ValueError("Clinic root certificate does not permit certificate signing")
     if ca_cert.not_valid_before_utc > now or ca_cert.not_valid_after_utc <= now:
         raise ValueError("Clinic root certificate is outside its validity period")
+    try:
+        ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+    except x509.ExtensionNotFound as exc:
+        raise ValueError(
+            "Clinic root CA is missing a Subject Key Identifier; it predates the strict TLS profile. "
+            "Deliberate CA rotation and client re-join are required before server certificate renewal."
+        ) from exc
 
     public_format = serialization.PublicFormat.SubjectPublicKeyInfo
     encoding = serialization.Encoding.DER
@@ -128,6 +139,8 @@ def renew_server_certificate(output: Path, dns_name: str, server_ip: str) -> Non
             ),
             critical=True,
         )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_cert.public_key()), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
 

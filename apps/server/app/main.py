@@ -28,6 +28,7 @@ from .audit import append_audit, verify_audit_chain
 from .backup_tool import (
     acquire_sqlite_write_lock,
     release_sqlite_write_lock,
+    coordinated_backup_lock,
     coordinated_file_mutation_lock,
     create_backup as create_encrypted_backup,
     decrypt_backup,
@@ -453,27 +454,35 @@ def verify_backup_route(
     if not _BACKUP_FILENAME_PATTERN.fullmatch(filename):
         raise HTTPException(422, "Invalid backup filename")
     path = BACKUP_DIR / filename
-    if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
-        raise HTTPException(404, "Backup file not found")
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="vetmed-verify-", dir=DATA_DIR) as temp:
-            manifest = decrypt_backup(path, payload.passphrase, Path(temp))
-            info_path = Path(temp) / "payload" / "backup-info.json"
-            info = json.loads(info_path.read_text(encoding="utf-8"))
-        result = {
-            "valid": True,
-            "created_at": manifest.get("created_at"),
-            "file_count": len(manifest.get("files", [])),
-            "database_engine": info.get("database_engine"),
-            "size_bytes": path.stat().st_size,
-            "sha256": backup_sha256(path),
-        }
+        # Serialize verification with backup creation and file mutations. The
+        # SQLite request dependency is deliberately exempt for this exact route,
+        # so the audit write below can acquire the request lock after this one
+        # has been released without recursively taking a non-reentrant Lock.
+        with coordinated_backup_lock(DATABASE_URL):
+            if path.is_symlink() or not path.is_file() or path.resolve().parent != BACKUP_DIR.resolve():
+                raise HTTPException(404, "Backup file not found")
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="vetmed-verify-", dir=DATA_DIR) as temp:
+                manifest = decrypt_backup(path, payload.passphrase, Path(temp))
+                info_path = Path(temp) / "payload" / "backup-info.json"
+                info = json.loads(info_path.read_text(encoding="utf-8"))
+            result = {
+                "valid": True,
+                "created_at": manifest.get("created_at"),
+                "file_count": len(manifest.get("files", [])),
+                "database_engine": info.get("database_engine"),
+                "size_bytes": path.stat().st_size,
+                "sha256": backup_sha256(path),
+            }
+    except HTTPException:
+        raise
     except Exception as exc:
         _commit_backup_audit(db, request, user, "BACKUP_VERIFY_FAILED", filename, {"error_type": type(exc).__name__})
         raise HTTPException(422, "Backup verification failed. Check the passphrase and file integrity") from exc
     _commit_backup_audit(db, request, user, "BACKUP_VERIFY", filename, {"sha256": result["sha256"], "file_count": result["file_count"]})
     return result
+
 
 
 def _lock_clinic_profile_for_invoice_snapshot(db: Session) -> None:

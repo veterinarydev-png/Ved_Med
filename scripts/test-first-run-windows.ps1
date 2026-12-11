@@ -18,6 +18,7 @@ $InstallDir = Join-Path $env:ProgramFiles 'Vet med'
 $PackageRoot = Join-Path $InstallDir 'resources\server-package'
 $SetupScript = Join-Path $PackageRoot 'scripts\first-run-local-server.ps1'
 $ProgramDataRoot = Join-Path $env:ProgramData 'VetMed'
+$ServerRoot = Join-Path $ProgramDataRoot 'apps\server'
 $SecretsRoot = Join-Path $ProgramDataRoot 'secrets'
 $UseIsolatedPostgresInstaller = ![string]::IsNullOrWhiteSpace($PostgresInstallerPath)
 $ImagePostgresServiceName = 'postgresql-x64-14'
@@ -549,7 +550,6 @@ if (!$superPassword -or !$runtimePassword) {
     throw 'A provisioned PostgreSQL credential file is empty.'
 }
 
-$ServerRoot = Join-Path $ProgramDataRoot 'apps\server'
 $ServerPython = Join-Path $ServerRoot '.venv\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $ServerPython -PathType Leaf)) {
     throw 'The Local server Python environment is missing after first-run provisioning.'
@@ -674,6 +674,41 @@ Start-ScheduledTask -TaskName $ApiTaskName
 Wait-ForApi
 Write-Host '[PASS] PostgreSQL and API both recovered after service restart.' -ForegroundColor Green
 
+# Read the LAN endpoint from the exact join package produced by first-run setup.
+# The self-probe below verifies HTTPS on the server's selected LAN address; it is
+# deliberately not represented as a second-device LAN acceptance test.
+$joinPackagePath = Join-Path $env:PUBLIC 'Documents\Vet med\VetMed-Clinic-Join.zip'
+if (!(Test-Path -LiteralPath $joinPackagePath -PathType Leaf)) {
+    throw "The local first-run flow did not produce its clinic join package: $joinPackagePath"
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$joinArchive = [System.IO.Compression.ZipFile]::OpenRead($joinPackagePath)
+try {
+    $joinInfoEntry = $joinArchive.GetEntry('clinic.json')
+    if (!$joinInfoEntry) { throw 'The clinic join package does not contain clinic.json.' }
+    $joinInfoReader = New-Object System.IO.StreamReader($joinInfoEntry.Open())
+    try {
+        $clinicJoinInfo = ConvertFrom-Json -InputObject $joinInfoReader.ReadToEnd()
+    }
+    finally {
+        $joinInfoReader.Dispose()
+    }
+}
+finally {
+    $joinArchive.Dispose()
+}
+$clinicServerIp = $null
+$clinicServerIpText = [string]$clinicJoinInfo.server_ip
+if (![System.Net.IPAddress]::TryParse($clinicServerIpText, [ref]$clinicServerIp) -or
+    $clinicServerIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+    throw "The generated clinic join package has an invalid LAN IPv4 address: '$clinicServerIpText'."
+}
+$clinicApiPort = [int]$clinicJoinInfo.api_port
+if ($clinicApiPort -lt 1 -or $clinicApiPort -gt 65535) {
+    throw "The generated clinic join package has an invalid API port: '$clinicApiPort'."
+}
+$lanApiUrl = 'https://{0}:{1}/health/ready' -f $clinicServerIp.ToString(), $clinicApiPort
+
 # Verify that the machine-wide CA trust works for a standard employee account,
 # not only for the elevated installer account used by this acceptance script.
 $standardUserName = 'VetMedCiUser' + [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -684,6 +719,8 @@ $securePassword = ConvertTo-SecureString -String $plainPassword -AsPlainText -Fo
 $probeRoot = $null
 $probeScript = $null
 $probeResult = $null
+$probeStdOut = $null
+$probeStdErr = $null
 $standardUserCreated = $false
 $probeBody = @'
 $ErrorActionPreference = 'Stop'
@@ -725,24 +762,35 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $health = Invoke-RestMethod -Uri '__API_URL__' -TimeoutSec 15 -UseBasicParsing
     if ($health.status -ne 'ready' -or $health.database -ne 'reachable' -or $health.storage -ne 'writable') {
-        throw "The standard-user HTTPS probe returned an unexpected health response: $($health | ConvertTo-Json -Compress)"
+        throw "The standard-user localhost HTTPS probe returned an unexpected health response: $($health | ConvertTo-Json -Compress)"
     }
 
-    [IO.File]::WriteAllText('__RESULT_PATH__', "[PASS] Standard non-admin user '$($identity.Name)' verified LocalMachine\Root and completed the trusted clinic HTTPS health check.")
+    $lanHealth = Invoke-RestMethod -Uri '__LAN_API_URL__' -TimeoutSec 15 -UseBasicParsing
+    if ($lanHealth.status -ne 'ready' -or $lanHealth.database -ne 'reachable' -or $lanHealth.storage -ne 'writable') {
+        throw "The standard-user server-LAN-address HTTPS probe returned an unexpected health response: $($lanHealth | ConvertTo-Json -Compress)"
+    }
+
+    $successMessage = "[PASS] Standard non-admin user '$($identity.Name)' verified LocalMachine\Root and completed trusted HTTPS health checks on localhost and the server LAN address."
+    [IO.File]::WriteAllText('__RESULT_PATH__', $successMessage)
+    Write-Output $successMessage
     exit 0
 }
 catch {
-    [IO.File]::WriteAllText('__RESULT_PATH__', $_.Exception.ToString())
+    $diagnostic = $_.Exception.ToString()
+    try {
+        [IO.File]::WriteAllText('__RESULT_PATH__', $diagnostic)
+    }
+    catch {
+        [Console]::Error.WriteLine("Could not write the standard-user probe diagnostic file: $($_.Exception.Message)")
+    }
+    # Always emit the original exception too; the parent captures stderr before
+    # trying to read the child-writable result marker.
+    [Console]::Error.WriteLine($diagnostic)
     exit 1
 }
 '@
-$probeBody = $probeBody.Replace('__CA_THUMBPRINT__', $clinicCaThumbprint).
-    Replace('__CA_RAWDATA__', $clinicCaRawData).
-    Replace('__API_URL__', $ApiUrl).
-    Replace('__RESULT_PATH__', $probeResult)
-
 try {
-    New-LocalUser -Name $standardUserName -Password $securePassword -PasswordNeverExpires -UserMayNotChangePassword -Description 'Temporary Vet med CI standard-user TLS acceptance account' | Out-Null
+    New-LocalUser -Name $standardUserName -Password $securePassword -PasswordNeverExpires -UserMayNotChangePassword -Description 'Vet med CI TLS test user' | Out-Null
     $standardUserCreated = $true
     $standardPrincipal = New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME, $standardUserName)
     $standardSid = $standardPrincipal.Translate([System.Security.Principal.SecurityIdentifier]).Value
@@ -756,13 +804,37 @@ try {
     # account access to its probe script and result marker.
     $probeRoot = Join-Path $env:PUBLIC ("VetMed-StandardUserProbe-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $probeRoot | Out-Null
-    $probeAclOutput = @(& icacls.exe $probeRoot /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' "*$($standardSid):(OI)(CI)M" 2>&1)
+    $runnerIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $runnerSid = $runnerIdentity.User.Value
+    }
+    finally {
+        $runnerIdentity.Dispose()
+    }
+    if ([string]::IsNullOrWhiteSpace($runnerSid)) {
+        throw 'Could not resolve the Windows SID of the first-run acceptance process.'
+    }
+
+    # The CI/setup process reads the child result after running it as a standard
+    # user. Grant that exact SID inheritable Full Control; relying only on the
+    # Administrators group can fail with filtered/service logon tokens.
+    $runnerAce = '*' + $runnerSid + ':(OI)(CI)F'
+    $probeAclOutput = @(& icacls.exe $probeRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' $runnerAce "*$($standardSid):(OI)(CI)M" 2>&1)
     $probeAclExitCode = $LASTEXITCODE
     if ($probeAclExitCode -ne 0) {
-        throw "Could not grant the temporary standard user access to the HTTPS probe folder: $($probeAclOutput -join ' ')"
+        throw "Could not configure isolated HTTPS probe ACLs (runner SID $runnerSid; standard user SID $standardSid): $($probeAclOutput -join ' ')"
     }
     $probeScript = Join-Path $probeRoot 'probe.ps1'
     $probeResult = Join-Path $probeRoot 'result.log'
+    $probeStdOut = Join-Path $probeRoot 'stdout.log'
+    $probeStdErr = Join-Path $probeRoot 'stderr.log'
+
+    # Resolve every placeholder only after the diagnostic destination exists.
+    $probeBody = $probeBody.Replace('__CA_THUMBPRINT__', $clinicCaThumbprint).
+        Replace('__CA_RAWDATA__', $clinicCaRawData).
+        Replace('__API_URL__', $ApiUrl).
+        Replace('__LAN_API_URL__', $lanApiUrl).
+        Replace('__RESULT_PATH__', $probeResult)
 
     [IO.File]::WriteAllText($probeScript, $probeBody, (New-Object System.Text.UTF8Encoding($false)))
     $credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$standardUserName", $securePassword)
@@ -774,20 +846,46 @@ try {
         'Bypass',
         '-File',
         ('"' + $probeScript + '"')
-    ) -Credential $credential -Wait -PassThru -WindowStyle Hidden
+    ) -Credential $credential -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $probeStdOut -RedirectStandardError $probeStdErr
 
     if ($probe.ExitCode -ne 0) {
-        $probeDetails = if (Test-Path -LiteralPath $probeResult -PathType Leaf) {
-            Get-Content -LiteralPath $probeResult -Raw
-        } else {
-            'The standard-user probe did not create a diagnostic result file.'
+        $probeDiagnostics = @()
+        foreach ($diagnosticPath in @($probeStdErr, $probeStdOut, $probeResult)) {
+            if (Test-Path -LiteralPath $diagnosticPath -PathType Leaf) {
+                try {
+                    $diagnosticText = Get-Content -LiteralPath $diagnosticPath -Raw -ErrorAction Stop
+                    if (![string]::IsNullOrWhiteSpace($diagnosticText)) { $probeDiagnostics += $diagnosticText.Trim() }
+                }
+                catch {
+                    $probeDiagnostics += "Could not read standard-user probe diagnostics from '$diagnosticPath': $($_.Exception.Message)"
+                }
+            }
         }
+        if ($probeDiagnostics.Count -eq 0) {
+            $probeDiagnostics = @('The standard-user probe exited without writing result, stdout, or stderr diagnostics.')
+        }
+        $probeDetails = $probeDiagnostics -join [Environment]::NewLine
         throw "Standard-user clinic HTTPS acceptance failed (exit $($probe.ExitCode)): $probeDetails"
     }
-    if (!(Test-Path -LiteralPath $probeResult -PathType Leaf)) {
-        throw 'The standard-user HTTPS probe exited successfully without writing its required result marker.'
+    $probeSuccessText = $null
+    foreach ($successPath in @($probeStdOut, $probeResult)) {
+        if (Test-Path -LiteralPath $successPath -PathType Leaf) {
+            try {
+                $candidateText = Get-Content -LiteralPath $successPath -Raw -ErrorAction Stop
+                if ($candidateText -match '\[PASS\] Standard non-admin user') {
+                    $probeSuccessText = $candidateText.Trim()
+                    break
+                }
+            }
+            catch {
+                Write-Warning "Could not read one standard-user success marker '$successPath': $($_.Exception.Message)"
+            }
+        }
     }
-    Get-Content -LiteralPath $probeResult
+    if ([string]::IsNullOrWhiteSpace($probeSuccessText)) {
+        throw 'The standard-user HTTPS probe exited successfully without a readable PASS marker in stdout or its result file.'
+    }
+    Write-Host $probeSuccessText
 }
 finally {
     if ($standardUserCreated) {

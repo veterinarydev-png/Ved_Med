@@ -244,6 +244,15 @@ trap {
         Write-Host "[FAILED] $Failure" -ForegroundColor Red
         Stop-Transcript | Out-Null
     } catch { }
+    # After closing the transcript, restamp its DACL so the same elevated setup
+    # identity can retrieve the original failure from the acceptance harness.
+    try {
+        if (Test-Path -LiteralPath $SetupLog -PathType Leaf) {
+            Set-RestrictedAcl -Path $SetupLog
+        }
+    } catch {
+        Write-Warning "Could not reapply the protected setup-log ACL: $($_.Exception.Message)"
+    }
     exit 1
 }
 try {
@@ -723,13 +732,23 @@ if (Test-Path -LiteralPath $VenvPython -PathType Leaf) {
     # Clinic records, PostgreSQL data and uploaded files are stored elsewhere.
     $existingPythonVersion = ''
     try {
-        $existingPythonVersion = (& $VenvPython -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")').Trim()
+        # Avoid embedded quotes inside a PowerShell native argument: Windows
+        # command-line parsing can strip them before Python receives the code.
+        $existingPythonVersionOutput = @(& $VenvPython -c 'import sys; print(chr(46).join(map(str, sys.version_info[:3])))' 2>&1)
         $existingPythonExitCode = $LASTEXITCODE
+        if ($existingPythonExitCode -eq 0 -and $existingPythonVersionOutput.Count -gt 0) {
+            $existingPythonVersion = ($existingPythonVersionOutput -join '').Trim()
+        }
     }
     catch {
         $existingPythonExitCode = 1
     }
-    if ($existingPythonExitCode -ne 0 -or [version]$existingPythonVersion -lt [version]'3.14.10' -or [version]$existingPythonVersion -ge [version]'3.15.0') {
+    if (
+        $existingPythonExitCode -ne 0 -or
+        [string]::IsNullOrWhiteSpace($existingPythonVersion) -or
+        [version]$existingPythonVersion -lt [version]'3.14.10' -or
+        [version]$existingPythonVersion -ge [version]'3.15.0'
+    ) {
         Write-Host "[Vet med] Rebuilding the Python environment (existing interpreter: '$existingPythonVersion'; required: 3.14.10 or newer 3.14)..." -ForegroundColor Cyan
         $rebuildVenv = $true
     }
@@ -747,7 +766,16 @@ if (!(Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
         throw 'Could not create the Vet med Python 3.14 environment.'
     }
 }
-$venvVersion = (& $VenvPython -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")').Trim()
+$venvVersionOutput = @(& $VenvPython -c 'import sys; print(chr(46).join(map(str, sys.version_info[:3])))' 2>&1)
+$venvVersionExitCode = $LASTEXITCODE
+$venvVersion = ''
+if ($venvVersionExitCode -eq 0 -and $venvVersionOutput.Count -gt 0) {
+    $venvVersion = ($venvVersionOutput -join '').Trim()
+}
+if ($venvVersionExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($venvVersion)) {
+    $versionDetails = ($venvVersionOutput -join [Environment]::NewLine).Trim()
+    throw "Could not read the Vet med Python environment version (exit code $venvVersionExitCode). $versionDetails"
+}
 & $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
 $venvVersionExitCode = $LASTEXITCODE
 if ($venvVersionExitCode -ne 0) {
@@ -799,8 +827,48 @@ try {
 finally {
     $certificateSetupIdentity.Dispose()
 }
-& icacls.exe $certDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${certificateSetupSid}:(OI)(CI)F" /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not secure the local certificate private keys.' }
+# Protect the certificate directory and assign the required identities explicitly.
+# Apply file ACLs individually rather than relying on inheritance for the public
+# CA or private key files on a freshly created Windows directory.
+$certificateSystemDirectoryAce = '*S-1-5-18:(OI)(CI)F'
+$certificateAdministratorsDirectoryAce = '*S-1-5-32-544:(OI)(CI)F'
+$certificateSetupDirectoryAce = "*${certificateSetupSid}:(OI)(CI)F"
+$certificateDirectoryAclOutput = @(
+    & icacls.exe $certDirectory /inheritance:r /grant:r `
+        $certificateSystemDirectoryAce `
+        $certificateAdministratorsDirectoryAce `
+        $certificateSetupDirectoryAce 2>&1
+)
+$certificateDirectoryAclExitCode = $LASTEXITCODE
+if ($certificateDirectoryAclExitCode -ne 0) {
+    throw "Could not secure the local certificate directory (icacls exit $certificateDirectoryAclExitCode): $($certificateDirectoryAclOutput -join ' ')"
+}
+
+$certificateFilePaths = @(
+    $serverCertificate,
+    $serverKey,
+    $rootCertificate,
+    $rootKey,
+    $rootDerCertificate
+)
+$certificateSystemFileAce = '*S-1-5-18:F'
+$certificateAdministratorsFileAce = '*S-1-5-32-544:F'
+$certificateSetupFileAce = "*${certificateSetupSid}:F"
+foreach ($certificateFilePath in $certificateFilePaths) {
+    if (!(Test-Path -LiteralPath $certificateFilePath -PathType Leaf)) {
+        throw "A required certificate file is missing before ACL hardening: $certificateFilePath"
+    }
+    $certificateFileAclOutput = @(
+        & icacls.exe $certificateFilePath /inheritance:r /grant:r `
+            $certificateSystemFileAce `
+            $certificateAdministratorsFileAce `
+            $certificateSetupFileAce 2>&1
+    )
+    $certificateFileAclExitCode = $LASTEXITCODE
+    if ($certificateFileAclExitCode -ne 0) {
+        throw "Could not secure certificate file $certificateFilePath (icacls exit $certificateFileAclExitCode): $($certificateFileAclOutput -join ' ')"
+    }
+}
 
 # Verify the exact setup identity can still read the public trust anchor after
 # the private certificate directory ACLs have been applied.

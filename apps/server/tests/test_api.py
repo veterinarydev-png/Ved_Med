@@ -1321,7 +1321,7 @@ def test_legacy_vmbk01_backup_remains_readable(tmp_path):
 
 
 def test_remote_postgres_backup_requires_verified_tls_and_trusted_ca(tmp_path):
-    from urllib.parse import quote
+    from urllib.parse import parse_qs, quote, urlsplit
     from app.backup_tool import pg_connection_string, pg_env
 
     remote_url = "postgresql+psycopg://vetmed:secret@db.example.test:5432/vetmed"
@@ -1336,7 +1336,8 @@ def test_remote_postgres_backup_requires_verified_tls_and_trusted_ca(tmp_path):
     assert env["PGSSLROOTCERT"] == str(ca_file.resolve())
     dsn = pg_connection_string(configured)
     assert "sslmode=verify-full" in dsn
-    assert f"sslrootcert={ca_file.resolve()}" in dsn
+    parsed_dsn = urlsplit(dsn)
+    assert parse_qs(parsed_dsn.query)["sslrootcert"][0] == str(ca_file.resolve())
 
 
 def test_postgres_backup_uses_driver_free_libpq_connection_string():
