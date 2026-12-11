@@ -40,8 +40,13 @@ $VenvDirectory = Join-Path $Server '.venv'
 $Python = Join-Path $VenvDirectory 'Scripts\python.exe'
 $rebuildVenv = $false
 if (Test-Path -LiteralPath $Python -PathType Leaf) {
-  $existingVersion = (& $Python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")').Trim()
-  if ($LASTEXITCODE -ne 0 -or $existingVersion -cne '3.14') { $rebuildVenv = $true }
+  $existingVersionOutput = @(& $Python -c 'import sys; print(chr(46).join(map(str, sys.version_info[:2])))' 2>&1)
+  $existingVersionExitCode = $LASTEXITCODE
+  $existingVersion = ''
+  if ($existingVersionExitCode -eq 0 -and $existingVersionOutput.Count -gt 0) {
+    $existingVersion = ($existingVersionOutput -join '').Trim()
+  }
+  if ($existingVersionExitCode -ne 0 -or $existingVersion -cne '3.14') { $rebuildVenv = $true }
 }
 if ($rebuildVenv -and (Test-Path -LiteralPath $VenvDirectory)) {
   Remove-Item -LiteralPath $VenvDirectory -Recurse -Force
@@ -51,7 +56,16 @@ if (!(Test-Path -LiteralPath $Python -PathType Leaf)) {
   & $PythonLauncher.Source -3.14 -m venv $VenvDirectory
   if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $Python -PathType Leaf)) { throw 'Could not create the Python 3.14 Vet med environment.' }
 }
-$venvVersion = (& $Python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")').Trim()
+$venvVersionOutput = @(& $Python -c 'import sys; print(chr(46).join(map(str, sys.version_info[:3])))' 2>&1)
+$venvVersionExitCode = $LASTEXITCODE
+$venvVersion = ''
+if ($venvVersionExitCode -eq 0 -and $venvVersionOutput.Count -gt 0) {
+  $venvVersion = ($venvVersionOutput -join '').Trim()
+}
+if ($venvVersionExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($venvVersion)) {
+  $versionDetails = ($venvVersionOutput -join [Environment]::NewLine).Trim()
+  throw "Could not read the Vet med Python environment version (exit code $venvVersionExitCode). $versionDetails"
+}
 & $Python -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
 $venvVersionExitCode = $LASTEXITCODE
 if ($venvVersionExitCode -ne 0) { throw "The Vet med virtual environment must run Python 3.14.10 or newer 3.14 (detected '$venvVersion')." }
@@ -155,17 +169,24 @@ if ($LASTEXITCODE -ne 0) {
 $TlsCertificateDirectory = Join-Path $Server 'certs'
 $TlsCertificate = Join-Path $TlsCertificateDirectory 'vetmed-server.crt.pem'
 $TlsPrivateKey = Join-Path $TlsCertificateDirectory 'vetmed-server.key.pem'
+$TlsRootCertificate = Join-Path $TlsCertificateDirectory 'vetmed-root-ca.crt.pem'
 $HasTlsCertificate = Test-Path -LiteralPath $TlsCertificate -PathType Leaf
 $HasTlsPrivateKey = Test-Path -LiteralPath $TlsPrivateKey -PathType Leaf
+$HasTlsRootCertificate = Test-Path -LiteralPath $TlsRootCertificate -PathType Leaf
 if ($HasTlsCertificate -ne $HasTlsPrivateKey) {
   throw 'The Vet med TLS server certificate/key pair is incomplete. Restore both files before registering the API task.'
+}
+if ($HasTlsCertificate -and !$HasTlsRootCertificate) {
+  throw 'The Vet med clinic root CA certificate is missing. Restore it before registering the API task.'
 }
 if ($HasTlsCertificate) {
   & icacls.exe $TlsCertificateDirectory /grant "${ServiceSid}:(RX)" | Out-Null
   if ($LASTEXITCODE -ne 0) {
     throw 'Could not grant LocalService directory traversal/read access to the TLS certificate directory.'
   }
-  foreach ($TlsFile in @($TlsCertificate, $TlsPrivateKey)) {
+  # Runtime preflight verifies the server certificate against this public CA
+  # certificate. Grant read access to it, but never to the CA signing key.
+  foreach ($TlsFile in @($TlsCertificate, $TlsPrivateKey, $TlsRootCertificate)) {
     & icacls.exe $TlsFile /grant "${ServiceSid}:R" | Out-Null
     if ($LASTEXITCODE -ne 0) {
       throw "Could not grant LocalService read access to the required TLS file: $TlsFile"

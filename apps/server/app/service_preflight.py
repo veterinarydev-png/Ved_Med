@@ -84,6 +84,38 @@ def validate_tls_certificate(certificate_path: Path) -> timedelta:
     except (InvalidSignature, TypeError, ValueError) as exc:
         raise ValueError("The Vet med TLS server certificate signature does not match the configured clinic root CA") from exc
 
+    try:
+        root_subject_key_identifier = root_certificate.extensions.get_extension_for_oid(
+            ExtensionOID.SUBJECT_KEY_IDENTIFIER
+        ).value
+    except x509.ExtensionNotFound as exc:
+        raise ValueError(
+            "The Vet med clinic root CA is missing a Subject Key Identifier. "
+            "This legacy CA requires deliberate rotation and client re-join before HTTPS can be used."
+        ) from exc
+    try:
+        leaf_subject_key_identifier = certificate.extensions.get_extension_for_oid(
+            ExtensionOID.SUBJECT_KEY_IDENTIFIER
+        ).value
+    except x509.ExtensionNotFound as exc:
+        raise ValueError(
+            "The Vet med TLS server certificate is missing a Subject Key Identifier; renew the server certificate."
+        ) from exc
+    try:
+        authority_key_identifier = certificate.extensions.get_extension_for_oid(
+            ExtensionOID.AUTHORITY_KEY_IDENTIFIER
+        ).value
+    except x509.ExtensionNotFound as exc:
+        raise ValueError(
+            "The Vet med TLS server certificate is missing an Authority Key Identifier; renew the server certificate."
+        ) from exc
+    if authority_key_identifier.key_identifier != root_subject_key_identifier.digest:
+        raise ValueError(
+            "The Vet med TLS server certificate Authority Key Identifier does not match the configured clinic root CA."
+        )
+    if not leaf_subject_key_identifier.digest:
+        raise ValueError("The Vet med TLS server certificate has an empty Subject Key Identifier.")
+
     san = certificate.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME).value
     if "vetmed.local" not in san.get_values_for_type(x509.DNSName):
         raise ValueError("The Vet med TLS server certificate is missing the required vetmed.local DNS SAN")

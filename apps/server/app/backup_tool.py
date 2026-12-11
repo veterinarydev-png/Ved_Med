@@ -49,7 +49,7 @@ def derive_key(passphrase: str, salt: bytes) -> bytes:
     return kdf.derive(passphrase.encode("utf-8"))
 
 
-def _pg_ssl_options(parsed) -> tuple[str, str | None]:
+def _pg_ssl_options(parsed) -> tuple[str | None, str | None]:
     """Require verified TLS for remote PostgreSQL; allow the packaged loopback DB."""
     host = (parsed.host or "").strip().lower()
     loopback = host in {"localhost", "127.0.0.1", "::1"}
@@ -61,17 +61,18 @@ def _pg_ssl_options(parsed) -> tuple[str, str | None]:
 
     if loopback:
         # The Windows installer binds its dedicated PostgreSQL instance to
-        # loopback on this same host. Remote hosts never use this exception.
-        mode = configured_mode or "disable"
+        # loopback on this same host. Leave libpq's secure default negotiation
+        # untouched unless the operator explicitly configured a mode.
+        mode = configured_mode or None
         if mode in {"verify-ca", "verify-full"} and not root_cert:
             raise RuntimeError("PostgreSQL TLS verification requires a trusted CA file.")
         if root_cert and not Path(root_cert).expanduser().is_file():
             raise RuntimeError(f"PostgreSQL trusted CA file does not exist: {root_cert}")
         return mode, str(Path(root_cert).expanduser().resolve()) if root_cert else None
 
-    if configured_mode and configured_mode != "verify-full":
+    if configured_mode != "verify-full":
         raise RuntimeError(
-            "Remote PostgreSQL backup/restore requires sslmode=verify-full; weaker SSL modes are refused."
+            "Remote PostgreSQL backup/restore requires sslmode=verify-full; weaker or missing SSL modes are refused."
         )
     if not root_cert:
         raise RuntimeError(
@@ -91,7 +92,10 @@ def pg_env(url: str) -> tuple[list[str], dict[str, str]]:
     env = os.environ.copy()
     if parsed.password:
         env["PGPASSWORD"] = parsed.password
-    env["PGSSLMODE"] = sslmode
+    if sslmode:
+        env["PGSSLMODE"] = sslmode
+    else:
+        env.pop("PGSSLMODE", None)
     if root_cert:
         env["PGSSLROOTCERT"] = root_cert
     else:
@@ -113,7 +117,10 @@ def pg_connection_string(url: str) -> str:
         raise ValueError("Not a PostgreSQL URL")
     sslmode, root_cert = _pg_ssl_options(parsed)
     query = dict(parsed.query)
-    query["sslmode"] = sslmode
+    if sslmode:
+        query["sslmode"] = sslmode
+    else:
+        query.pop("sslmode", None)
     if root_cert:
         query["sslrootcert"] = root_cert
     else:

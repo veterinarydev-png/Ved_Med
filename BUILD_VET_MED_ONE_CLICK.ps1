@@ -40,7 +40,7 @@ function Install-WingetPackage([string]$Id, [string]$Name, [string]$Override = '
     Write-Host "[Vet med] Installing $Name through winget..." -ForegroundColor Cyan
     $WingetArguments = @('install', '--id', $Id, '--exact', '--accept-source-agreements', '--accept-package-agreements', '--silent')
     if ($Override) { $WingetArguments += @('--override', $Override) }
-    & winget @Args
+    & winget @WingetArguments
     if ($LASTEXITCODE -ne 0) { throw "winget could not install $Name (exit code $LASTEXITCODE). Install it manually and rerun." }
     Refresh-Path
 }

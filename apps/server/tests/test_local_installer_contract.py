@@ -111,7 +111,30 @@ def test_first_run_acl_preserves_exact_setup_identity_for_logs_and_certificate_a
     assert '"*${setupSid}:(OI)(CI)F"' in script
     assert '"*${setupSid}:F"' in script
     assert '"*${certificateSetupSid}:(OI)(CI)F"' in script
+    assert '"*${certificateSetupSid}:F"' in script
+    assert "$certificateFilePaths = @(" in script
+    assert "foreach ($certificateFilePath in $certificateFilePaths)" in script
+    assert "icacls.exe $certificateFilePath /inheritance:r /grant:r" in script
     assert "The setup identity '$certificateSetupSid' cannot read the public clinic CA" in script
+    assert "Set-RestrictedAcl -Path $SetupLog" in script
+
+
+def test_first_run_applies_explicit_restricted_acl_to_every_certificate_file():
+    script = _first_run_script()
+    file_acl_start = script.index("$certificateFilePaths = @(")
+    file_acl_end = script.index("# Verify the exact setup identity", file_acl_start)
+    file_acl = script[file_acl_start:file_acl_end]
+
+    assert "$serverCertificate" in file_acl
+    assert "$serverKey" in file_acl
+    assert "$rootCertificate" in file_acl
+    assert "$rootKey" in file_acl
+    assert "$rootDerCertificate" in file_acl
+    assert "'*S-1-5-18:F'" in file_acl
+    assert "'*S-1-5-32-544:F'" in file_acl
+    assert '"*${certificateSetupSid}:F"' in file_acl
+    assert "/inheritance:r /grant:r" in file_acl
+    assert "/T /C" not in file_acl
 
 def test_local_setup_imports_and_verifies_clinic_ca_in_local_machine_root_store():
     repository_root = Path(__file__).resolve().parents[3]
@@ -163,6 +186,71 @@ def test_first_run_windows_acceptance_checks_tls_as_a_temporary_standard_user():
     assert "Remove-LocalUser" in script
 
 
+def test_standard_user_probe_resolves_diagnostic_path_before_template_substitution():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    create_root = script.index("$probeRoot = Join-Path $env:PUBLIC")
+    set_result_path = script.index("$probeResult = Join-Path $probeRoot 'result.log'")
+    substitute_result_path = script.index("Replace('__RESULT_PATH__', $probeResult)")
+    write_probe_script = script.index("[IO.File]::WriteAllText($probeScript, $probeBody")
+    assert create_root < set_result_path < substitute_result_path < write_probe_script
+    assert "$runnerSid = $runnerIdentity.User.Value" in script
+    assert "$runnerAce = '*' + $runnerSid + ':(OI)(CI)F'" in script
+    assert "'*S-1-5-18:(OI)(CI)F'" in script
+    assert "'*S-1-5-32-544:(OI)(CI)F'" in script
+    assert '"*$($standardSid):(OI)(CI)M"' in script
+    assert "Write-Output $successMessage" in script
+    assert "Could not read standard-user probe diagnostics from" in script
+    assert '[Console]::Error.WriteLine($diagnostic)' in script
+    assert "-RedirectStandardOutput $probeStdOut" in script
+    assert "-RedirectStandardError $probeStdErr" in script
+    assert "without a readable PASS marker in stdout or its result file" in script
+
+
+def test_standard_user_acceptance_probes_the_generated_server_lan_address():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    assert "Vet med\\VetMed-Clinic-Join.zip" in script
+    assert "GetEntry('clinic.json')" in script
+    assert "$clinicJoinInfo.server_ip" in script
+    assert "$clinicJoinInfo.api_port" in script
+    assert "$lanApiUrl = 'https://{0}:{1}/health/ready'" in script
+    assert "$lanHealth = Invoke-RestMethod -Uri '__LAN_API_URL__'" in script
+    assert "server-LAN-address HTTPS probe" in script
+    assert "not represented as a second-device LAN acceptance test" in script
+
+
+def test_separate_windows_lan_client_acceptance_requires_a_different_device_and_checks_api_and_db_isolation():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "tests" / "windows" / "acceptance" / "lan-client-acceptance.ps1").read_text(encoding="utf-8")
+    assert "Get-NetIPAddress -AddressFamily IPv4" in script
+    assert "Run this acceptance test on a different Windows client device." in script
+    assert "LocalMachine" in script and "StoreName]::Root" in script
+    assert "GetHostAddresses" in script
+    assert "https://$($clinic.hostname)" in script
+    assert "serverIp):$apiPort/health/ready" in script
+    assert "/api/public/clinic" in script
+    assert "ConcurrentRequests" in script and "Task]::WhenAll" in script
+    assert "PostgreSQL port 55432 is reachable from the LAN client" in script
+    assert "No patient records or credentials were created or changed." in script
+
+
+def test_windows_reboot_acceptance_requires_explicit_restart_and_checks_full_os_boot():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "tests" / "windows" / "acceptance" / "reboot-recovery-acceptance.ps1").read_text(encoding="utf-8")
+    assert "ArmAndRestart" in script and "AfterReboot" in script
+    assert "Restart-Computer -Force" in script
+    assert "New-ScheduledTaskTrigger -AtStartup" in script
+    assert "New-ScheduledTaskPrincipal -UserId 'SYSTEM'" in script
+    assert "LastBootUpTime" in script and "armed_at_utc" in script
+    assert "Pre-reboot baseline is not healthy" in script
+    assert "is not assigned to this machine" in script
+    assert "VetMedPostgreSQL17" in script and "VetMed API" in script
+    assert "health/ready" in script
+    assert "Write-RebootReport -Status 'PASS'" in script
+    assert "Write-RebootReport -Status 'FAIL'" in script
+
+
 def _join_clinic_script() -> str:
     repository_root = Path(__file__).resolve().parents[3]
     path = repository_root / "scripts" / "join-clinic.ps1"
@@ -190,6 +278,16 @@ def _api_task_script() -> str:
     repository_root = Path(__file__).resolve().parents[3]
     path = repository_root / "scripts" / "install-api-task.ps1"
     return path.read_text(encoding="utf-8")
+
+
+def test_first_run_acceptance_defines_server_root_before_first_use():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "test-first-run-windows.ps1").read_text(encoding="utf-8")
+    declaration = "$ServerRoot = Join-Path $ProgramDataRoot 'apps\\server'"
+    first_use = "$clinicCaPath = Join-Path $ServerRoot 'certs\\vetmed-root-ca.cer'"
+    assert declaration in script
+    assert script.index(declaration) < script.index(first_use)
+    assert script.count(declaration) == 1
 
 
 def test_first_run_selects_ipv4_from_active_private_clinic_adapter_and_scopes_firewall():
@@ -237,8 +335,13 @@ def test_api_service_has_scoped_file_permissions_and_cannot_read_ca_signing_key(
     assert script.index('& icacls.exe $EnvPath /grant') < script.index('Register-ScheduledTask')
     assert "$TlsCertificateDirectory = Join-Path $Server 'certs'" in script
     assert '& icacls.exe $TlsCertificateDirectory /grant "${ServiceSid}:(RX)"' in script
+    assert "$TlsRootCertificate = Join-Path $TlsCertificateDirectory 'vetmed-root-ca.crt.pem'" in script
+    assert "$HasTlsRootCertificate = Test-Path -LiteralPath $TlsRootCertificate" in script
+    assert "if ($HasTlsCertificate -and !$HasTlsRootCertificate)" in script
+    assert 'foreach ($TlsFile in @($TlsCertificate, $TlsPrivateKey, $TlsRootCertificate))' in script
     assert '& icacls.exe $TlsFile /grant "${ServiceSid}:R"' in script
     assert "vetmed-server.crt.pem" in script and "vetmed-server.key.pem" in script
+    assert "vetmed-root-ca.crt.pem" in script
     assert "vetmed-root-ca.key.pem" in script
     assert script.index('& icacls.exe $TlsFile /grant') < script.index('/deny "${ServiceSid}:R"')
 
@@ -422,6 +525,10 @@ def test_tls_renewal_helper_is_bundled_and_preserves_the_clinic_ca():
     assert "Stop-ScheduledTask -TaskName $TaskName" in renewal
     assert "Wait-VetMedApiReady" in renewal
     assert "vetmed-server.crt.pem" in renewal and "vetmed-server.key.pem" in renewal
+    assert "$RootCertificate = Join-Path $CertDirectory 'vetmed-root-ca.crt.pem'" in renewal
+    assert "foreach ($file in @($ServerCertificate, $ServerPrivateKey, $RootCertificate))" in renewal
+    assert "& icacls.exe $file /grant '*S-1-5-19:R'" in renewal
+    assert "vetmed-root-ca.key.pem" in renewal and "/deny '*S-1-5-19:R'" in renewal
     assert "'renew-lan-server-certificate.ps1'" in bundle
     assert "scripts\\renew-lan-server-certificate.ps1" in first_run
     assert "def renew_server_certificate(" in tls
@@ -584,7 +691,11 @@ def test_local_first_run_acceptance_compares_database_to_bundled_alembic_head():
 
 def test_first_run_script_is_single_complete_local_only_powershell_program():
     script = _first_run_script()
-    assert script.rstrip().endswith("Stop-Transcript | Out-Null")
+    # The setup transcript is intentionally stopped before the one-time
+    # manager token is displayed; the remainder of the script closes its
+    # guarded PowerShell control flow after that handoff.
+    assert "Stop-Transcript | Out-Null" in script
+    assert script.rstrip().endswith("}")
     assert script.count("function New-Secret") == 1
     assert script.count("[READY] Vet med local server is installed and running.") == 1
     assert "VETMED_SYNC_" not in script
@@ -870,7 +981,8 @@ def test_first_run_displays_one_time_manager_token_only_after_stopping_setup_tra
     assert "show-bootstrap-token.ps1" in first_run
     assert "'show-bootstrap-token.ps1'" in bundle
     assert "-ShowBootstrapToken" in nsis
-    assert "-WaitForCopy" in first_run and "-WaitForCopy" in token_helper
+    assert "-WaitForCopy" in first_run
+    assert "[switch]$WaitForCopy" in token_helper
     assert "Read-Host" in token_helper
     assert "Stop-Transcript | Out-Null" in first_run
     assert first_run.index("Stop-Transcript | Out-Null", first_run.index("[READY]")) < first_run.index("& $bootstrapTokenScript -WaitForCopy")
@@ -945,6 +1057,20 @@ def test_python_314_venv_runtime_checks_capture_last_exit_code_not_stdout():
     assert manual_capture > manual_check
     assert "if ($venvVersionExitCode -ne 0)" in first_run
     assert "if ($venvVersionExitCode -ne 0)" in manual
+
+    # Python f-strings with escaped double-quotes are corrupted by Windows
+    # native argument parsing when passed through PowerShell to python.exe.
+    safe_python_version = "print(chr(46).join(map(str, sys.version_info"
+    assert first_run.count(safe_python_version) >= 2
+    assert manual.count(safe_python_version) >= 2
+    assert r'print(f\"' not in first_run
+    assert r'print(f\"' not in manual
+    first_version_capture = first_run.index("$venvVersionExitCode = $LASTEXITCODE", first_run.index("$venvVersionOutput = @("))
+    first_version_parse = first_run.index("$venvVersion = ($venvVersionOutput -join '').Trim()")
+    manual_version_capture = manual.index("$venvVersionExitCode = $LASTEXITCODE", manual.index("$venvVersionOutput = @("))
+    manual_version_parse = manual.index("$venvVersion = ($venvVersionOutput -join '').Trim()")
+    assert first_version_capture < first_version_parse
+    assert manual_version_capture < manual_version_parse
 
 
 

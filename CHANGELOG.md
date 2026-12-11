@@ -1,12 +1,17 @@
-## 0.4.21 — 2026-11-27 (candidate)
+## 0.4.21 — 2026-12-09 (source candidate; not released)
 
 - Merged PR #14: invoice drafts can select an active inventory catalogue item and copy its description and permitted default sale price; stock is not deducted by selection.
 - Merged PR #15: permission-checked in-app preview for JPEG, PNG, WebP, GIF and PDF medical attachments, including stale-request protection when switching patients and object-URL cleanup.
 - Locked authentication to administrator-provisioned username/password accounts; phone and email remain contact fields only. No public registration, phone OTP or Google sign-in.
 - Added a separate Linux frontend typecheck/build gate and changed production release publishing to run only from a matching version tag.
 - Bumped desktop, Tauri, Rust and FastAPI version metadata to 0.4.21.
-
-- **In progress, not merged or published:** package-unit conversion work on `feat/inventory-package-units-0.4.21`. It adds versioned base-unit factors, historical batch snapshots, server-side receipt conversion and cumulative supplier-return rounding; it remains pending full CI/review.
+- Merged package-unit conversions with versioned base-unit factors, historical batch snapshots, server-side receipt conversion and cumulative supplier-return rounding. These changes are not included in the published `v0.4.20` installer.
+- Merged Local V1 PR #26 into the primary `main` source line. The Windows first-run/server setup and employee-PC join flows remain pending clean-Windows acceptance.
+- Fixed the one-click Windows installer so Winget receives the assembled `$WingetArguments` array rather than the automatic `$Args` variable.
+- Removed the obsolete GitLab CI configuration. The primary repository intentionally has no GitHub Actions workflows; the secondary repository is the designated CI test target.
+- Updated README and build-status documentation to reflect the merged Local V1 source, the unreleased `0.4.21` candidate and the secondary-repository test policy.
+- Added authentication regression tests for casing-independent login throttling, password-change session revocation and the concurrent old-password-login/password-rotation race.
+- These changes have not yet been validated by a fresh CI run or security rescan; `v0.4.20` remains the latest published Windows installer.
 
 ## 0.4.20 — 2026-11-26 (released)
 

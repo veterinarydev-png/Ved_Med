@@ -49,6 +49,18 @@ def sqlite_request_needs_write_lock(request: Request, bind) -> bool:
     # performs read-only polling with short-lived sessions of its own.
     if request.url.path == "/api/audit/stream":
         return False
+    # Backup verification takes the shared backup coordinator lock itself.
+    # Exempt only the exact POST /api/backups/{filename}/verify route here;
+    # otherwise its audit commit would try to reacquire this non-reentrant lock.
+    path_parts = request.url.path.strip("/").split("/")
+    if (
+        request.method == "POST"
+        and len(path_parts) == 4
+        and path_parts[:2] == ["api", "backups"]
+        and bool(path_parts[2])
+        and path_parts[3] == "verify"
+    ):
+        return False
     # These endpoints acquire the same lock around the complete file lifecycle
     # or backup snapshot in their dedicated coordinator/decorator.
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (
