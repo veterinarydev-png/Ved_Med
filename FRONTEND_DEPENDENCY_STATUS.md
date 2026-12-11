@@ -27,11 +27,13 @@
 
 ## Acceptance evidence and boundaries
 
-- PR #14 final CI: all five jobs passed, including 86 backend tests and Windows NSIS install/launch/uninstall.
-- PR #15 final CI: all five jobs passed, including 86 backend tests and Windows NSIS install/launch/uninstall.
-- The merge commit has its own main-branch run; verify that run is green before cutting `v0.4.21`.
-- A Windows runner is not a clinic-PC acceptance test. The actual LAN, TLS, printer, WebView2 and backup media still require on-site validation.
-- The installer is the desktop client only; the clinic API and PostgreSQL are deployed separately.
+- Test mirror Workflow #22 completed successfully with 7/7 jobs on 11 December 2026.
+- Workflow #22 ran on mirror head `4c399cebea4ea1b6cc9711066ec2062a57f416212f45b6a292dd4b42bf7c134f`; the primary source commit is `53cbf68bb456688c1a9746b190d2de67b90bb4cf`. These are different SHAs. Do not claim the primary SHA itself has an exact-head CI run.
+- [Workflow #22](https://github.com/inkstick339-spec/Test2_ved_med/actions/runs/48861265350).
+- A Windows runner result is not a clinic-PC acceptance test. Actual LAN, TLS trust, printer, WebView2, restart/recovery and backup-media checks remain required.
+- The installer is the desktop client only; clinic API and PostgreSQL are deployed separately.
+- Latest published installer remains `v0.4.20`; `0.4.21` is unreleased and not production-approved.
+
 
 ## Authentication
 
