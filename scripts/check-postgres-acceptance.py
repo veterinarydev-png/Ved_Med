@@ -37,7 +37,7 @@ from app.models import (
     Visit,
 )
 
-EXPECTED_REVISION = "0014_restrict_anesthesia_visit"
+EXPECTED_REVISION = "0015_restrict_anesthesia_visit"
 
 
 def require(condition: bool, message: str) -> None:
