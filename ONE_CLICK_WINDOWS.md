@@ -2,12 +2,14 @@
 
 ## Current source and release status
 
-- Source candidate: `0.4.21` (PR #14 and PR #15 merged into `main`; release pending).
+- Primary source commit reviewed: `53cbf68bb456688c1a9746b190d2de67b90bb4cf`.
+- Source candidate: `0.4.21`; it is not released.
 - Latest published installer: `v0.4.20`.
-- Workflow #131 passed all four Linux/PostgreSQL jobs, including 86 backend tests, protected-ledger checks, concurrent FEFO dispensing, concurrent supplier-credit collection, concurrent customer-invoice payment, and encrypted backup/restore.
-- The first Windows build on that head caught a Tauri version mismatch: Rust `tauri 2.12.7` vs JavaScript `@tauri-apps/api 2.8.0`. The candidate has now been aligned to `@tauri-apps/api 2.12.5` and `@tauri-apps/cli 2.12.6`, and the npm lockfile was regenerated successfully.
-- Latest PR head: `d7589624e0c21fa8e8d1bafb13ba181d7868eaa3`. A fresh full CI run, including Windows NSIS installation, launch and uninstall, is required before merge.
-- Rust dependencies are locked in `apps/desktop/src-tauri/Cargo.lock` and validated with `cargo metadata --locked`.
+- Test mirror Workflow #22 passed 7/7 jobs on 11 December 2026: [run details](https://github.com/inkstick339-spec/Test2_ved_med/actions/runs/48861265350).
+- The mirror run head `4c399cebea4ea1b6cc9711066ec2062a57f416212f45b6a292dd4b42bf7c134f` differs from primary SHA `53cbf68bb456688c1a9746b190d2de67b90bb4cf`; an exact-primary-SHA run is still required before release.
+- Desktop/Tauri/Rust/FastAPI version consistency is enforced by `scripts/check-release-version.py`; npm and Cargo lockfiles are committed.
+- The primary repository intentionally has no GitHub Actions workflow. Use only the designated test mirror for CI.
+- Real two-PC LAN, Windows reboot/recovery and separate-destination restore remain manual acceptance gates.
 
 
 ## Important: what the EXE contains

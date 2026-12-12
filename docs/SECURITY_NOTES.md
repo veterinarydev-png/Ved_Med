@@ -66,3 +66,10 @@
 - Supplier-credit settlement rows are append-only. The API locks the supplier-return row while computing the outstanding credit, rejects amounts above the remaining balance, and inserts the settlement and cashbook income row in one transaction.
 - Do not record a supplier credit note as cash until money or a bank/card/wallet receipt is actually received. Partial receipts create separate cashbook entries; the accumulated settlement amount cannot exceed the credit-note total.
 - Supplier-return audit events require `inventory.view`; actual cashbook settlement events and settlement history require `finance.view`. Recording collections requires `finance.create`.
+
+
+## Security status update — 11 December 2026
+
+The current primary source snapshot reviewed is `53cbf68bb456688c1a9746b190d2de67b90bb4cf`. Recent source changes include backup coordination, TLS and service-preflight hardening, plus Windows first-run and acceptance scripts. Test mirror Workflow #22 passed 7/7 jobs on a different copied-source SHA; this is not a substitute for an exact-primary-SHA run or a real clinic deployment review.
+
+Open release security gates remain: exact-head security rescan, Windows ACL/service-account review, CA trust validation on actual client PCs, two-PC LAN and restart/recovery acceptance, separate-destination PostgreSQL-plus-attachment restore, Authenticode signing, privacy/retention review and clinic-owner approval. Do not enter real clinic data before these gates pass.

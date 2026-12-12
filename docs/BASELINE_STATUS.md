@@ -1,3 +1,5 @@
+> **Historical record — 22 November 2026.** This file documents the 0.4.11 baseline only. Its test counts, migration head, repository-import status and open items are not the current project status. For current status, use [BUILD_STATUS.md](../BUILD_STATUS.md).
+
 # Baseline status — 0.4.11
 
 Date: 2026-11-22

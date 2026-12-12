@@ -1,3 +1,12 @@
+## 0.4.21 — maintenance status update, 2026-12-11 (source candidate; not released)
+
+- Primary source maintenance commit `53cbf68bb456688c1a9746b190d2de67b90bb4cf` includes backup, TLS, service-preflight and Windows first-run/acceptance-script hardening.
+- Added explicit Windows LAN client acceptance and reboot/recovery acceptance scripts.
+- Removed obsolete GitLab CI configuration and the primary repository's Actions workflow files; the designated CI test mirror remains `inkstick339-spec/Test2_ved_med`.
+- Test mirror Windows release Workflow #22 completed with 7/7 jobs on copied-source head `4c399cebea4ea1b6cc9711066ec2062a57f416212f45b6a292dd4b42bf7c134f`. This SHA differs from the primary source commit, so exact-head primary validation is still required.
+- `v0.4.20` remains the latest published installer. `0.4.21` has not been released and is not production-approved.
+- Real two-PC LAN, Windows restart/recovery, separate-destination restore, printer/PDF, signing and clinic-owner acceptance remain open.
+
 ## 0.4.21 — 2026-12-09 (source candidate; not released)
 
 - Merged PR #14: invoice drafts can select an active inventory catalogue item and copy its description and permitted default sale price; stock is not deducted by selection.

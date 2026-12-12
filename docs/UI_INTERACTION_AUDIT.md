@@ -1,4 +1,4 @@
-# Vet med — UI Interaction Audit (0.4.20 candidate)
+# Vet med — UI Interaction Audit (0.4.21 source candidate; reviewed 11 December 2026)
 
 ## Scope and rule
 

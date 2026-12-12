@@ -1,3 +1,5 @@
+> **Historical review — 22 November 2026, version 0.4.11.** The findings below describe that review snapshot, not the current source tree. Do not use its old test counts or incomplete-feature list as current facts. Current acceptance status is maintained in [BUILD_STATUS.md](../BUILD_STATUS.md).
+
 # Vet med 0.4.11 — Five independent review passes
 
 **Review date:** 22 November 2026  

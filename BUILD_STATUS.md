@@ -1,58 +1,35 @@
 # Vet med — Build & Acceptance Status
 
-**Snapshot:** 9 December 2026  
-**Source version:** `0.4.21` candidate  
+**Snapshot:** 11 December 2026  
+**Primary source:** `veterinarydev-png/Ved_Med`, branch `main`  
+**Source version:** `0.4.21` candidate (not released)  
 **Latest published Windows installer:** `v0.4.20`  
 **Production decision:** NOT APPROVED — controlled dummy-data testing only.
 
-## Repository and CI policy
+## Source and CI evidence
 
-- Primary source of truth: `veterinarydev-png/Ved_Med`, branch `main`.
-- Baseline inspected for this maintenance update: `afbf236bb85ee643b9fd0d6d914b994f1a997ea7`.
-- GitLab is no longer part of the project CI plan; the obsolete `.gitlab-ci.yml` file is removed.
-- The primary repository intentionally contains no GitHub Actions workflows. Do not trigger Actions here.
-- The designated Actions test mirror is `inkstick339-spec/Test2_ved_med`. The complete source snapshot is copied there on branch `ci/test-run-2026-12-09`; the Windows release workflow is retained only in that test repository. The primary repository itself must remain free of GitHub Actions workflows.
-- The previous test mirror `mahmoudfarhatwork-hub/Ved_Med` is retired for CI after repeated hosted-runner allocation failures (`runner_id = 0`, no job steps or logs). Those attempts were infrastructure blockers, not source test results.
-- Automated validation of this exact source snapshot is pending until the new test mirror's Actions run completes. Do not report the new tests or installer build as passing before checking the run's final conclusion and installer artifact.
+- Primary source-of-truth commit reviewed: `53cbf68bb456688c1a9746b190d2de67b90bb4cf`.
+- The latest maintenance commit includes backup, TLS, service-preflight and Windows first-run/acceptance-script changes. It also removes obsolete GitLab CI and the primary repository's Actions workflow files by design.
+- Designated test mirror: `inkstick339-spec/Test2_ved_med`. Its Windows release Workflow run #22 completed successfully with **7/7 jobs** on 11 December 2026. The mirror run head is `4c399cebea4ea1b6cc9711066ec2062a57f416212f45b6a292dd4b42bf7c134f`, which is not the same SHA as the primary source commit; treat it as validation evidence for the copied source snapshot, not proof that the primary SHA itself ran in CI.
+- [Workflow #22 result](https://github.com/inkstick339-spec/Test2_ved_med/actions/runs/48861265350).
+- Do not trigger GitHub Actions in the primary repository. CI remains in the designated test mirror.
 
-## Current source/release state
+## Current implementation and release state
 
-- PR #23 (primary administrator and first-login password policy) is merged.
-- PR #26 (Local V1 Windows setup, client join, local PostgreSQL 17 provisioning and invoice-to-inventory posting) was merged into `main` on 9 December 2026. Its merge does not itself prove clean-machine installation or commercial readiness.
-- PR #29 (Local + Cloud + Hybrid integration) remains an open Draft and is not merged. Its description explicitly states that inbound Hybrid events are staged rather than applied, conflict handling and attachment synchronization are incomplete, and automatic Local↔Cloud failover is not implemented.
-- `0.4.21` is a source candidate only. Do not publish it as a production release. The last published Windows installer remains `v0.4.20`.
+- Local V1 source changes, including Windows first-run/server preparation, client joining and invoice-to-inventory posting, are present in primary `main`.
+- `0.4.21` is still an unreleased source candidate. `v0.4.20` remains the latest published Windows installer.
+- The NSIS installer is the Windows desktop client. PostgreSQL 17 and the FastAPI clinic service are deployed separately on the clinic server.
+- Local + Cloud + Hybrid PR #29 remains a Draft and is not part of accepted Local V1. Hybrid inbound event application, conflict resolution, attachment synchronization and automatic Local↔Cloud failover are not complete.
 
-## Security regression coverage
+## Remaining acceptance gates
 
-The source contains fixes and regression coverage for the previously reported findings, including audit permission filtering/redaction, session revalidation during audit streaming, protected visit deletion, SQLite write/audit serialization, bounded backup manifests, backup/file mutation coordination, and verified TLS for remote PostgreSQL backup/restore.
-
-The maintenance update adds explicit tests for:
-- Case-insensitive login throttling across username casing variants.
-- Password rotation preserving the current session while revoking other sessions.
-- Concurrent old-password login versus password rotation: an old-password session must never remain valid after rotation completes.
-
-These tests are source changes only until a test runner executes them. Do not report them as passing before CI evidence exists.
-
-## Required validation sequence
-
-1. Run backend pytest with deprecation warnings treated as errors, Python compile checks and release-version consistency checks.
-2. Run frontend npm clean install, TypeScript check and production build.
-3. Run PostgreSQL 17 migrations, append-only database guards and finance/inventory concurrency acceptance.
-4. Run encrypted PostgreSQL database + attachment backup/restore acceptance, including wrong-passphrase, integrity and rollback cases.
-5. Build the Windows NSIS installer on a clean Windows Server 2022 runner.
-6. Run install/launch/uninstall and FlaUI smoke tests, then first-run provisioning and employee-PC join on disposable Windows VMs.
-7. Independently test Windows 10/11 installation and a real two-client LAN, then test printer/PDF, permissions, backup restore and financial/stock reconciliation.
-
-## Known production blockers
-
-- No complete green CI run has been verified for the current `main` source SHA.
-- Clean Windows first-run provisioning, LocalMachine CA trust, client joining and install/upgrade still need exact-head acceptance.
-- Real LAN operation with at least two independent clinic PCs remains to be demonstrated.
-- A separate-destination restore drill must prove database relations, attachments, audit chain, stock and financial balances.
-- Authenticode signing, SmartScreen publisher validation, privacy/retention review and clinic-owner acceptance remain release gates.
-- Cloud backup/sync and Local↔Cloud failover are not accepted as production-ready. PR #29 is not merged and its Hybrid limitations remain.
-- The Android remote manager is planned for V2, not part of this V1 acceptance.
+1. Run the complete automated workflow against the exact primary source SHA after synchronizing it to the test mirror; verify the artifact and manifest.
+2. Validate clean Windows 10/11 server and client installation, first-run provisioning, CA trust, firewall and client joining.
+3. Demonstrate a real LAN with at least two independent PCs, concurrent operations and recovery after Windows/server restart.
+4. Restore an encrypted PostgreSQL database plus attachments to a separate destination; verify medical records, stock, cashbook, financial balances and audit chain.
+5. Complete printer/PDF, role-isolation, backup-media and clinic-owner acceptance.
+6. Complete Authenticode signing/SmartScreen review, privacy/retention review and security rescan for the exact release candidate.
 
 ## Release rule
 
-A source commit is eligible for transfer from the secondary test repository only after its exact SHA has passing automated and Windows acceptance evidence, a review of all changed files, and a security rescan. Production release additionally requires the real-clinic acceptance gates above.
+Do not publish `v0.4.21`, use real clinic data, or describe the system as commercially production-ready until the exact source SHA passes automated and Windows acceptance and all manual clinic gates above are documented.
