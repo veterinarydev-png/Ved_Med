@@ -38,7 +38,7 @@ from .config import (
     APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
     DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
 )
-from .database import Base, engine, get_db
+from .database import Base, SQLITE_VISIT_ANESTHESIA_GUARD, engine, get_db
 from .models import (
     AnesthesiaObservation, AnesthesiaRecord, Attachment, AuthSession, AuditEvent, CashbookEntry,
     Diagnosis, DiagnosticTest, Expense, FollowUp, Hospitalization, InventoryAdjustment, InventoryBatch,
@@ -137,6 +137,7 @@ async def lifespan(application: FastAPI):
             db.commit()
         with engine.begin() as connection:
             if engine.dialect.name == "sqlite":
+                connection.exec_driver_sql(SQLITE_VISIT_ANESTHESIA_GUARD)
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END")
                 connection.exec_driver_sql("CREATE TRIGGER IF NOT EXISTS cashbook_entries_no_update BEFORE UPDATE ON cashbook_entries BEGIN SELECT RAISE(ABORT, 'cashbook_entries are append-only'); END")
@@ -775,6 +776,9 @@ def disable_user(user_id: int, request: Request, user: User = Depends(require_pe
     if target.is_admin and not user.is_primary_admin:
         raise HTTPException(403, "Only the primary administrator can disable another administrator")
     target.is_active = False
+    # Flush while holding the user row lock so a concurrent login observes the
+    # disabled account before it can issue a new session.
+    db.flush()
     db.query(AuthSession).filter(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)).update({"revoked_at": utcnow()})
     log_event(db, request, user, "USER_DISABLED", "user", user_id, old_value=True, new_value=False)
     db.commit()
@@ -3762,6 +3766,10 @@ def update_visit(visit_id: int, payload: VisitCreate, request: Request, user: Us
 @app.delete("/api/visits/{visit_id}")
 def delete_visit(visit_id: int, request: Request, user: User = Depends(require_permission("visits.delete")), db: Session = Depends(get_db)):
     row = ensure_visit_scope(db, user, visit_id)
+    # Lock the parent before checking child rows. PostgreSQL FK checks for
+    # concurrent child inserts take a conflicting key-share lock.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(select(Visit.id).where(Visit.id == row.id).with_for_update()).scalar_one()
     linked = sum([
         db.scalar(select(func.count()).select_from(VitalSign).where(VitalSign.visit_id == row.id)) or 0,
         db.scalar(select(func.count()).select_from(Diagnosis).where(Diagnosis.visit_id == row.id)) or 0,
@@ -3784,7 +3792,18 @@ def delete_visit(visit_id: int, request: Request, user: User = Depends(require_p
     ) or 0
     if anesthesia_count:
         raise HTTPException(409, "This visit has anesthesia records. Delete them only through the anesthesia workflow with its required permission; the visit has been preserved.")
-    _delete_record(db, request, user, row, "visit")
+    try:
+        _delete_record(db, request, user, row, "visit")
+    except IntegrityError as exc:
+        # Database constraints / the SQLite trigger are the final guard if a
+        # linked row appears after the pre-check. Roll back the audit write too.
+        db.rollback()
+        request.state.audit_event_written = False
+        if db.scalar(select(func.count()).select_from(Invoice).where(Invoice.visit_id == visit_id)):
+            raise HTTPException(409, "This visit has a linked invoice and cannot be deleted.") from exc
+        if db.scalar(select(func.count()).select_from(AnesthesiaRecord).where(AnesthesiaRecord.visit_id == visit_id)):
+            raise HTTPException(409, "This visit has anesthesia records and cannot be deleted.") from exc
+        raise
     return {"ok": True}
 
 @app.put("/api/vitals/{vital_id}")
