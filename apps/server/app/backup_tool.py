@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from sqlalchemy.engine import make_url
+from sqlalchemy.dialects.postgresql.psycopg import PGDialect_psycopg
 
 from .config import DATA_DIR, DATABASE_URL
 from .database import SessionLocal, acquire_sqlite_write_lock, release_sqlite_write_lock
@@ -49,20 +50,31 @@ def derive_key(passphrase: str, salt: bytes) -> bytes:
     return kdf.derive(passphrase.encode("utf-8"))
 
 
-def _pg_ssl_options(parsed) -> tuple[str | None, str | None]:
-    """Require verified TLS for remote PostgreSQL; allow the packaged loopback DB."""
-    host = (parsed.host or "").strip().lower()
-    loopback = host in {"localhost", "127.0.0.1", "::1"}
+def _pg_ssl_options(parsed, connection_options: dict[str, object] | None = None) -> tuple[str | None, str | None]:
+    """Apply Vet med's TLS policy to SQLAlchemy's effective libpq options."""
+    connection_options = connection_options or {}
+    raw_hosts = connection_options.get("host", parsed.host)
+    if isinstance(raw_hosts, (tuple, list)):
+        hosts = [str(item).strip().lower() for item in raw_hosts if str(item).strip()]
+    elif raw_hosts:
+        hosts = [part.strip().lower() for part in str(raw_hosts).split(",") if part.strip()]
+    else:
+        hosts = []
+    loopback_hosts = {"localhost", "127.0.0.1", "::1"}
+    # Unknown or absent hosts are treated as remote: never silently weaken TLS.
+    loopback = bool(hosts) and all(host in loopback_hosts for host in hosts)
+
     query = dict(parsed.query)
-    configured_mode = str(query.get("sslmode") or "").strip().lower()
+    configured_mode = str(query.get("sslmode") or connection_options.get("sslmode") or "").strip().lower()
     root_cert = str(
-        query.get("sslrootcert") or os.getenv("VETMED_DATABASE_SSL_ROOT_CERT", "")
+        query.get("sslrootcert")
+        or connection_options.get("sslrootcert")
+        or os.getenv("VETMED_DATABASE_SSL_ROOT_CERT", "")
     ).strip()
 
     if loopback:
         # The Windows installer binds its dedicated PostgreSQL instance to
-        # loopback on this same host. Leave libpq's secure default negotiation
-        # untouched unless the operator explicitly configured a mode.
+        # loopback. Preserve libpq defaults unless the operator set a mode.
         mode = configured_mode or None
         if mode in {"verify-ca", "verify-full"} and not root_cert:
             raise RuntimeError("PostgreSQL TLS verification requires a trusted CA file.")
@@ -84,48 +96,68 @@ def _pg_ssl_options(parsed) -> tuple[str | None, str | None]:
     return "verify-full", str(cert_path.resolve())
 
 
-def pg_env(url: str) -> tuple[list[str], dict[str, str]]:
+def pg_connect_options(url: str) -> dict[str, object]:
+    """Return SQLAlchemy's complete effective psycopg/libpq connection options."""
     parsed = make_url(url)
     if parsed.get_backend_name() != "postgresql":
         raise ValueError("Not a PostgreSQL URL")
-    sslmode, root_cert = _pg_ssl_options(parsed)
-    env = os.environ.copy()
-    if parsed.password:
-        env["PGPASSWORD"] = parsed.password
+    _args, options = PGDialect_psycopg().create_connect_args(parsed)
+    options = dict(options)
+    sslmode, root_cert = _pg_ssl_options(parsed, options)
     if sslmode:
-        env["PGSSLMODE"] = sslmode
+        options["sslmode"] = sslmode
     else:
-        env.pop("PGSSLMODE", None)
+        options.pop("sslmode", None)
     if root_cert:
-        env["PGSSLROOTCERT"] = root_cert
+        options["sslrootcert"] = root_cert
     else:
-        env.pop("PGSSLROOTCERT", None)
-    base = []
-    if parsed.host:
-        base += ["--host", parsed.host]
-    if parsed.port:
-        base += ["--port", str(parsed.port)]
-    if parsed.username:
-        base += ["--username", parsed.username]
-    return base, env
+        options.pop("sslrootcert", None)
+    # SQLAlchemy can expose repeated URL query values as tuples.
+    for key in ("host", "hostaddr", "port"):
+        value = options.get(key)
+        if isinstance(value, (tuple, list)):
+            options[key] = ",".join(str(item) for item in value)
+    return options
+
+
+def pg_env(url: str) -> tuple[list[str], dict[str, str]]:
+    """Build pg_dump/pg_restore conninfo without leaking secrets into argv."""
+    from psycopg.conninfo import make_conninfo
+    from psycopg.pq import Conninfo
+
+    options = pg_connect_options(url)
+    env = os.environ.copy()
+    password = options.pop("password", None)
+    if password is not None:
+        if "service" in options or env.get("PGSERVICE"):
+            raise ValueError("For PostgreSQL backups using a service, configure the password in the service or a passfile")
+        env["PGPASSWORD"] = str(password)
+
+    option_metadata = {
+        item.keyword.decode("ascii"): item.dispchar
+        for item in Conninfo.parse(b"")
+    }
+    unsupported = set(options) - set(option_metadata)
+    if unsupported:
+        raise ValueError(
+            "PostgreSQL backup URL contains unsupported libpq options: "
+            + ", ".join(sorted(unsupported))
+        )
+    secret_options = {
+        key for key, display in option_metadata.items() if display == b"*"
+    } | {"scram_client_key", "scram_server_key"}
+    if secret_options.intersection(options):
+        raise ValueError("Configure PostgreSQL TLS key passwords and other libpq secrets in a service file for backups")
+
+    conninfo = make_conninfo(**options) or "postgresql://"
+    return ["--dbname", conninfo], env
 
 
 def pg_connection_string(url: str) -> str:
-    """Return a libpq/psycopg DSN with the same verified TLS policy as pg_dump."""
-    parsed = make_url(url)
-    if parsed.get_backend_name() != "postgresql":
-        raise ValueError("Not a PostgreSQL URL")
-    sslmode, root_cert = _pg_ssl_options(parsed)
-    query = dict(parsed.query)
-    if sslmode:
-        query["sslmode"] = sslmode
-    else:
-        query.pop("sslmode", None)
-    if root_cert:
-        query["sslrootcert"] = root_cert
-    else:
-        query.pop("sslrootcert", None)
-    return parsed.set(drivername="postgresql", query=query).render_as_string(hide_password=False)
+    """Return complete psycopg conninfo, preserving all SQLAlchemy URL options."""
+    from psycopg.conninfo import make_conninfo
+
+    return make_conninfo(**pg_connect_options(url))
 
 
 def dump_database(folder: Path, database_url: str) -> tuple[str, str]:
@@ -135,7 +167,7 @@ def dump_database(folder: Path, database_url: str) -> tuple[str, str]:
             raise RuntimeError("pg_dump is unavailable. Install PostgreSQL command-line tools on the server PC.")
         args, env = pg_env(database_url)
         target = folder / "database.dump"
-        command = ["pg_dump", *args, "--dbname", parsed.database or "vetmed", "--format=custom", "--no-owner", "--file", str(target)]
+        command = ["pg_dump", *args, "--format=custom", "--no-owner", "--file", str(target)]
         subprocess.run(command, env=env, check=True, capture_output=True, text=True)
         return target.name, "postgresql"
     if parsed.get_backend_name() == "sqlite":
@@ -555,7 +587,7 @@ def _restore_backup_unlocked(path: Path, database_url: str, data_dir: Path, pass
                 raise RuntimeError("PostgreSQL restore requires matching PostgreSQL URL and pg_dump/pg_restore tools")
             args, env = pg_env(database_url)
             db_backup = stage / "pre_restore.dump"
-            subprocess.run(["pg_dump", *args, "--dbname", parsed.database or "vetmed", "--format=custom", "--no-owner", "--file", str(db_backup)], env=env, check=True)
+            subprocess.run(["pg_dump", *args, "--format=custom", "--no-owner", "--file", str(db_backup)], env=env, check=True)
         else:
             if parsed.get_backend_name() != "sqlite":
                 raise RuntimeError("Backup database type does not match the configured database")
@@ -587,7 +619,7 @@ def _restore_backup_unlocked(path: Path, database_url: str, data_dir: Path, pass
             shutil.copytree(staged_uploads, live_uploads)
             if info["database_engine"] == "postgresql":
                 args, env = pg_env(database_url)
-                subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
+                subprocess.run(["pg_restore", *args, "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(payload / info["database_file"])], env=env, check=True)
             else:
                 db_path = Path(unquote(parsed.database or ""))
                 if not db_path.is_absolute(): db_path = Path.cwd() / db_path
@@ -606,7 +638,7 @@ def _restore_backup_unlocked(path: Path, database_url: str, data_dir: Path, pass
             if info["database_engine"] == "postgresql" and db_backup and db_backup.exists():
                 args, env = pg_env(database_url)
                 try:
-                    subprocess.run(["pg_restore", *args, "--dbname", parsed.database or "vetmed", "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
+                    subprocess.run(["pg_restore", *args, "--clean", "--if-exists", "--exit-on-error", "--no-owner", str(db_backup)], env=env, check=True)
                 except Exception as exc:
                     database_rollback_error = exc
             elif info["database_engine"] != "postgresql" and db_backup and db_backup.exists():
