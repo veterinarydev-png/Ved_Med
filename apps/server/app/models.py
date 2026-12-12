@@ -576,7 +576,7 @@ class AnesthesiaRecord(Base):
     __tablename__ = "anesthesia_records"
     __table_args__ = (UniqueConstraint("procedure_id", name="uq_anesthesia_procedure"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), index=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", name="anesthesia_records_visit_id_fkey", ondelete="RESTRICT"), index=True)
     procedure_id: Mapped[int | None] = mapped_column(ForeignKey("procedures.id", ondelete="SET NULL"), nullable=True, index=True)
     preanesthetic_assessment: Mapped[str | None] = mapped_column(Text, nullable=True)
     asa_status: Mapped[str | None] = mapped_column(String(8), nullable=True)

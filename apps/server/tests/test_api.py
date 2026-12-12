@@ -82,6 +82,20 @@ def test_visit_deletion_preserves_financial_and_anesthesia_records(client, admin
     assert remaining.status_code == 200
     assert len(remaining.json()) == 1
 
+    # Direct SQL must be blocked too; the application pre-check is not the final guard.
+    from sqlalchemy import delete
+    from sqlalchemy.exc import IntegrityError
+    from app.models import Visit
+    factory = client.app.state.test_session_factory
+    with factory() as db:
+        with pytest.raises(IntegrityError, match="visit_has_anesthesia_records"):
+            db.execute(delete(Visit).where(Visit.id == anesthetized_visit["id"]))
+            db.commit()
+        db.rollback()
+    remaining = client.get(f"/api/visits/{anesthetized_visit['id']}/anesthesia", headers=admin_headers)
+    assert remaining.status_code == 200
+    assert len(remaining.json()) == 1
+
 
 def test_finance_is_denied_without_finance_permission(client, staff_headers):
     response = client.get("/api/finance/invoices", headers=staff_headers)
@@ -1071,6 +1085,35 @@ def test_anesthesia_records_and_monitoring_observations_are_scoped_and_audited(c
     assert any(e["entity_type"] == "anesthesia_record" and e["field_name"] == "asa_status"
                and e["old_value"] == '"II"' and e["new_value"] == '"III"' for e in events)
     assert any(e["entity_type"] == "anesthesia_observation" and e["action"] == "CREATE" for e in events)
+
+    deleted = client.delete(f"/api/anesthesia/{anesthesia_id}", headers=admin_headers)
+    assert deleted.status_code == 200, deleted.text
+    assert client.get(f"/api/visits/{visit['id']}/anesthesia", headers=admin_headers).json() == []
+
+    staff_id = next(row["id"] for row in client.get("/api/users", headers=admin_headers).json()
+                    if row["username"] == "staff")
+    permission_url = f"/api/users/{staff_id}/permissions"
+    assert client.put(permission_url, headers=admin_headers, json=[
+        {"permission_key": "audit.view", "allowed": True},
+        {"permission_key": "anesthesia.view", "allowed": True},
+        {"permission_key": "pets.view", "allowed": False},
+    ]).status_code == 200
+
+    clinical_types = {"visit", "procedure", "anesthesia_record", "anesthesia_observation"}
+    for url in ("/api/audit/events?limit=200", "/api/audit/events?limit=200&after_id=0"):
+        restricted = client.get(url, headers=staff_headers)
+        assert restricted.status_code == 200, restricted.text
+        assert not any(e["entity_type"] in clinical_types for e in restricted.json())
+
+    assert client.put(permission_url, headers=admin_headers, json=[
+        {"permission_key": "pets.view", "allowed": True},
+    ]).status_code == 200
+    allowed = client.get("/api/audit/events?limit=200", headers=staff_headers)
+    assert allowed.status_code == 200, allowed.text
+    assert any(e["entity_type"] == "anesthesia_record" and e["action"] == "DELETE"
+               and '"Propofol"' in e["old_value"] for e in allowed.json())
+    assert any(e["entity_type"] == "anesthesia_observation" and e["action"] == "CREATE" for e in allowed.json())
+    assert not any(e["entity_type"] == "procedure" for e in allowed.json())
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
 
 
@@ -1321,7 +1364,8 @@ def test_legacy_vmbk01_backup_remains_readable(tmp_path):
 
 
 def test_remote_postgres_backup_requires_verified_tls_and_trusted_ca(tmp_path):
-    from urllib.parse import parse_qs, quote, urlsplit
+    from psycopg.conninfo import conninfo_to_dict
+    from urllib.parse import quote
     from app.backup_tool import pg_connection_string, pg_env
 
     remote_url = "postgresql+psycopg://vetmed:secret@db.example.test:5432/vetmed"
@@ -1331,21 +1375,23 @@ def test_remote_postgres_backup_requires_verified_tls_and_trusted_ca(tmp_path):
     ca_file = tmp_path / "clinic-root-ca.pem"
     ca_file.write_text("test CA material", encoding="ascii")
     configured = remote_url + f"?sslmode=verify-full&sslrootcert={quote(str(ca_file))}"
-    _args, env = pg_env(configured)
-    assert env["PGSSLMODE"] == "verify-full"
-    assert env["PGSSLROOTCERT"] == str(ca_file.resolve())
-    dsn = pg_connection_string(configured)
-    assert "sslmode=verify-full" in dsn
-    parsed_dsn = urlsplit(dsn)
-    assert parse_qs(parsed_dsn.query)["sslrootcert"][0] == str(ca_file.resolve())
+    args, env = pg_env(configured)
+    assert args[0] == "--dbname"
+    assert "secret" not in " ".join(args)
+    assert env["PGPASSWORD"] == "secret"
+    dsn = conninfo_to_dict(pg_connection_string(configured))
+    assert dsn["sslmode"] == "verify-full"
+    assert dsn["sslrootcert"] == str(ca_file.resolve())
 
 
 def test_postgres_backup_uses_driver_free_libpq_connection_string():
     from app.backup_tool import pg_connection_string
     value = pg_connection_string("postgresql+psycopg://vetmed:secret@127.0.0.1:5432/vetmed")
-    assert value.startswith("postgresql://")
-    assert "+psycopg" not in value
-    assert "vetmed:secret@127.0.0.1:5432/vetmed" in value
+    assert "user=vetmed" in value
+    assert "password=secret" in value
+    assert "host=127.0.0.1" in value
+    assert "port=5432" in value
+    assert "dbname=vetmed" in value
 
 
 
