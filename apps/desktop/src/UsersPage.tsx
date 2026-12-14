@@ -27,7 +27,7 @@ export default function UsersPage({ isAdmin = false, isPrimaryAdmin = false, can
   const selectionRequest = useRef(0);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [newUser, setNewUser] = useState({username:'',full_name:'',password:'',is_admin:false});
+  const [newUser, setNewUser] = useState({username:'',full_name:'',password:'',is_admin:false,staff_role:'reception' as 'doctor'|'reception'});
   useEffect(() => {
     if (!creating) return;
     const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !saving) setCreating(false); };
@@ -118,7 +118,7 @@ export default function UsersPage({ isAdmin = false, isPrimaryAdmin = false, can
     event.preventDefault(); setSaving(true); setError('');
     try {
       const created = await api.createUser(newUser);
-      setCreating(false); setNewUser({username:'',full_name:'',password:'',is_admin:false}); await load(); await choose(created);
+      setCreating(false); setNewUser({username:'',full_name:'',password:'',is_admin:false,staff_role:'reception'}); await load(); await choose(created);
       setMessage(newUser.is_admin ? 'تم إنشاء حساب المدير. سيُطلب منه تغيير كلمة المرور عند أول دخول.' : 'تم إنشاء حساب الموظف. سيُطلب منه تغيير كلمة المرور عند أول دخول.');
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
@@ -188,7 +188,7 @@ export default function UsersPage({ isAdmin = false, isPrimaryAdmin = false, can
         </>}
       </>}
     </section>
-    {creating && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="إنشاء حساب جديد"><div className="modal-heading"><h2>إنشاء حساب جديد</h2><button type="button" onClick={() => setCreating(false)}>×</button></div><form className="form-stack" onSubmit={create}><label>الاسم الكامل<input required value={newUser.full_name} onChange={e=>setNewUser(v=>({...v,full_name:e.target.value}))}/></label><label>اسم المستخدم<input required minLength={3} value={newUser.username} onChange={e=>setNewUser(v=>({...v,username:e.target.value}))}/></label><label>كلمة مرور مؤقتة<input required minLength={12} type="password" value={newUser.password} onChange={e=>setNewUser(v=>({...v,password:e.target.value}))}/></label>{isPrimaryAdmin && <label className="permission-switch"><span>إنشاء الحساب كمدير نظام</span><input type="checkbox" checked={newUser.is_admin} onChange={e=>setNewUser(v=>({...v,is_admin:e.target.checked}))}/><i /></label>}<p className="muted">سيُطلب من المستخدم تغيير كلمة المرور عند أول دخول. الحسابات العادية تبدأ بصلاحيات عرض طبية فقط، وتُمنح صلاحيات إضافية من المدير.</p><button type="submit" className="primary full" disabled={saving}>إنشاء المستخدم</button></form></section></div>}
+    {creating && <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="إنشاء حساب جديد"><div className="modal-heading"><h2>إنشاء حساب جديد</h2><button type="button" onClick={() => setCreating(false)}>×</button></div><form className="form-stack" onSubmit={create}><label>الاسم الكامل<input required value={newUser.full_name} onChange={e=>setNewUser(v=>({...v,full_name:e.target.value}))}/></label><label>اسم المستخدم<input required minLength={3} value={newUser.username} onChange={e=>setNewUser(v=>({...v,username:e.target.value}))}/></label><label>كلمة مرور مؤقتة<input required minLength={12} type="password" value={newUser.password} onChange={e=>setNewUser(v=>({...v,password:e.target.value}))}/></label>{!newUser.is_admin && <label>وظيفة الموظف<select value={newUser.staff_role} onChange={e=>setNewUser(v=>({...v,staff_role:e.target.value as 'doctor'|'reception'}))}><option value="reception">موظف استقبال</option><option value="doctor">طبيب بيطري</option></select></label>}{isPrimaryAdmin && <label className="permission-switch"><span>إنشاء الحساب كمدير نظام</span><input type="checkbox" checked={newUser.is_admin} onChange={e=>setNewUser(v=>({...v,is_admin:e.target.checked}))}/><i /></label>}<p className="muted">سيُطلب من المستخدم تغيير كلمة المرور عند أول دخول. صلاحيات الاستقبال والطبيب تختلف تلقائيًا، ويمكن للمدير تعديلها بعد إنشاء الحساب.</p><button type="submit" className="primary full" disabled={saving}>إنشاء المستخدم</button></form></section></div>}
     {message && <div className="inline-success">{message}</div>}{error && <div className="notice error">{error}</div>}
   </div>;
 }
