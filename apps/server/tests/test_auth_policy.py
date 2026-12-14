@@ -76,3 +76,37 @@ def test_session_expiry_normalizes_existing_timezone_offset():
 
     local_expiry = datetime(2026, 12, 9, 15, 30, tzinfo=timezone(timedelta(hours=3)))
     assert _utc_datetime(local_expiry) == datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc)
+
+
+
+def test_login_attempt_retention_prunes_records_older_than_30_days(client):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from app.models import LoginAttempt
+    from app.security import record_login_attempt
+
+    factory = client.app.state.test_session_factory
+    old_id = None
+    with factory() as db:
+        old = LoginAttempt(
+            username="old-user",
+            ip_address="192.0.2.1",
+            succeeded=False,
+            attempted_at=datetime.now(timezone.utc) - timedelta(days=31),
+        )
+        recent = LoginAttempt(
+            username="recent-user",
+            ip_address="192.0.2.2",
+            succeeded=False,
+            attempted_at=datetime.now(timezone.utc) - timedelta(days=1),
+        )
+        db.add_all([old, recent])
+        db.flush()
+        old_id = old.id
+        record_login_attempt(db, "new-user", "192.0.2.3", False)
+        db.commit()
+
+    with factory() as db:
+        ids = set(db.scalars(select(LoginAttempt.id)).all())
+    assert old_id not in ids
+    assert recent.id in ids
