@@ -4,6 +4,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 import re
 from decimal import Decimal
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -275,6 +276,7 @@ class UserOut(ORMModel):
     username: str
     full_name: str
     is_admin: bool
+    staff_role: str
     is_primary_admin: bool
     must_change_password: bool
     is_active: bool
@@ -286,6 +288,7 @@ class UserCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=160)
     password: str = Field(min_length=12, max_length=256)
     is_admin: bool = False
+    staff_role: Literal["doctor", "reception"] = "reception"
 
 
 class PermissionIn(BaseModel):
