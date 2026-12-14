@@ -33,9 +33,9 @@ if ($earlyListeners.Count -gt 0) {
 }
 
 $PythonLauncher = Get-Command py.exe -ErrorAction SilentlyContinue
-if (!$PythonLauncher) { throw 'Install Python 3.14.10 or newer 3.14 and enable the py launcher first.' }
-& $PythonLauncher.Source -3.14 -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
-if ($LASTEXITCODE -ne 0) { throw 'Vet med Local V1 requires the CPython 3.14 runtime. Run the official first-run setup to install the verified Python 3.14.10 runtime.' }
+if (!$PythonLauncher) { throw 'Install Python 3.14.11 or newer 3.14 and enable the py launcher first.' }
+& $PythonLauncher.Source -3.14 -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+if ($LASTEXITCODE -ne 0) { throw 'Vet med Local V1 requires the CPython 3.14 runtime. Run the official first-run setup to install the verified Python 3.14.11 runtime.' }
 $VenvDirectory = Join-Path $Server '.venv'
 $Python = Join-Path $VenvDirectory 'Scripts\python.exe'
 $rebuildVenv = $false
@@ -66,9 +66,9 @@ if ($venvVersionExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($venvVersion)) {
   $versionDetails = ($venvVersionOutput -join [Environment]::NewLine).Trim()
   throw "Could not read the Vet med Python environment version (exit code $venvVersionExitCode). $versionDetails"
 }
-& $Python -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+& $Python -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null
 $venvVersionExitCode = $LASTEXITCODE
-if ($venvVersionExitCode -ne 0) { throw "The Vet med virtual environment must run Python 3.14.10 or newer 3.14 (detected '$venvVersion')." }
+if ($venvVersionExitCode -ne 0) { throw "The Vet med virtual environment must run Python 3.14.11 or newer 3.14 (detected '$venvVersion')." }
 & $Python -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed.' }
 & $Python -m pip install -r (Join-Path $Server 'requirements.txt')
