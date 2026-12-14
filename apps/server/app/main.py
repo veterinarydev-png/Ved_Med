@@ -661,7 +661,7 @@ def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_
         raise HTTPException(503, "Bootstrap token unavailable")
     if not secrets.compare_digest(payload.token, expected):
         raise HTTPException(403, "Invalid bootstrap token")
-    user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True, is_primary_admin=True, must_change_password=False)
+    user = User(username=payload.username.strip(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), is_admin=True, staff_role="admin", is_primary_admin=True, must_change_password=False)
     db.add(user)
     db.flush()
     log_event(db, request, user, "BOOTSTRAP_ADMIN", "user", user.id, new_value={"username": user.username})
