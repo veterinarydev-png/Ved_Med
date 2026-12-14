@@ -1,4 +1,9 @@
 -r requirements.txt
-# Test and development only; do not install on the production clinic server.
-pytest>=8,<10
-httpx2==2.18.1  # Starlette TestClient's supported transport; pinned for repeatable CI.
+# Test-only dependencies are also pinned for deterministic CI.
+pytest==9.2.0
+httpx2==2.18.1
+httpcore2==2.18.1
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
