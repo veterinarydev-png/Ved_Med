@@ -24,6 +24,7 @@ class User(Base):
             sqlite_where=text("is_primary_admin = 1"),
             postgresql_where=text("is_primary_admin IS TRUE"),
         ),
+        CheckConstraint("staff_role IN ('admin', 'doctor', 'reception', 'custom')", name="ck_users_staff_role"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
