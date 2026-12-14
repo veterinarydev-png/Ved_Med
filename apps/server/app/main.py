@@ -36,7 +36,7 @@ from .backup_tool import (
 )
 from .config import (
     APP_ENV, BACKUP_DIR, BACKUP_DIR_CONFIGURED, BOOTSTRAP_TOKEN_FILE, CLINIC_NAME, CURRENCY,
-    DATABASE_URL, DATA_DIR, DEFAULT_USER_VIEW_PERMISSIONS, PERMISSION_KEYS,
+    DATABASE_URL, DATA_DIR, DEFAULT_ROLE_PERMISSIONS, PERMISSION_KEYS,
 )
 from .database import Base, SQLITE_VISIT_ANESTHESIA_GUARD, engine, get_db
 from .models import (
@@ -708,14 +708,15 @@ def create_user(payload: UserCreate, request: Request, user: User = Depends(requ
         raise HTTPException(403, "Only an administrator can create staff accounts")
     if db.scalar(select(User).where(func.lower(User.username) == payload.username.lower())):
         raise HTTPException(409, "Username already exists")
+    staff_role = "admin" if payload.is_admin else payload.staff_role
     created = User(
         username=payload.username.strip(), full_name=payload.full_name.strip(),
         password_hash=hash_password(payload.password), is_admin=payload.is_admin,
-        must_change_password=True,
+        staff_role=staff_role, must_change_password=True,
     )
     db.add(created)
     db.flush()
-    for key in DEFAULT_USER_VIEW_PERMISSIONS:
+    for key in DEFAULT_ROLE_PERMISSIONS.get(staff_role, set()):
         db.add(UserPermission(user_id=created.id, permission_key=key, allowed=True))
     log_event(db, request, user, "CREATE", "user", created.id, new_value={"username": created.username, "is_admin": created.is_admin, "must_change_password": True})
     db.commit()
