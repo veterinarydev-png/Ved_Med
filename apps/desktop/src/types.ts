@@ -7,6 +7,7 @@ export type User = {
   username: string;
   full_name: string;
   is_admin: boolean;
+  staff_role: 'admin' | 'doctor' | 'reception' | 'custom';
   is_primary_admin: boolean;
   must_change_password: boolean;
   is_active: boolean;
