@@ -39,9 +39,19 @@ PERMISSION_KEYS = [
     )
     for action in (("view", "create", "verify", "manage") if module == "backups" else ("view", "create", "edit", "delete", "export", "print", "manage"))
 ]
-DEFAULT_USER_VIEW_PERMISSIONS = {
-    "owners.view", "pets.view", "medical_history.view", "visits.view",
-    "vitals.view", "diagnoses.view", "prescriptions.view", "vaccinations.view", "anesthesia.view",
-    "diagnostics.view", "procedures.view", "hospitalization.view", "followups.view",
-    "attachments.view", "reports.view",
+# Least-privilege presets for new employees. Existing accounts retain their
+# individually stored permissions and are marked "custom" by migration 0016.
+DEFAULT_ROLE_PERMISSIONS = {
+    "reception": {
+        "owners.view", "owners.create", "pets.view", "pets.create", "visits.create",
+    },
+    "doctor": {
+        "owners.view", "pets.view", "medical_history.view", "visits.view", "visits.create",
+        "vitals.view", "vitals.create", "diagnoses.view", "diagnoses.create",
+        "prescriptions.view", "prescriptions.create", "vaccinations.view", "vaccinations.create",
+        "anesthesia.view", "diagnostics.view", "diagnostics.create", "procedures.view",
+        "procedures.create", "hospitalization.view", "hospitalization.create",
+        "followups.view", "followups.create", "attachments.view", "attachments.create",
+        "medical_history.edit",
+    },
 }
