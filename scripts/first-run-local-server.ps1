@@ -76,7 +76,7 @@ function Refresh-ProcessPath {
 function Install-PythonRuntime {
     $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($launcher) {
-        & $launcher.Source -3.14 -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+        & $launcher.Source -3.14 -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null
         if ($LASTEXITCODE -eq 0) { return }
     }
 
@@ -776,7 +776,7 @@ if ($venvVersionExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($venvVersion)) {
     $versionDetails = ($venvVersionOutput -join [Environment]::NewLine).Trim()
     throw "Could not read the Vet med Python environment version (exit code $venvVersionExitCode). $versionDetails"
 }
-& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null
 $venvVersionExitCode = $LASTEXITCODE
 if ($venvVersionExitCode -ne 0) {
     throw "The Vet med API environment must run Python 3.14.10 or newer 3.14 (detected '$venvVersion')."
