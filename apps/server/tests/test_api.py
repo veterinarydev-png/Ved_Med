@@ -3442,3 +3442,134 @@ def test_invoice_inventory_posting_uses_selected_package_conversion(client, admi
     assert Decimal(line["base_units_per_sale_unit"]) == Decimal("5.000000")
     assert sum(Decimal(row["quantity"]) for row in line["stock_allocations"]) == Decimal("10.000")
     assert client.get("/api/audit/verify", headers=admin_headers).json()["valid"] is True
+
+
+
+def test_new_staff_roles_apply_least_privilege_permission_templates(client, admin_headers):
+    from sqlalchemy import select
+    from app.models import UserPermission
+
+    reception = client.post(
+        "/api/users",
+        headers=admin_headers,
+        json={"username": "frontdesk", "full_name": "Front Desk", "password": "ReceptionPass!2026"},
+    )
+    doctor = client.post(
+        "/api/users",
+        headers=admin_headers,
+        json={
+            "username": "vetdoctor",
+            "full_name": "Clinic Doctor",
+            "password": "DoctorPass!2026",
+            "staff_role": "doctor",
+        },
+    )
+    assert reception.status_code == 200, reception.text
+    assert doctor.status_code == 200, doctor.text
+    assert reception.json()["staff_role"] == "reception"
+    assert doctor.json()["staff_role"] == "doctor"
+
+    factory = client.app.state.test_session_factory
+    with factory() as db:
+        reception_permissions = set(db.scalars(
+            select(UserPermission.permission_key).where(
+                UserPermission.user_id == reception.json()["id"],
+                UserPermission.allowed.is_(True),
+            )
+        ).all())
+        doctor_permissions = set(db.scalars(
+            select(UserPermission.permission_key).where(
+                UserPermission.user_id == doctor.json()["id"],
+                UserPermission.allowed.is_(True),
+            )
+        ).all())
+
+    assert {"owners.view", "owners.create", "pets.view", "pets.create", "visits.create"} <= reception_permissions
+    assert not {
+        "medical_history.view", "visits.view", "vitals.view", "diagnoses.view",
+        "prescriptions.view", "vaccinations.view", "anesthesia.view",
+        "diagnostics.view", "procedures.view", "hospitalization.view",
+        "attachments.view", "reports.view", "finance.view",
+    } & reception_permissions
+    assert {
+        "owners.view", "pets.view", "medical_history.view", "visits.view",
+        "vitals.view", "diagnoses.view", "prescriptions.view", "vaccinations.view",
+        "anesthesia.view", "diagnostics.view", "procedures.view",
+        "hospitalization.view", "followups.view", "attachments.view",
+        "diagnoses.create", "prescriptions.create", "medical_history.edit",
+    } <= doctor_permissions
+    assert not {"finance.view", "users.manage", "permissions.manage"} & doctor_permissions
+
+
+def test_new_staff_rejects_unknown_role(client, admin_headers):
+    response = client.post(
+        "/api/users",
+        headers=admin_headers,
+        json={
+            "username": "unknownrole",
+            "full_name": "Unknown Role",
+            "password": "UnknownRolePass!2026",
+            "staff_role": "manager",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_request_body_limit_rejects_large_content_length_before_route(client):
+    from app.main import RequestBodyLimitMiddleware
+
+    called = {"app": False, "receive": False}
+    sent = []
+
+    async def inner_app(scope, receive, send):
+        called["app"] = True
+        await receive()
+
+    async def receive():
+        called["receive"] = True
+        return {"type": "http.request", "body": b"x", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = RequestBodyLimitMiddleware(inner_app, max_body_bytes=8)
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/upload",
+        "headers": [(b"content-length", b"9")],
+    }
+    import asyncio
+    asyncio.run(middleware(scope, receive, send))
+
+    assert called == {"app": False, "receive": False}
+    assert sent[0]["status"] == 413
+
+
+def test_request_body_limit_rejects_chunked_overflow(client):
+    from app.main import RequestBodyLimitMiddleware
+    import asyncio
+
+    sent = []
+    messages = iter([
+        {"type": "http.request", "body": b"123456", "more_body": True},
+        {"type": "http.request", "body": b"789", "more_body": False},
+    ])
+
+    async def inner_app(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body", False):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def receive():
+        return next(messages)
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = RequestBodyLimitMiddleware(inner_app, max_body_bytes=8)
+    scope = {"type": "http", "method": "POST", "path": "/upload", "headers": []}
+    asyncio.run(middleware(scope, receive, send))
+    assert sent[0]["status"] == 413
