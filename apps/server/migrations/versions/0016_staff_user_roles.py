@@ -72,16 +72,24 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     dialect = bind.dialect.name
+    user_columns = {column["name"] for column in sa.inspect(bind).get_columns("users")}
+    if "staff_role" not in user_columns:
+        return
+
+    check_names = {
+        constraint.get("name")
+        for constraint in sa.inspect(bind).get_check_constraints("users")
+    }
     if dialect == "sqlite":
         op.execute("DROP TRIGGER IF EXISTS users_staff_role_insert_check")
         op.execute("DROP TRIGGER IF EXISTS users_staff_role_update_check")
+        # SQLite cannot DROP a column that is still referenced by a CHECK
+        # constraint. Rebuild the table while removing both schema objects.
+        with op.batch_alter_table("users", recreate="always") as batch:
+            if CONSTRAINT_NAME in check_names:
+                batch.drop_constraint(CONSTRAINT_NAME, type_="check")
+            batch.drop_column("staff_role")
     else:
-        check_names = {
-            constraint.get("name")
-            for constraint in sa.inspect(bind).get_check_constraints("users")
-        }
         if CONSTRAINT_NAME in check_names:
             op.drop_constraint(CONSTRAINT_NAME, "users", type_="check")
-    user_columns = {column["name"] for column in sa.inspect(bind).get_columns("users")}
-    if "staff_role" in user_columns:
         op.drop_column("users", "staff_role")
