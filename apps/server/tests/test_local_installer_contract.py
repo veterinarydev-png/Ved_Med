@@ -940,9 +940,9 @@ def test_first_run_installs_python_from_verified_python_org_installer_without_wi
 def test_python_downloader_pins_official_python_org_sha256_and_authenticode_publisher_without_winget():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "download-python314-installer.ps1").read_text(encoding="utf-8")
-    assert "$pythonVersion = '3.14.10'" in script
+    assert "$pythonVersion = '3.14.11'" in script
     assert 'https://www.python.org/ftp/python/$pythonVersion/$installerName' in script
-    assert "$expectedSha256 = '92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965'" in script
+    assert "$expectedSha256 = '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae'" in script
     assert "Get-FileHash" in script
     assert "Get-AuthenticodeSignature" in script
     assert "$signature.Status -ne 'Valid'" in script
@@ -1017,11 +1017,11 @@ def test_first_run_rebuilds_only_older_python_venv_before_installing_runtime_dep
     repository_root = Path(__file__).resolve().parents[3]
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     assert "$existingPythonVersion" in first_run
-    assert "[version]$existingPythonVersion -lt [version]'3.14.10'" in first_run
+    assert "[version]$existingPythonVersion -lt [version]'3.14.11'" in first_run
     assert "Remove-Item -LiteralPath $VenvDirectory -Recurse -Force" in first_run
     assert "The API task was stopped before setup began." in first_run
     assert "Clinic records, PostgreSQL data and uploaded files are stored elsewhere." in first_run
-    assert "The Vet med API environment must run Python 3.14.10 or newer 3.14" in first_run
+    assert "The Vet med API environment must run Python 3.14.11 or newer 3.14" in first_run
     assert first_run.index("Remove-Item -LiteralPath $VenvDirectory -Recurse -Force") < first_run.index("& $VenvPython -m pip install --disable-pip-version-check --upgrade pip")
 
 
@@ -1032,7 +1032,7 @@ def test_manual_api_task_installer_uses_python_314_and_rebuilds_old_venv_only():
     assert "-3.14" in script
     assert "py -3 -m venv" not in script
     assert "Remove-Item -LiteralPath $VenvDirectory -Recurse -Force" in script
-    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in script
+    assert "(3,14,11) <= sys.version_info[:3] < (3,15)" in script
 
 
 def test_python_runtime_rejects_pre_security_314_patches():
@@ -1040,18 +1040,18 @@ def test_python_runtime_rejects_pre_security_314_patches():
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     manual = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
     downloader = (repository_root / "scripts" / "download-python314-installer.ps1").read_text(encoding="utf-8")
-    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in first_run
-    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in manual
-    assert "$pythonVersion = '3.14.10'" in downloader
+    assert "(3,14,11) <= sys.version_info[:3] < (3,15)" in first_run
+    assert "(3,14,11) <= sys.version_info[:3] < (3,15)" in manual
+    assert "$pythonVersion = '3.14.11'" in downloader
 
 
 def test_python_314_venv_runtime_checks_capture_last_exit_code_not_stdout():
     repository_root = Path(__file__).resolve().parents[3]
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     manual = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
-    first_check = first_run.index("& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
+    first_check = first_run.index("& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
     first_capture = first_run.index("$venvVersionExitCode = $LASTEXITCODE", first_check)
-    manual_check = manual.index("& $Python -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
+    manual_check = manual.index("& $Python -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
     manual_capture = manual.index("$venvVersionExitCode = $LASTEXITCODE", manual_check)
     assert first_capture > first_check
     assert manual_capture > manual_check
