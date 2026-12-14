@@ -8,7 +8,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .config import SESSION_TTL_HOURS
@@ -111,6 +111,10 @@ def require_permission(permission_key: str):
 
 
 def record_login_attempt(db: Session, username: str, ip: str, succeeded: bool) -> None:
+    # Keep operational login telemetry bounded. The 15-minute throttle window
+    # needs only recent rows; 30 days is retained for incident review.
+    retention_cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    db.execute(delete(LoginAttempt).where(LoginAttempt.attempted_at < retention_cutoff))
     db.add(LoginAttempt(username=normalize_username(username)[:80], ip_address=ip[:64], succeeded=succeeded))
 
 
