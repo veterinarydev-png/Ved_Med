@@ -213,7 +213,7 @@
 | PostgreSQL encrypted backup/restore | نجاح؛ استعادة بيانات المالك/المريض/التاريخ الطبي والزيارة المحذوفة والمرفقات byte-for-byte، والتحقق من Audit hash chain |
 | Windows Server 2025 PostgreSQL protection | نجاح |
 | Windows Server 2022 NSIS installer build | نجاح |
-| Windows Server 2022 install/launch/uninstall smoke | قيد التنفيذ |
+| Windows Server 2022 install/launch/uninstall smoke | نجاح |
 | Windows Server 2022 clean first-run provisioning | لم تبدأ بعد |
 
 **الاستنتاج المرحلي:** جميع اختبارات الكود وقاعدة البيانات والاعتماديات أصبحت خضراء. لا يصدر اعتماد V1 الآلي النهائي حتى نجاح Windows installer/first-run والـGate التجميعي.
@@ -225,6 +225,14 @@
 - **الحالة:** نجح بناء Frontend وNSIS Installer على Windows Server 2022.
 - **المتبقي:** Smoke test للتثبيت والتشغيل والإزالة، ثم provisioning لأول تشغيل، ثم رفع artifact وmanifest.
 - **السبب:** إثبات أن النسخة التي اجتازت الاختبارات البرمجية وقاعدة البيانات يمكن تحويلها إلى مثبت Windows قابل للتشغيل.
+
+### المهمة 12 — اختبار المثبت على Windows
+
+- **التاريخ:** 20 ديسمبر 2026
+- **Run:** [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217).
+- **الحالة:** NSIS build نجح، واختبار التثبيت والتشغيل والإزالة نجح.
+- **المتبقي:** clean first-run provisioning ورفع artifact.
+- **السبب:** التحقق من أن المثبت ليس مجرد ملف يُبنى بنجاح، بل يُثبت ويشغّل ويُزال بصورة صحيحة على Windows.
 
 ## 4. بوابات القبول المتبقية
 
