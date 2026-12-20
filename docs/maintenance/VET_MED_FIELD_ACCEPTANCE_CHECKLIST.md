@@ -11,6 +11,7 @@
 - [ ] Record the Windows edition/build and hardware of the intended server PC.
 - [ ] Confirm the server PC has sufficient free disk space for PostgreSQL, attachments, and backups.
 - [ ] Confirm the LAN is private and stable.
+- [ ] Confirm first-run setup can reach the official Python/PostgreSQL installer sources, or pre-stage the installers and verify their publisher signatures/checksums. Offline first-run provisioning has not yet been field-tested.
 - [ ] Confirm the API/database are not exposed directly to the public internet.
 - [ ] Prepare a physically separate external backup destination.
 - [ ] Agree who holds the backup passphrase and who is authorized to restore.
