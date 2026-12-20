@@ -116,7 +116,12 @@
 - Commit الإصلاحات: `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3`.
 - Run #50685158988: 226/226 Backend tests نجحت على Python 3.12 و3.14؛ frontend build وnpm audit وpip-audit وPostgreSQL 17 migration/concurrency/backup-restore وWindows2025 protection كلها نجحت.
 - Windows Server 2022 baseline، PostgreSQL installer checksum، FlaUI build، وPowerShell syntax نجحت. فشل NSIS build لأن package.json يتطلب Vite 6.4.6 بينما package-lock ما زال 6.3.5.
-- تم توليد lockfile محدث كـ artifact `17389214794` (SHA-256 `cf6a8e48e6e3148437276c86e5fd7e429025478e7b24a0140fed012cf874500a`)؛ يلزم اعتماده داخل Git ثم إعادة Windows build.
+- تم توليد lockfile محدث كـ artifact `17389214794` (SHA-256 `cf6a8e48e6e3148437276c86e5fd7e429025478e7b24a0140fed012cf874500a`).
+- أضيفت وظيفة `lockfile-sync` لتثبيت lockfile في فرع العمل قبل Windows packaging، مع تمرير SHA الناتج إلى وظيفة Windows.
+- أضيفت معالجة 30 يومًا لمحاولات الدخول القديمة على دفعات لا تتجاوز 500 سجل، وفهرس IP، واختبار retention.
+- أضيف ASGI middleware لحدود أجسام طلبات رفع المرفقات والصور قبل multipart spooling، مع اختبارات لطلبات Content-Length وchunked والحدود المختلفة.
+- أضيفت migration `0016_login_attempt_ip_index`.
+- Commits: `fdf543cdf6379c19f41b9fb07d7190e49c3dd8c9` للكود و`c948ab377cdfc978376174627e37f9e434887086` للـ CI. النتائج الآلية ستضاف بعد اكتمال التشغيل.
 
 ## 12. الحالة عند إعداد هذه الوثيقة
 
@@ -134,3 +139,5 @@
 | 20-12-2026 | إضافة Workflow قبول V1 وتصحيح الـGate | `e92447ee...` / `4b5a3cab...` | Run #50684743915 فشل وكشف العوائق؛ 4 وظائف PostgreSQL/Windows نجحت |
 | 20-12-2026 | تحليل نتائج أول CI | Run `50684743915` | 223 Backend passed + اختبار قديم واحد فشل؛ dependency audits وPython 3.14 تحتاج إصلاحًا |
 | 20-12-2026 | إصلاحات dependency audit وPython 3.14 واختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | 226/226 Python 3.12 و3.14؛ dependency audits وPostgreSQL نجحت؛ lockfile منع Windows build |
+| 20-12-2026 | إضافة upload-body limits وlogin-attempt retention وفهرس IP | `fdf543cdf6379c19f41b9fb07d7190e49c3dd8c9` | committed؛ ينتظر CI |
+| 20-12-2026 | إضافة lockfile-sync إلى GitHub Actions | `c948ab377cdfc978376174627e37f9e434887086` | Workflow محدث؛ تشغيل جديد قيد التنفيذ |
