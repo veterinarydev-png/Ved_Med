@@ -140,7 +140,19 @@
 
 تمت إضافة `VET_MED_FIELD_ACCEPTANCE_CHECKLIST.md` لتوثيق اختبار الجهاز الحقيقي، شبكة جهازين، النسخ والاستعادة على وسيط/جهاز منفصل، سير العمل في العيادة، واعتماد الطبيب قبل تحويل V1 إلى النظام الأساسي.
 
-## 15. سجل التحديثات اللاحقة
+## 15. نتيجة القبول الآلي النهائي
+
+- Run #50686135217 انتهى **success**، والـRelease Gate أكد: `All automated V1 acceptance jobs passed.`
+- 231/231 Backend على Python 3.12 و231/231 على Python 3.14.
+- Frontend typecheck/build وnpm audit وpip-audit نجحت.
+- PostgreSQL 17 migration إلى 0016، runtime role isolation، concurrency، encrypted backup/restore، وسلامة attachments وAudit hash chain نجحت.
+- Windows Server 2025 protection نجحت؛ Windows Server 2022 NSIS build وinstall/launch/UI smoke/uninstall وclean first-run PostgreSQL/API/TLS provisioning نجحت.
+- Windows job checked out SHA `6c784c5e0f9f255a6cb49dc1eb6208b8fa4f0364`; workflow event SHA `c052c5523b164cdd4cf66bc48370bc8e8367b80d`.
+- Artifact `vet-med-v1-installer-8.zip` ID `17390946183` يحتوي مثبت 0.4.21 وmanifest.
+- SHA-256 المثبت: `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`. الملف غير موقّع Authenticode.
+- اعتماد CI لا يلغي اختبارات الميدان؛ قائمة القبول الميداني مرفقة.
+
+## 16. سجل التحديثات اللاحقة
 
 | التاريخ | المهمة | SHA / PR | النتيجة |
 |---|---|---|---|

@@ -213,8 +213,9 @@
 | PostgreSQL encrypted backup/restore | نجاح؛ استعادة بيانات المالك/المريض/التاريخ الطبي والزيارة المحذوفة والمرفقات byte-for-byte، والتحقق من Audit hash chain |
 | Windows Server 2025 PostgreSQL protection | نجاح |
 | Windows Server 2022 NSIS installer build | نجاح |
-| Windows Server 2022 install/launch/uninstall smoke | نجاح |
-| Windows Server 2022 clean first-run provisioning | لم تبدأ بعد |
+| Windows Server 2022 install/launch/UI smoke/uninstall | نجاح |
+| Windows Server 2022 clean first-run PostgreSQL/API/TLS provisioning | نجاح |
+| Final V1 automated acceptance gate | نجاح |
 
 **الاستنتاج المرحلي:** جميع اختبارات الكود وقاعدة البيانات والاعتماديات أصبحت خضراء. لا يصدر اعتماد V1 الآلي النهائي حتى نجاح Windows installer/first-run والـGate التجميعي.
 
@@ -233,6 +234,20 @@
 - **الحالة:** NSIS build نجح، واختبار التثبيت والتشغيل والإزالة نجح.
 - **المتبقي:** clean first-run provisioning ورفع artifact.
 - **السبب:** التحقق من أن المثبت ليس مجرد ملف يُبنى بنجاح، بل يُثبت ويشغّل ويُزال بصورة صحيحة على Windows.
+
+### المهمة 13 — إكمال القبول الآلي وإصدار المثبت المرشح
+
+- **التاريخ:** 20 ديسمبر 2026
+- **Run:** [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217) — **success، 11/11 jobs**.
+- **SHA الحدث:** `c052c5523b164cdd4cf66bc48370bc8e8367b80d`.
+- **SHA Windows packaging:** `6c784c5e0f9f255a6cb49dc1eb6208b8fa4f0364`.
+- **النتيجة:** 231/231 Backend على Python 3.12 و231/231 على Python 3.14؛ Frontend وnpm audit وpip-audit؛ PostgreSQL 17 migrations/runtime role/concurrency/backup-restore؛ Windows Server 2025 protection؛ Windows Server 2022 NSIS build/install/launch/UI smoke/uninstall/first-run — كلها ناجحة.
+- **Artifact:** `vet-med-v1-installer-8.zip`، ID `17390946183`، الحجم 2,076,887 bytes.
+- **Installer:** `Vet med_0.4.21_x64-setup.exe`، الحجم 2,094,955 bytes، SHA-256 `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`.
+- **Manifest SHA-256:** `fa10235889b2dc4c71c400277e6a0b3efa67edeb54505ba9dfae94bdafa47178`.
+- **التوقيع:** غير مفعّل؛ المثبت غير موقّع Authenticode.
+- **السبب:** إغلاق بوابات الكود والاعتماديات وقاعدة البيانات والتثبيت وأول تشغيل على Windows، وإنتاج ملف مرشح قابل للتحقق ببصمته.
+- **حدود النتيجة:** هذا يثبت القبول الآلي على GitHub-hosted runners فقط؛ لا يثبت LAN العيادة الفعلية أو الاستعادة من USB خارجي أو الطابعة أو قبول الطبيب.
 
 ## 4. بوابات القبول المتبقية
 
