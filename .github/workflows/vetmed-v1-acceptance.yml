@@ -80,6 +80,8 @@ jobs:
             echo "No lockfile changes."
           elif [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             git commit -m "chore: refresh desktop lockfile after Vite security update"
+            git fetch origin "$GITHUB_REF_NAME"
+            git rebase "origin/$GITHUB_REF_NAME"
             git push origin "HEAD:$GITHUB_REF_NAME"
           else
             echo "Lockfile regenerated for validation; pull-request commits are not pushed."
