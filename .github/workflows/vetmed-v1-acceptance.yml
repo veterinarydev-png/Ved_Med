@@ -358,7 +358,7 @@ jobs:
             "${{ needs.windows-postgres-protection.result }}"
             "${{ needs.windows-installer-first-run.result }}"
           )
-          for result in "\${results[@]}"; do
+          for result in "${results[@]}"; do
             if [[ "$result" != "success" ]]; then
               echo "V1 acceptance blocked: a required job returned $result."
               exit 1
