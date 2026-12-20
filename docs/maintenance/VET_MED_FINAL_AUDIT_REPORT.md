@@ -255,8 +255,8 @@
 - **PR:** [#40 — V1 readiness audit: security hardening and automated acceptance](https://github.com/veterinarydev-png/Ved_Med/pull/40).
 - **الحالة:** مفتوح، mergeable، غير مدمج.
 - **Base:** `main` عند `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8`.
-- **Head:** `audit/v1-readiness-2026-12-20` عند `33eef810c8a8ab8ac22a543834e1a116b85b512c`.
-- **المحتوى:** 26 commit، 22 ملفًا، 1,795 إضافة و243 حذفًا.
+- **Head:** `audit/v1-readiness-2026-12-20`؛ راجع PR #40 لمعرفة SHA الحالي.
+- **المحتوى:** تغييرات الكود والتوثيق مجمعة في 22 ملفًا؛ أرقام commits الحالية ظاهرة مباشرة في PR #40.
 - **السبب:** إبقاء تغييرات V1 معزولة وقابلة للمراجعة، مع الحفاظ على main دون تعديل قبل الموافقة. لم يتم الدمج.
 
 ## 4. بوابات القبول المتبقية
