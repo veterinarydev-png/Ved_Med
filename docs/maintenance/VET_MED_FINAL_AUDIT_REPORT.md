@@ -122,6 +122,31 @@
 - **Lockfile:** Workflow يولد package-lock جديدًا ويرفعه كـ Artifact مؤقتًا؛ سيُعتمد داخل المستودع ثم يُعاد تشغيل CI على SHA الذي يحتويه.
 - **السبب:** معالجة الثغرات التي كشفها npm audit وpip-audit وإزالة deprecated API وإصلاح اختبار مرتبط باسم Workflow القديم.
 
+### المهمة 5 — إعادة تشغيل CI بعد إصلاحات الاعتماديات وPython
+
+- **التاريخ:** 20 ديسمبر 2026
+- **Run:** [#50685158988](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50685158988)
+- **SHA المختبر:** `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3`.
+- **الحالة:** فشل جزئي؛ كل بوابات Linux وPostgreSQL نجحت، وفشل Windows build بسبب lockfile لم يُحدّث بعد.
+
+| الاختبار | النتيجة |
+|---|---|
+| TypeScript + Vite production build | نجاح |
+| npm audit بعد Vite 6.4.6 | نجاح |
+| pip-audit بعد cryptography 50 وPillow 13 | نجاح |
+| Backend Python 3.12 | 226/226 نجاح |
+| Backend Python 3.14 مع التحذيرات كأخطاء | 226/226 نجاح |
+| SQLite migrations | نجاح |
+| PostgreSQL 17 migrations/append-only/runtime role | نجاح |
+| PostgreSQL 17 concurrency | نجاح |
+| PostgreSQL 17 encrypted backup/restore | نجاح |
+| Windows Server 2025 PostgreSQL protection | نجاح |
+| Windows Server 2022 baseline، PostgreSQL installer checksum، toolchains، FlaUI build، PowerShell parser | نجاح |
+| Windows NSIS build | فشل قبل البناء؛ `npm ci` وجد package.json على Vite 6.4.6 وpackage-lock على 6.3.5 |
+| Install/launch/uninstall/first-run | لم تبدأ بسبب فشل بناء المثبت |
+
+**Lockfile artifact:** تم توليد package-lock جديد يحوي Vite 6.4.6 ورفعه كـ artifact `17389214794`، SHA-256 `cf6a8e48e6e3148437276c86e5fd7e429025478e7b24a0140fed012cf874500a`. يلزم تثبيته في المستودع ثم إعادة CI.
+
 ## 4. بوابات القبول المتبقية
 
 ### برمجية / آلية
@@ -161,4 +186,5 @@
 | 20-12-2026 | إصلاح اعتماد Uvicorn على Windows وإضافة regression test | `9fa3fe8820d013c69a3fb49100a2f02691357021` | تعديل الكود والاختبار committed؛ التحقق قيد التشغيل |
 | 20-12-2026 | إضافة Workflow قبول V1 للمستودع الأساسي | `e92447ee...` ثم `4b5a3cab...` | Run #50684743915 فشل؛ PostgreSQL والـ Windows2025 نجحت، وبقية العوائق موثقة أعلاه |
 | 20-12-2026 | تحليل سجلات أول CI | `50684743915` | 223 اختبارًا ناجحًا واختبار قديم واحد فشل؛ كشف ثغرات اعتماديات وتحذير Python 3.14 |
-| 20-12-2026 | إصلاحات CI: dependencies + Python 3.14 + اختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | التعديلات committed؛ تشغيل Actions الجديد قيد التنفيذ |
+| 20-12-2026 | CI بعد الإصلاحات | `50685158988` | 226/226 على Python 3.12 و3.14، dependency audits وPostgreSQL نجحت؛ Windows build فشل بسبب lockfile غير محدث |
+| 20-12-2026 | إصلاحات CI: dependencies + Python 3.14 + اختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | 226/226 Python 3.12 و3.14؛ audits وPostgreSQL نجحت؛ Windows build منعته lockfile stale |

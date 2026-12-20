@@ -113,7 +113,10 @@
 - تم رفع cryptography إلى 50.0.0 وPillow إلى 13.0.0 وVite إلى 6.4.6.
 - تم استبدال `asyncio.iscoroutinefunction` بالدالة القياسية `inspect.iscoroutinefunction` لتفادي تحذير Python 3.14.
 - تم تحديث اختبار العقد ليتحقق من اسم Workflow الجديد وإضافة اختبارات تمنع رجوع المشاكل.
-- Commit الإصلاحات: `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3`؛ سيُحدّث هذا السجل بنتيجة CI التالية.
+- Commit الإصلاحات: `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3`.
+- Run #50685158988: 226/226 Backend tests نجحت على Python 3.12 و3.14؛ frontend build وnpm audit وpip-audit وPostgreSQL 17 migration/concurrency/backup-restore وWindows2025 protection كلها نجحت.
+- Windows Server 2022 baseline، PostgreSQL installer checksum، FlaUI build، وPowerShell syntax نجحت. فشل NSIS build لأن package.json يتطلب Vite 6.4.6 بينما package-lock ما زال 6.3.5.
+- تم توليد lockfile محدث كـ artifact `17389214794` (SHA-256 `cf6a8e48e6e3148437276c86e5fd7e429025478e7b24a0140fed012cf874500a`)؛ يلزم اعتماده داخل Git ثم إعادة Windows build.
 
 ## 12. الحالة عند إعداد هذه الوثيقة
 
@@ -130,4 +133,4 @@
 | 20-12-2026 | إصلاح اعتماد Uvicorn وإضافة اختبار regression | `9fa3fe8820d013c69a3fb49100a2f02691357021` | committed؛ CI على الفرع بدأ لاحقًا |
 | 20-12-2026 | إضافة Workflow قبول V1 وتصحيح الـGate | `e92447ee...` / `4b5a3cab...` | Run #50684743915 فشل وكشف العوائق؛ 4 وظائف PostgreSQL/Windows نجحت |
 | 20-12-2026 | تحليل نتائج أول CI | Run `50684743915` | 223 Backend passed + اختبار قديم واحد فشل؛ dependency audits وPython 3.14 تحتاج إصلاحًا |
-| 20-12-2026 | إصلاحات dependency audit وPython 3.14 واختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | committed؛ ينتظر CI على النسخة المعدلة |
+| 20-12-2026 | إصلاحات dependency audit وPython 3.14 واختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | 226/226 Python 3.12 و3.14؛ dependency audits وPostgreSQL نجحت؛ lockfile منع Windows build |
