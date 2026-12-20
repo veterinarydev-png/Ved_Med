@@ -19,8 +19,8 @@
 
 - PR #40: [V1 readiness audit: security hardening and automated acceptance](https://github.com/veterinarydev-png/Ved_Med/pull/40).
 - State: open, mergeable, not merged.
-- Head SHA: `49164a9b8aa39b5eb376fffba7b42882104edee5`; base main SHA: `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8`.
-- 25 commits, 22 changed files. Main remains unchanged until review/merge.
+- Head SHA: `33eef810c8a8ab8ac22a543834e1a116b85b512c`; base main SHA: `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8`.
+- 26 commits, 22 changed files. Main remains unchanged until review/merge.
 
 ## Automated acceptance evidence
 
