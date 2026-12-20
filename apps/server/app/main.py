@@ -11,6 +11,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from functools import wraps
+from inspect import iscoroutinefunction
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -3335,7 +3336,7 @@ def _lock_file_storage_for_backup(db: Session) -> None:
 
 def _coordinate_file_mutation(function):
     """Keep a session-level shared advisory lock for the entire file lifecycle."""
-    if asyncio.iscoroutinefunction(function):
+    if iscoroutinefunction(function):
         @wraps(function)
         async def async_wrapper(*args, **kwargs):
             if DATABASE_URL.startswith("sqlite"):

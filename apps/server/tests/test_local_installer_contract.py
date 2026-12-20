@@ -741,20 +741,20 @@ def test_windows2022_acceptance_preserves_image_postgres14_and_installs_pg17_iso
 
 def test_windows_release_separates_clean_install_from_existing_postgres17_protection():
     repository_root = Path(__file__).resolve().parents[3]
-    workflow = (repository_root / ".github" / "workflows" / "windows-release.yml").read_text(encoding="utf-8")
-    assert "windows-existing-postgres-protection:" in workflow
+    workflow = (repository_root / ".github" / "workflows" / "vetmed-v1-acceptance.yml").read_text(encoding="utf-8")
+    assert "windows-postgres-protection:" in workflow
     assert "runs-on: windows-2025" in workflow
     assert "test-postgres17-install-protection.ps1" in workflow
-    assert "windows-installer:" in workflow
+    assert "windows-installer-first-run:" in workflow
     assert "runs-on: windows-2022" in workflow
     assert "assert-isolated-windows2022-runner.ps1" in workflow
     assert "assert-isolated-windows2025-runner.ps1" in workflow
     assert "download-postgres17-installer.ps1" in workflow
     assert "run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment" in workflow
-    assert "run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment" in workflow
     assert "-PostgresInstallerPath $env:VETMED_POSTGRES_INSTALLER_PATH" in workflow
     assert "prepare-clean-windows-runner.ps1" not in workflow
     assert "assert-clean-windows2022-runner.ps1" not in workflow
+    assert "v1-release-gate:" in workflow
 
 
 def test_windows2025_baseline_guard_is_read_only_and_requires_image_postgres17_disabled():
@@ -1133,3 +1133,18 @@ def test_windows_first_run_does_not_install_uvloop_via_uvicorn_standard_extra():
     # POSIX, but install the portable Uvicorn base package on Windows.
     assert 'uvicorn[standard]>=0.30,<1; sys_platform != "win32"' in requirements
     assert 'uvicorn>=0.30,<1; sys_platform == "win32"' in requirements
+
+
+def test_file_mutation_coordinator_avoids_deprecated_asyncio_coroutine_inspection():
+    repository_root = Path(__file__).resolve().parents[3]
+    source = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    assert "from inspect import iscoroutinefunction" in source
+    assert "if iscoroutinefunction(function):" in source
+    assert "asyncio.iscoroutinefunction" not in source
+
+
+def test_runtime_dependencies_pin_vulnerability_fixed_crypto_and_image_versions():
+    repository_root = Path(__file__).resolve().parents[3]
+    requirements = (repository_root / "apps" / "server" / "requirements.txt").read_text(encoding="utf-8")
+    assert "cryptography>=50.0.0,<51" in requirements
+    assert "Pillow>=13,<14" in requirements

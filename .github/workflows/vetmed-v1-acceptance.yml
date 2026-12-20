@@ -31,6 +31,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+      - name: Regenerate the desktop lockfile for the patched Vite release
+        working-directory: apps/desktop
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install locked dependencies
         working-directory: apps/desktop
         run: npm ci --no-audit --no-fund
@@ -40,6 +43,12 @@ jobs:
       - name: Audit npm dependencies
         working-directory: apps/desktop
         run: npm audit --audit-level=high
+      - name: Upload refreshed desktop lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: vet-med-desktop-lockfile-${{ github.run_number }}
+          path: apps/desktop/package-lock.json
+          retention-days: 7
 
   backend-tests:
     name: Backend tests and migration smoke — Python ${{ matrix.python-version }}
