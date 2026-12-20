@@ -110,6 +110,10 @@
 - `pip-audit` كشف 49 finding في cryptography 46.0.7 وPillow 12.3.0.
 - PostgreSQL 17 migrations/append-only/runtime role، concurrency، encrypted backup/restore، وWindows Server 2025 protection نجحت جميعها.
 - Windows NSIS/first-run لم يبدأ بسبب فشل الوظائف السابقة.
+- تم رفع cryptography إلى 50.0.0 وPillow إلى 13.0.0 وVite إلى 6.4.6.
+- تم استبدال `asyncio.iscoroutinefunction` بالدالة القياسية `inspect.iscoroutinefunction` لتفادي تحذير Python 3.14.
+- تم تحديث اختبار العقد ليتحقق من اسم Workflow الجديد وإضافة اختبارات تمنع رجوع المشاكل.
+- Commit الإصلاحات: `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3`؛ سيُحدّث هذا السجل بنتيجة CI التالية.
 
 ## 12. الحالة عند إعداد هذه الوثيقة
 
@@ -126,3 +130,4 @@
 | 20-12-2026 | إصلاح اعتماد Uvicorn وإضافة اختبار regression | `9fa3fe8820d013c69a3fb49100a2f02691357021` | committed؛ CI على الفرع بدأ لاحقًا |
 | 20-12-2026 | إضافة Workflow قبول V1 وتصحيح الـGate | `e92447ee...` / `4b5a3cab...` | Run #50684743915 فشل وكشف العوائق؛ 4 وظائف PostgreSQL/Windows نجحت |
 | 20-12-2026 | تحليل نتائج أول CI | Run `50684743915` | 223 Backend passed + اختبار قديم واحد فشل؛ dependency audits وPython 3.14 تحتاج إصلاحًا |
+| 20-12-2026 | إصلاحات dependency audit وPython 3.14 واختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | committed؛ ينتظر CI على النسخة المعدلة |
