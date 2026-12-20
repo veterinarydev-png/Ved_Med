@@ -168,6 +168,18 @@
 - **التغيير:** تحديث revision المتوقع من `0015_restrict_anesthesia_visit` إلى `0016_login_attempt_ip_index`.
 - **السبب:** إضافة migration 0016 لفهرس login_attempts كانت ستجعل بوابتي PostgreSQL والنسخ الاحتياطي ترفضان قاعدة البيانات الجديدة بسبب توقع رأس migration القديم.
 
+### المهمة 8 — إصلاح مزامنة lockfile مع تغييرات الفرع المتزامنة
+
+- **التاريخ:** 20 ديسمبر 2026
+- **الحالة:** إصلاح التزامن مكتمل، وlockfile تم اعتماده في المستودع؛ اختبار Windows الكامل لم يكتمل بعد.
+- **Run أول:** [#50685800632](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50685800632) فشل lockfile-sync بسبب non-fast-forward عندما تقدم الفرع أثناء التشغيل.
+- **الإصلاح:** أضيف `git fetch` ثم `git rebase origin/$GITHUB_REF_NAME` قبل الدفع في Workflow.
+- **Run تالٍ:** #50685910304 نجح في وظيفة lockfile-sync ثم أُلغي بسبب تحديث Workflow جديد قبل اكتمال بقية الوظائف.
+- **Lockfile commit:** `1369a6f7ae00a4171ba0200c1b69289289d8b6ab`؛ حدّث `apps/desktop/package-lock.json` إلى Vite 6.4.6.
+- **Workflow fix commit:** `32c87d1370651b415a329bc96247e22f7967ba3c`.
+- **السبب:** ضمان تحديث lockfile دون force-push أو فقد commits، وتجهيز Windows build لاستخدام نفس lockfile المحدث.
+- **الاختبار المتبقي:** تشغيل كامل جديد يصل إلى Windows NSIS وfirst-run على SHA يتضمن lockfile.
+
 ## 4. بوابات القبول المتبقية
 
 ### برمجية / آلية
