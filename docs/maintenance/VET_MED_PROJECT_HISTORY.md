@@ -172,4 +172,11 @@
 | 20-12-2026 | إصلاحات dependency audit وPython 3.14 واختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | 226/226 Python 3.12 و3.14؛ dependency audits وPostgreSQL نجحت؛ lockfile منع Windows build |
 | 20-12-2026 | إضافة upload-body limits وlogin-attempt retention وفهرس IP | `fdf543cdf6379c19f41b9fb07d7190e49c3dd8c9` | committed؛ ينتظر CI |
 | 20-12-2026 | إضافة lockfile-sync إلى GitHub Actions | `c948ab377cdfc978376174627e37f9e434887086` | Workflow محدث؛ تشغيل جديد قيد التنفيذ |
-| 20-12-2026 | تحديث سكربتات PostgreSQL إلى Alembic head 0016 | `b46cb280f3dfb85ec22c69b719ca39874a2ae0b4` | scripts متزامنة مع migration الجديدة؛ CI ينتظر |
+| 20-12-2026 | تحديث سكربتات PostgreSQL إلى Alembic head 0016 | `b46cb280f3dfb85ec22c69b719ca39874a2ae0b4` | scripts متزامنة مع migration الجديدة |
+| 20-12-2026 | إصلاح lockfile-sync ليتعامل مع تقدم الفرع | `32c87d1370651b415a329bc96247e22f7967ba3c` | fetch/rebase قبل push؛ تم اعتماد lockfile في commit `1369a6f7ae00a4171ba0200c1b69289289d8b6ab` |
+| 20-12-2026 | جعل migration 0016 idempotent | `c052c5523b164cdd4cf66bc48370bc8e8367b80d` | منع DuplicateTable عند وجود index من metadata bootstrap |
+| 20-12-2026 | القبول الآلي النهائي | Run `50686135217` | 11/11 jobs ناجحة؛ 231/231 Backend على Python 3.12 و3.14؛ PostgreSQL 17 وWindows first-run نجحا |
+| 20-12-2026 | بناء المثبت المرشح | Artifact `17390946183` | 0.4.21؛ SHA-256 `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`؛ غير موقّع |
+| 20-12-2026 | توثيق تاريخ المشروع وقائمة الميدان | `VET_MED_COMMIT_HISTORY.csv` و`VET_MED_FIELD_ACCEPTANCE_CHECKLIST.md` | CSV يحوي 362 commit من main؛ قائمة منفصلة لاختبارات العيادة |
+| 20-12-2026 | فتح PR للمراجعة دون دمج | [PR #40](https://github.com/veterinarydev-png/Ved_Med/pull/40) | مفتوح وmergeable؛ main بقي دون تغيير |
+| 20-12-2026 | تحديث وثائق الحالة والأمان والإصدار | `BUILD_STATUS.md`, `SECURITY_NOTES.md`, `RELEASE_MANIFEST.md`, `CLINIC_TRIAL_AR.md` | تحديث الحالة بعد نجاح CI، وتوضيح أن offline first-run لم يُختبر |
