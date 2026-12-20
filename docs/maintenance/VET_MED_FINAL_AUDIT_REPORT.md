@@ -192,6 +192,30 @@
 - **السبب:** جعل migration آمنة سواء كان الفهرس موجودًا من metadata bootstrap أو لم يكن موجودًا في قاعدة إنتاجية ترقّى من 0015.
 - **الاختبارات الأخرى:** أُلغيت/لم تكتمل بعد دفع الإصلاح؛ يلزم تشغيل جديد كامل.
 
+### المهمة 10 — إعادة التحقق بعد إصلاح migration 0016
+
+- **التاريخ:** 20 ديسمبر 2026
+- **Run:** [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217)
+- **SHA الحدث:** `c052c5523b164cdd4cf66bc48370bc8e8367b80d`؛ وظيفة Windows تستخدم SHA الناتج من lockfile-sync.
+- **الحالة الحالية:** جميع الوظائف غير الميدانية عدا Windows 2022 نجحت؛ Windows 2022 قيد التنفيذ.
+
+| الاختبار | النتيجة |
+|---|---|
+| Backend Python 3.12 | 231/231 نجاح |
+| Backend Python 3.14 | 231/231 نجاح |
+| Deprecation/PendingDeprecation warnings as errors | لا تحذيرات توقف الاختبارات |
+| Frontend build + npm audit | نجاح |
+| pip-audit | نجاح |
+| SQLite migrations | نجاح حتى head |
+| PostgreSQL 17 migrations | نجاح حتى `0016_login_attempt_ip_index` |
+| PostgreSQL runtime role | SELECT/INSERT/UPDATE/DELETE مسموحة؛ CREATE TABLE وALTER TABLE مرفوضة كما ينبغي |
+| PostgreSQL concurrency | نجاح |
+| PostgreSQL encrypted backup/restore | نجاح؛ استعادة بيانات المالك/المريض/التاريخ الطبي والزيارة المحذوفة والمرفقات byte-for-byte، والتحقق من Audit hash chain |
+| Windows Server 2025 PostgreSQL protection | نجاح |
+| Windows Server 2022 installer/first-run | قيد التنفيذ |
+
+**الاستنتاج المرحلي:** جميع اختبارات الكود وقاعدة البيانات والاعتماديات أصبحت خضراء. لا يصدر اعتماد V1 الآلي النهائي حتى نجاح Windows installer/first-run والـGate التجميعي.
+
 ## 4. بوابات القبول المتبقية
 
 ### برمجية / آلية
