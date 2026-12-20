@@ -1,6 +1,9 @@
 # Runtime dependencies only. Keep test/development packages out of the clinic server.
 fastapi>=0.115,<1
-uvicorn[standard]>=0.30,<1
+# uvloop (pulled by uvicorn[standard]) is unsupported on Windows.
+# Retain the standard performance extras on POSIX, but use portable Uvicorn on Windows.
+uvicorn[standard]>=0.30,<1; sys_platform != "win32"
+uvicorn>=0.30,<1; sys_platform == "win32"
 SQLAlchemy>=2.0,<3
 psycopg[binary]>=3.2,<4
 alembic>=1.13,<2

@@ -1124,3 +1124,12 @@ def test_windows_first_run_acceptance_log_read_failure_cannot_mask_original_erro
     assert "icacls.exe $log 2>&1" in failure_block
     assert "Write-ApiTaskDiagnostics -Reason" in failure_block
     assert "First-run provisioning failed with exit code" in failure_block
+
+def test_windows_first_run_does_not_install_uvloop_via_uvicorn_standard_extra():
+    repository_root = Path(__file__).resolve().parents[3]
+    requirements = (repository_root / "apps" / "server" / "requirements.txt").read_text(encoding="utf-8")
+
+    # uvloop is unsupported on Windows. Keep Uvicorn's standard extras on
+    # POSIX, but install the portable Uvicorn base package on Windows.
+    assert 'uvicorn[standard]>=0.30,<1; sys_platform != "win32"' in requirements
+    assert 'uvicorn>=0.30,<1; sys_platform == "win32"' in requirements
