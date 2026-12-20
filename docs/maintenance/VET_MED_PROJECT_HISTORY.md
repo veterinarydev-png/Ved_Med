@@ -121,6 +121,8 @@
 - أضيفت معالجة 30 يومًا لمحاولات الدخول القديمة على دفعات لا تتجاوز 500 سجل، وفهرس IP، واختبار retention.
 - أضيف ASGI middleware لحدود أجسام طلبات رفع المرفقات والصور قبل multipart spooling، مع اختبارات لطلبات Content-Length وchunked والحدود المختلفة.
 - أضيفت migration `0016_login_attempt_ip_index`.
+- تمت مراجعة سكربتات القبول واكتشاف أنها ما زالت تشترط Alembic head 0015؛ تم تحديث `check-postgres-acceptance.py` و`check-postgres-backup-restore.py` إلى 0016.
+- Commit: `b46cb280f3dfb85ec22c69b719ca39874a2ae0b4`.
 - Commits: `fdf543cdf6379c19f41b9fb07d7190e49c3dd8c9` للكود و`c948ab377cdfc978376174627e37f9e434887086` للـ CI. النتائج الآلية ستضاف بعد اكتمال التشغيل.
 
 ## 12. الحالة عند إعداد هذه الوثيقة
@@ -141,3 +143,4 @@
 | 20-12-2026 | إصلاحات dependency audit وPython 3.14 واختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | 226/226 Python 3.12 و3.14؛ dependency audits وPostgreSQL نجحت؛ lockfile منع Windows build |
 | 20-12-2026 | إضافة upload-body limits وlogin-attempt retention وفهرس IP | `fdf543cdf6379c19f41b9fb07d7190e49c3dd8c9` | committed؛ ينتظر CI |
 | 20-12-2026 | إضافة lockfile-sync إلى GitHub Actions | `c948ab377cdfc978376174627e37f9e434887086` | Workflow محدث؛ تشغيل جديد قيد التنفيذ |
+| 20-12-2026 | تحديث سكربتات PostgreSQL إلى Alembic head 0016 | `b46cb280f3dfb85ec22c69b719ca39874a2ae0b4` | scripts متزامنة مع migration الجديدة؛ CI ينتظر |

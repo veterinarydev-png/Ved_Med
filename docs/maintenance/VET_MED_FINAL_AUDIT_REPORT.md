@@ -159,6 +159,15 @@
 - **CI:** أضيفت وظيفة `lockfile-sync` لتحديث package-lock على فرع العمل ثم تمرير SHA الناتج إلى Windows build؛ هذا يمنع اختلاف package.json/package-lock ويضمن أن Windows يبني من lockfile المعتمد.
 - **النتيجة:** لم تصدر بعد؛ تشغيل جديد بدأ على الفرع.
 
+### المهمة 7 — مزامنة اختبارات PostgreSQL مع migration 0016
+
+- **التاريخ:** 20 ديسمبر 2026
+- **الحالة:** مكتملة كتعديل؛ ينتظر CI.
+- **Commit:** `b46cb280f3dfb85ec22c69b719ca39874a2ae0b4`.
+- **الملفات:** `scripts/check-postgres-acceptance.py` و`scripts/check-postgres-backup-restore.py`.
+- **التغيير:** تحديث revision المتوقع من `0015_restrict_anesthesia_visit` إلى `0016_login_attempt_ip_index`.
+- **السبب:** إضافة migration 0016 لفهرس login_attempts كانت ستجعل بوابتي PostgreSQL والنسخ الاحتياطي ترفضان قاعدة البيانات الجديدة بسبب توقع رأس migration القديم.
+
 ## 4. بوابات القبول المتبقية
 
 ### برمجية / آلية
@@ -201,4 +210,5 @@
 | 20-12-2026 | CI بعد الإصلاحات | `50685158988` | 226/226 على Python 3.12 و3.14، dependency audits وPostgreSQL نجحت؛ Windows build فشل بسبب lockfile غير محدث |
 | 20-12-2026 | حدود الرفع واحتفاظ login attempts وmigration 0016 | `fdf543cdf6379c19f41b9fb07d7190e49c3dd8c9` | الكود والاختبارات committed؛ CI قيد التنفيذ |
 | 20-12-2026 | lockfile-sync لربط Windows build بالـ SHA المحدث | `c948ab377cdfc978376174627e37f9e434887086` | Workflow محدث؛ التشغيل الجديد قيد التنفيذ |
+| 20-12-2026 | تحديث PostgreSQL acceptance/restore إلى migration 0016 | `b46cb280f3dfb85ec22c69b719ca39874a2ae0b4` | التوثيق والسكربتات متزامنة؛ CI ينتظر |
 | 20-12-2026 | إصلاحات CI: dependencies + Python 3.14 + اختبار Workflow | `d20e04e16f65d96b2c988fbb8f520a6f9a62b8f3` | 226/226 Python 3.12 و3.14؛ audits وPostgreSQL نجحت؛ Windows build منعته lockfile stale |
