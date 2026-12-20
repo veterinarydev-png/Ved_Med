@@ -180,6 +180,18 @@
 - **السبب:** ضمان تحديث lockfile دون force-push أو فقد commits، وتجهيز Windows build لاستخدام نفس lockfile المحدث.
 - **الاختبار المتبقي:** تشغيل كامل جديد يصل إلى Windows NSIS وfirst-run على SHA يتضمن lockfile.
 
+### المهمة 9 — إصلاح تعارض إنشاء فهرس migration 0016
+
+- **التاريخ:** 20 ديسمبر 2026
+- **الحالة:** إصلاح committed؛ ينتظر إعادة الاختبار.
+- **Run:** [#50685990678](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50685990678) بدأ على SHA `32c87d1...`.
+- **النتائج المؤكدة:** Frontend + npm audit + pip-audit نجحت؛ Windows Server 2025 protection نجحت؛ lockfile-sync نجح.
+- **الفشل:** PostgreSQL concurrency كشف `DuplicateTable: relation ix_login_attempts_ip_address already exists` لأن `Base.metadata.create_all` في مسار الاختبار أنشأ الفهرس قبل تشغيل Alembic migration 0016.
+- **الإصلاح:** جعلت migration تتحقق من وجود الفهرس عبر SQLAlchemy Inspector قبل الإنشاء، وكذلك قبل الحذف في downgrade.
+- **Commit:** `c052c5523b164cdd4cf66bc48370bc8e8367b80d`.
+- **السبب:** جعل migration آمنة سواء كان الفهرس موجودًا من metadata bootstrap أو لم يكن موجودًا في قاعدة إنتاجية ترقّى من 0015.
+- **الاختبارات الأخرى:** أُلغيت/لم تكتمل بعد دفع الإصلاح؛ يلزم تشغيل جديد كامل.
+
 ## 4. بوابات القبول المتبقية
 
 ### برمجية / آلية
