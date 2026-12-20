@@ -100,7 +100,10 @@
 - تم إنشاء فرع العمل `audit/v1-readiness-2026-12-20` من main دون تعديل main.
 - تم تعديل `apps/server/requirements.txt` لفصل Uvicorn حسب النظام، وإضافة اختبار عقدي في `apps/server/tests/test_local_installer_contract.py` يمنع رجوع uvloop على Windows.
 - Commit الإصلاح: `9fa3fe8820d013c69a3fb49100a2f02691357021`.
-- أُنشئ تقرير المراجعة الحي وسجل التاريخ، وسيتم تحديثهما بعد كل مهمة بنتائجها وSHA والروابط.
+- أُنشئ تقرير المراجعة الحي وسجل التاريخ، ويُحدّثان بعد كل مهمة بنتائجها وSHA والروابط.
+- أُضيف Workflow قبول V1 إلى `.github/workflows/vetmed-v1-acceptance.yml` على فرع العمل، مع اختبارات Python 3.12/3.14 وPostgreSQL 17 وWindows وdependency audits.
+- Commits: `e92447ee41ac43d4512da90e26628b9e46893cde`، ثم إصلاح تجميع نتائج الـGate في `4b5a3cab761eef31df17c9225c603471dafcf7b5`.
+- تشغيل Actions: [#50684743915](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50684743915)؛ النتيجة لم تصدر عند تحديث هذا السجل.
 
 ## 12. الحالة عند إعداد هذه الوثيقة
 
@@ -114,4 +117,5 @@
 | التاريخ | المهمة | SHA / PR | النتيجة |
 |---|---|---|---|
 | 20-12-2026 | بدء المراجعة، تثبيت خط الأساس، وإنشاء فرع العمل | main `1c72be72...` | اكتشاف عطل uvloop وتوثيق فجوات القبول |
-| 20-12-2026 | إصلاح اعتماد Uvicorn وإضافة اختبار regression | `9fa3fe8820d013c69a3fb49100a2f02691357021` | committed على فرع العمل؛ CI لم يبدأ بعد |
+| 20-12-2026 | إصلاح اعتماد Uvicorn وإضافة اختبار regression | `9fa3fe8820d013c69a3fb49100a2f02691357021` | committed؛ CI على الفرع بدأ لاحقًا |
+| 20-12-2026 | إضافة Workflow قبول V1 وتصحيح الـGate | `e92447ee...` / `4b5a3cab...` | Workflow يعمل على فرع العمل؛ Run #50684743915 قيد الانتظار |

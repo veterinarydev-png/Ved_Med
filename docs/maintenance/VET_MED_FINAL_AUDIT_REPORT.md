@@ -67,12 +67,22 @@
 ### المهمة 1 — إصلاح اعتماد Uvicorn على Windows
 
 - **التاريخ:** 20 ديسمبر 2026
-- **الحالة:** تم تعديل الكود وإضافة اختبار regression؛ ينتظر تشغيل الاختبارات.
+- **الحالة:** مكتملة كتعديل؛ التحقق الآلي قيد التشغيل.
 - **الملفات:** `apps/server/requirements.txt`، `apps/server/tests/test_local_installer_contract.py`.
 - **التغيير:** فصل اعتماد Uvicorn حسب النظام؛ standard extras على POSIX وUvicorn الأساسي على Windows؛ إضافة اختبار عقدي.
 - **السبب:** إزالة سبب الفشل المسجل في Windows first-run قبل إعادة التشغيل.
 - **Commit:** `9fa3fe8820d013c69a3fb49100a2f02691357021`.  
 **نتيجة الاختبار:** لم تُسجل بعد؛ لا يُعد الإصلاح مقبولًا حتى ينجح CI على SHA هذا الفرع.
+
+### المهمة 2 — تجهيز CI على المستودع الأساسي
+
+- **التاريخ:** 20 ديسمبر 2026
+- **الحالة:** Workflow أضيف إلى فرع العمل، وبدأ تشغيل Actions.
+- **الملف:** `.github/workflows/vetmed-v1-acceptance.yml`.
+- **Commits:** `e92447ee41ac43d4512da90e26628b9e46893cde` ثم تصحيح تجميع النتائج `4b5a3cab761eef31df17c9225c603471dafcf7b5`.
+- **التشغيل:** [Run #50684743915](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50684743915) في انتظار التنفيذ؛ التشغيل السابق #50684718952 أوقف أثناء تعديل Workflow، ولا يُحسب نتيجة اختبار.
+- **ما يغطيه:** Frontend build + npm audit، Backend على Python 3.12 و3.14، pip-audit، PostgreSQL 17 migrations/append-only/runtime role، concurrency، backup/restore، Windows PostgreSQL protection، NSIS/FlaUI/first-run، وGate تجميعي نهائي.
+- **السبب:** تشغيل بوابات القبول على SHA من المستودع الأساسي بدل الاعتماد على المرآة فقط.
 
 ## 4. بوابات القبول المتبقية
 
@@ -110,4 +120,5 @@
 | التاريخ | المهمة | الملفات/الـSHA | النتيجة |
 |---|---|---|---|
 | 20-12-2026 | بدء المراجعة وتثبيت خط الأساس | `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8` | اكتشاف عطل uvloop وفجوة CI وتقادم توثيق |
-| 20-12-2026 | إصلاح اعتماد Uvicorn على Windows وإضافة regression test | `9fa3fe8820d013c69a3fb49100a2f02691357021` | التعديل committed على فرع العمل؛ الاختبارات معلقة |
+| 20-12-2026 | إصلاح اعتماد Uvicorn على Windows وإضافة regression test | `9fa3fe8820d013c69a3fb49100a2f02691357021` | تعديل الكود والاختبار committed؛ التحقق قيد التشغيل |
+| 20-12-2026 | إضافة Workflow قبول V1 للمستودع الأساسي | `e92447ee...` ثم `4b5a3cab...` | Actions بدأ على فرع العمل؛ Run #50684743915 بانتظار التنفيذ |
