@@ -50,6 +50,42 @@ jobs:
           path: apps/desktop/package-lock.json
           retention-days: 7
 
+  lockfile-sync:
+    name: Commit generated npm lockfile before Windows packaging
+    needs: [frontend-quality]
+    if: always() && needs.frontend-quality.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref_name || github.sha }}
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Regenerate lockfile from the exact package manifest
+        working-directory: apps/desktop
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Commit lockfile on the audit branch
+        id: sync
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/desktop/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No lockfile changes."
+          elif [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            git commit -m "chore: refresh desktop lockfile after Vite security update"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          else
+            echo "Lockfile regenerated for validation; pull-request commits are not pushed."
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   backend-tests:
     name: Backend tests and migration smoke — Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -260,8 +296,11 @@ jobs:
       - postgres-concurrency
       - postgres-backup-restore
       - windows-postgres-protection
+      - lockfile-sync
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.lockfile-sync.outputs.sha || github.sha }}
       - name: Verify clean Windows Server 2022 runner baseline
         shell: pwsh
         run: ./scripts/assert-isolated-windows2022-runner.ps1
@@ -302,6 +341,9 @@ jobs:
             }
           }
           Write-Host "PowerShell syntax passed for $($scripts.Count) files."
+      - name: Ensure npm lockfile matches the manifest on this Windows checkout
+        working-directory: apps/desktop
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Build frontend and NSIS installer
         shell: pwsh
         env:
@@ -351,12 +393,18 @@ jobs:
       - postgres-concurrency
       - postgres-backup-restore
       - windows-postgres-protection
+      - lockfile-sync
       - windows-installer-first-run
     runs-on: ubuntu-latest
     steps:
       - name: Require every automated acceptance job to pass
         shell: bash
         run: |
+          lockfile_sync_result="${{ needs.lockfile-sync.result }}"
+          if [[ "$lockfile_sync_result" != "success" && "$lockfile_sync_result" != "skipped" ]]; then
+            echo "V1 acceptance blocked: lockfile sync returned $lockfile_sync_result."
+            exit 1
+          fi
           results=(
             "${{ needs.frontend-quality.result }}"
             "${{ needs.backend-tests.result }}"
