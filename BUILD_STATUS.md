@@ -15,6 +15,13 @@
 - The branch adds `.github/workflows/vetmed-v1-acceptance.yml`, the hardening fixes, migrations, test updates, and the audit/history documents.
 - The secondary test mirror is not used for this acceptance run.
 
+## Pull request
+
+- PR #40: [V1 readiness audit: security hardening and automated acceptance](https://github.com/veterinarydev-png/Ved_Med/pull/40).
+- State: open, mergeable, not merged.
+- Head SHA: `49164a9b8aa39b5eb376fffba7b42882104edee5`; base main SHA: `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8`.
+- 25 commits, 22 changed files. Main remains unchanged until review/merge.
+
 ## Automated acceptance evidence
 
 Run: [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217)  

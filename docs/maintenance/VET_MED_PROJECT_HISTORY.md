@@ -152,7 +152,15 @@
 - SHA-256 المثبت: `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`. الملف غير موقّع Authenticode.
 - اعتماد CI لا يلغي اختبارات الميدان؛ قائمة القبول الميداني مرفقة.
 
-## 16. سجل التحديثات اللاحقة
+## 16. Pull Request المراجعة
+
+- فُتح PR #40: [V1 readiness audit: security hardening and automated acceptance](https://github.com/veterinarydev-png/Ved_Med/pull/40).
+- Base: `main` SHA `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8`.
+- Head: `audit/v1-readiness-2026-12-20` SHA `49164a9b8aa39b5eb376fffba7b42882104edee5`.
+- 25 commits، 22 ملفات، 1,770 إضافة، 243 حذفًا.
+- PR مفتوح وmergeable ولم يتم دمجه؛ main بقي دون تغيير. السبب: الإبقاء على مراجعة المستخدم قبل الدمج.
+
+## 17. سجل التحديثات اللاحقة
 
 | التاريخ | المهمة | SHA / PR | النتيجة |
 |---|---|---|---|
