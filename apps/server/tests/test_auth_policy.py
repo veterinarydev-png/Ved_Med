@@ -76,3 +76,40 @@ def test_session_expiry_normalizes_existing_timezone_offset():
 
     local_expiry = datetime(2026, 12, 9, 15, 30, tzinfo=timezone(timedelta(hours=3)))
     assert _utc_datetime(local_expiry) == datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc)
+
+
+def test_login_attempt_retention_prunes_old_rows_in_bounded_batches(client):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import func, select
+
+    from app.models import LoginAttempt
+    from app.security import prune_login_attempts
+
+    factory = client.app.state.test_session_factory
+    now = datetime.now(timezone.utc)
+    stale = [
+        LoginAttempt(username=f"old-{index}", ip_address="192.0.2.10", succeeded=False,
+                     attempted_at=now - timedelta(days=31, minutes=index))
+        for index in range(3)
+    ]
+    recent = LoginAttempt(
+        username="recent-user", ip_address="192.0.2.11", succeeded=True,
+        attempted_at=now - timedelta(days=1),
+    )
+    with factory() as db:
+        db.add_all([*stale, recent])
+        db.commit()
+
+        assert prune_login_attempts(db, now=now, batch_size=2) == 2
+        db.commit()
+        remaining_old = db.scalar(
+            select(func.count()).select_from(LoginAttempt).where(
+                LoginAttempt.attempted_at < now - timedelta(days=30)
+            )
+        )
+        assert remaining_old == 1
+
+        assert prune_login_attempts(db, now=now, batch_size=2) == 1
+        db.commit()
+        assert db.scalar(select(func.count()).select_from(LoginAttempt)) == 1

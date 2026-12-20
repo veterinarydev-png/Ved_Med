@@ -56,9 +56,10 @@ from .schemas import (
 )
 from .schema_guard import assert_database_schema_current
 from .security import (
-    get_current_user, hash_password, issue_session, login_throttled,
+    get_current_user, hash_password, issue_session, login_throttled, prune_login_attempts,
     record_login_attempt, require_permission, token_digest, verify_password, _utc_datetime,
 )
+from .request_limits import UploadBodyLimitMiddleware
 from .models import utcnow
 
 @asynccontextmanager
@@ -164,6 +165,7 @@ app = FastAPI(
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
 )
+app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
@@ -604,6 +606,7 @@ def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     _, ip = request_context(request)
     username = payload.username.strip()
+    prune_login_attempts(db)
     if login_throttled(db, username, ip):
         record_login_attempt(db, username, ip, False)
         db.commit()
