@@ -46,7 +46,26 @@
 - سيتم نقل بوابات التحقق المطلوبة إلى Workflow على فرع العمل في المستودع الأساسي، ثم تشغيله على SHA الفرع نفسه.
 - لن يُنشأ Release أو Tag إنتاجي من هذا العمل.
 
-### 2.3 تعارض/تقادم في التوثيق
+### 2.3 نتائج أول تشغيل CI على المستودع الأساسي
+
+**Run #50684743915 — SHA `4b5a3cab761eef31df17c9225c603471dafcf7b5` — 20 ديسمبر 2026 — FAILED.**
+
+| Job | النتيجة | الملاحظة |
+|---|---|---|
+| Frontend typecheck/build | Build ناجح | TypeScript وVite build نجحا؛ `npm audit` أوقف الوظيفة بسبب ثغرات حرجة في Vite 6.3.5 وlaunch-editor |
+| Backend Python 3.12 | فشل | 223 اختبارًا نجحوا، واختبار واحد فشل لأنه ما زال يبحث عن `.github/workflows/windows-release.yml` الذي أُزيل من الأساسي؛ يجب تحديثه إلى Workflow الجديد |
+| Backend Python 3.14 | فشل | `asyncio.iscoroutinefunction` أصدر DeprecationWarning أثناء استيراد التطبيق، وتحويل التحذيرات إلى أخطاء أوقف جمع الاختبارات |
+| Python dependency audit | فشل | 49 finding في حزمتين: cryptography 46.0.7 وPillow 12.3.0؛ الإصلاحات المتاحة تتطلب cryptography 50.0.0 وPillow 13.0.0 |
+| PostgreSQL 17 migrations/append-only/runtime role | نجاح | كل الخطوات نجحت |
+| PostgreSQL 17 concurrency | نجاح | اختبار FEFO وتسويات الموردين ومدفوعات الفواتير نجح |
+| PostgreSQL 17 encrypted backup/restore | نجاح | النسخ والاستعادة والتحقق نجحت |
+| Windows Server 2025 protection | نجاح | الحماية من استبدال PostgreSQL غير المُدار نجحت |
+| Windows installer/first-run | skipped | لم يبدأ لأن الوظائف السابقة المطلوبة فشلت |
+| V1 release gate | فشل | النتيجة التجميعية صحيحة: لا اعتماد قبل إصلاح الفجوات |
+
+**الاستنتاج:** لم يصل الإصدار إلى بوابة Windows first-run بعد. الاختبارات الثلاثة الخاصة بـ PostgreSQL وWindows 2025 اجتازت، لكن لا يوجد نجاح كامل للـ CI.
+
+### 2.4 تعارض/تقادم في التوثيق
 
 - `BUILD_STATUS.md` لقطة بتاريخ 9 ديسمبر 2026.
 - `docs/CLINIC_TRIAL_AR.md` يحتوي إشارات قديمة إلى Workflow #131 و86 اختبار Backend وإصدارات PR سابقة.
@@ -77,12 +96,22 @@
 ### المهمة 2 — تجهيز CI على المستودع الأساسي
 
 - **التاريخ:** 20 ديسمبر 2026
-- **الحالة:** Workflow أضيف إلى فرع العمل، وبدأ تشغيل Actions.
+- **الحالة:** Workflow أضيف وشُغّل؛ التشغيل الأول فشل وكشف فجوات إضافية.
 - **الملف:** `.github/workflows/vetmed-v1-acceptance.yml`.
 - **Commits:** `e92447ee41ac43d4512da90e26628b9e46893cde` ثم تصحيح تجميع النتائج `4b5a3cab761eef31df17c9225c603471dafcf7b5`.
-- **التشغيل:** [Run #50684743915](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50684743915) في انتظار التنفيذ؛ التشغيل السابق #50684718952 أوقف أثناء تعديل Workflow، ولا يُحسب نتيجة اختبار.
+- **التشغيل:** [Run #50684743915](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50684743915) فشل؛ التشغيل السابق #50684718952 أُلغي أثناء تصحيح Workflow ولا يُحسب نتيجة اختبار.
 - **ما يغطيه:** Frontend build + npm audit، Backend على Python 3.12 و3.14، pip-audit، PostgreSQL 17 migrations/append-only/runtime role، concurrency، backup/restore، Windows PostgreSQL protection، NSIS/FlaUI/first-run، وGate تجميعي نهائي.
 - **السبب:** تشغيل بوابات القبول على SHA من المستودع الأساسي بدل الاعتماد على المرآة فقط.
+
+### المهمة 3 — تحليل فشل أول CI
+
+- **التاريخ:** 20 ديسمبر 2026
+- **الحالة:** مكتملة؛ الإصلاحات التالية محددة.
+- **الدليل:** Run #50684743915 وسجلات الوظائف.
+- **ما كشفه:** 223 اختبار Backend ناجح + اختبار قديم واحد فشل بسبب مسار Workflow؛ Python 3.14 كشف deprecated API؛ npm audit كشف Vite/launch-editor؛ pip-audit كشف 49 finding في cryptography وPillow.
+- **الوظائف الناجحة:** PostgreSQL 17 migrations/append-only/runtime role، concurrency، encrypted backup/restore، Windows Server 2025 protection.
+- **الوظائف التي لم تعمل:** Windows NSIS/first-run skipped بسبب اعتمادها على نجاح بقية البوابات.
+- **سبب الفعل:** تحويل فشل CI إلى قائمة إصلاحات قابلة للتنفيذ بدل تخفيض مستوى الاختبارات أو تجاهل التحذيرات.
 
 ## 4. بوابات القبول المتبقية
 
@@ -121,4 +150,5 @@
 |---|---|---|---|
 | 20-12-2026 | بدء المراجعة وتثبيت خط الأساس | `1c72be72a49ec9de3204d87f523fb50dbf1ef1e8` | اكتشاف عطل uvloop وفجوة CI وتقادم توثيق |
 | 20-12-2026 | إصلاح اعتماد Uvicorn على Windows وإضافة regression test | `9fa3fe8820d013c69a3fb49100a2f02691357021` | تعديل الكود والاختبار committed؛ التحقق قيد التشغيل |
-| 20-12-2026 | إضافة Workflow قبول V1 للمستودع الأساسي | `e92447ee...` ثم `4b5a3cab...` | Actions بدأ على فرع العمل؛ Run #50684743915 بانتظار التنفيذ |
+| 20-12-2026 | إضافة Workflow قبول V1 للمستودع الأساسي | `e92447ee...` ثم `4b5a3cab...` | Run #50684743915 فشل؛ PostgreSQL والـ Windows2025 نجحت، وبقية العوائق موثقة أعلاه |
+| 20-12-2026 | تحليل سجلات أول CI | `50684743915` | 223 اختبارًا ناجحًا واختبار قديم واحد فشل؛ كشف ثغرات اعتماديات وتحذير Python 3.14 |
