@@ -1184,7 +1184,7 @@ def test_production_api_startup_fails_closed_for_elevated_postgres_roles():
     assert "rolcreatedb" in guard
     assert "rolcreaterole" in guard
     assert "has_schema_privilege" in guard
-    assert "public table ownership" in guard
+    assert "public relation ownership" in guard
     assert "assert_runtime_role_is_restricted(runtime_connection)" in acceptance
 
 def test_desktop_session_expiry_clears_authenticated_patient_and_attachment_state():
