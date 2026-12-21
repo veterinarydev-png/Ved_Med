@@ -188,7 +188,7 @@
 - **النتائج المؤكدة:** Frontend + npm audit + pip-audit نجحت؛ Windows Server 2025 protection نجحت؛ lockfile-sync نجح.
 - **الفشل:** PostgreSQL concurrency كشف `DuplicateTable: relation ix_login_attempts_ip_address already exists` لأن `Base.metadata.create_all` في مسار الاختبار أنشأ الفهرس قبل تشغيل Alembic migration 0016.
 - **الإصلاح:** جعلت migration تتحقق من وجود الفهرس عبر SQLAlchemy Inspector قبل الإنشاء، وكذلك قبل الحذف في downgrade.
-- **Commit:** `c052c5523b164cdd4cf66bc48370bc8e8367b80d`.
+- **Commit:** `6c9c796be9d05867d0330a8fc4ba70c1cbd32601`.
 - **السبب:** جعل migration آمنة سواء كان الفهرس موجودًا من metadata bootstrap أو لم يكن موجودًا في قاعدة إنتاجية ترقّى من 0015.
 - **الاختبارات الأخرى:** أُلغيت/لم تكتمل بعد دفع الإصلاح؛ يلزم تشغيل جديد كامل.
 
@@ -242,9 +242,9 @@
 - **SHA الحدث:** `c052c5523b164cdd4cf66bc48370bc8e8367b80d`.
 - **SHA Windows packaging:** `6c784c5e0f9f255a6cb49dc1eb6208b8fa4f0364`.
 - **النتيجة:** 231/231 Backend على Python 3.12 و231/231 على Python 3.14؛ Frontend وnpm audit وpip-audit؛ PostgreSQL 17 migrations/runtime role/concurrency/backup-restore؛ Windows Server 2025 protection؛ Windows Server 2022 NSIS build/install/launch/UI smoke/uninstall/first-run — كلها ناجحة.
-- **Artifact:** `vet-med-v1-installer-8.zip`، ID `17390946183`، الحجم 2,076,887 bytes.
-- **Installer:** `Vet med_0.4.21_x64-setup.exe`، الحجم 2,094,955 bytes، SHA-256 `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`.
-- **Manifest SHA-256:** `fa10235889b2dc4c71c400277e6a0b3efa67edeb54505ba9dfae94bdafa47178`.
+- **Artifact:** `vet-med-v1-installer-15.zip`، ID `17391383719`، الحجم 2,074,366 bytes.
+- **Installer:** `Vet med_0.4.21_x64-setup.exe`، الحجم 2,092,441 bytes، SHA-256 `959647E2FEC7FFC14357DFEB1A8DD2EEC84759FB498920F47452F5494A496C72`.
+- **Manifest SHA-256:** `2d8c099e13a9fdb63b7fb31c85992a7672d1a8e432cca13c5b8ab9fdbfd68386`.
 - **التوقيع:** غير مفعّل؛ المثبت غير موقّع Authenticode.
 - **السبب:** إغلاق بوابات الكود والاعتماديات وقاعدة البيانات والتثبيت وأول تشغيل على Windows، وإنتاج ملف مرشح قابل للتحقق ببصمته.
 - **حدود النتيجة:** هذا يثبت القبول الآلي على GitHub-hosted runners فقط؛ لا يثبت LAN العيادة الفعلية أو الاستعادة من USB خارجي أو الطابعة أو قبول الطبيب.
@@ -258,6 +258,16 @@
 - **Head:** `audit/v1-readiness-2026-12-20`؛ راجع PR #40 لمعرفة SHA الحالي.
 - **المحتوى:** تغييرات الكود والتوثيق مجمعة في 22 ملفًا؛ أرقام commits الحالية ظاهرة مباشرة في PR #40.
 - **السبب:** إبقاء تغييرات V1 معزولة وقابلة للمراجعة، مع الحفاظ على main دون تعديل قبل الموافقة. لم يتم الدمج.
+
+### التحقق الأخير من PR head — 21 ديسمبر 2026
+
+- آخر SHA للـPR عند التحقق: `6c9c796be9d05867d0330a8fc4ba70c1cbd32601`.
+- Run #50688119398 نفّذ 11/11 jobs على نفس الـSHA وانتهى success.
+- 231/231 Backend على Python 3.12 و231/231 على Python 3.14.
+- Artifact الأحدث: `vet-med-v1-installer-15.zip`، ID `17391383719`، ZIP digest `4722ed6541d86d05d9a80589533f36edfa129d78c6cba28f6d4f5bf3a32352a9`.
+- المثبت داخل الحزمة: 2,092,441 bytes؛ SHA-256 `959647E2FEC7FFC14357DFEB1A8DD2EEC84759FB498920F47452F5494A496C72`.
+- Manifest SHA-256 `2d8c099e13a9fdb63b7fb31c85992a7672d1a8e432cca13c5b8ab9fdbfd68386`.
+- التشغيل الأخير يعيد إثبات نفس النتائج على PR head الأحدث بعد تحديث وثائق المراجعة.
 
 ## 4. بوابات القبول المتبقية
 

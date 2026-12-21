@@ -24,10 +24,9 @@
 
 ## Automated acceptance evidence
 
-Run: [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217)  
+Run: [#50688119398](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50688119398)  
 Result: **success — all 11 jobs passed**.  
-Workflow event SHA: `c052c5523b164cdd4cf66bc48370bc8e8367b80d`.  
-Windows packaging checkout: `6c784c5e0f9f255a6cb49dc1eb6208b8fa4f0364` (includes the refreshed npm lockfile).
+Workflow event SHA and reviewed PR head: `6c9c796be9d05867d0330a8fc4ba70c1cbd32601`. Windows job and full workflow completed successfully on this PR revision.
 
 | Gate | Result |
 |---|---|
@@ -52,18 +51,24 @@ The Windows first-run test also verified a standard non-admin user could trust t
 
 ## Candidate installer
 
-- Artifact: `vet-med-v1-installer-8.zip`, Artifact ID `17390946183`.
+- Artifact: `vet-med-v1-installer-15.zip`, Artifact ID `17391383719`.
 - [Open the successful Actions run](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217).
-- Artifact size: 2,076,887 bytes; GitHub retention until 27 December 2026.
+- Artifact ZIP size: 2,074,366 bytes; GitHub retention until 27 December 2026.
 - Installer: `Vet med_0.4.21_x64-setup.exe`.
-- Installer size: 2,094,955 bytes.
-- Build time: `2026-12-20T22:13:09.5347603+00:00`.
+- Installer size: 2,092,441 bytes.
+- Build time: `2026-12-20T22:31:21.8178380+00:00`.
 - API origin: `https://vetmed.local:8765`.
-- Installer SHA-256: `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`.
-- Manifest SHA-256: `fa10235889b2dc4c71c400277e6a0b3efa67edeb54505ba9dfae94bdafa47178`.
+- Installer SHA-256: `959647E2FEC7FFC14357DFEB1A8DD2EEC84759FB498920F47452F5494A496C72`.
+- Manifest SHA-256: `2d8c099e13a9fdb63b7fb31c85992a7672d1a8e432cca13c5b8ab9fdbfd68386`.
 - Code signing: **not configured**. The SHA-256 proves file integrity only, not publisher identity.
 
 This is a CI candidate artifact, not a published GitHub Release. The latest published installer remains v0.4.20.
+
+## Additional review scope and exclusions
+
+This run verifies the 11 jobs in the V1 acceptance workflow on the PR head SHA above. It is not a complete line-by-line audit of every legacy source file in the repository. This PR changes 22 files; source, tests, workflow, migration and documents were reviewed in the PR scope.
+
+The current workflow does not run dedicated CodeQL/SAST, secret-scanning, Rust `cargo audit`, measured coverage thresholds, or a long-duration load/soak test. Do not interpret npm/pip audits as coverage for Rust or application source code.
 
 ## Fixes made during this review
 

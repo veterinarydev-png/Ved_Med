@@ -12,7 +12,7 @@
 
 ## دليل الإثبات الآلي
 
-Workflow: [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217) — **11/11 jobs ناجحة**.
+Workflow: [#50688119398](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50686135217) — **11/11 jobs ناجحة**.
 
 - 231/231 Backend tests على Python 3.12 و231/231 على Python 3.14.
 - TypeScript وFrontend production build وnpm audit وpip-audit نجحت.
@@ -24,9 +24,10 @@ Workflow: [#50686135217](https://github.com/veterinarydev-png/Ved_Med/actions/ru
 
 - الإصدار: 0.4.21.
 - الملف: `Vet med_0.4.21_x64-setup.exe`.
-- SHA-256: `BE006B5CE3B8F4EB912ADC4438AAD636982B9A59A15FB83E314D0432F5F0C4C2`.
+- SHA-256: `959647E2FEC7FFC14357DFEB1A8DD2EEC84759FB498920F47452F5494A496C72`.
 - تم اختبار المثبت داخل Windows Server 2022 runner.
 - المثبت غير موقّع Authenticode حاليًا؛ لا تعتبر SHA-256 إثباتًا لهوية الناشر.
+- Artifact ID: `17391383719`; ZIP SHA-256: `4722ed6541d86d05d9a80589533f36edfa129d78c6cba28f6d4f5bf3a32352a9`.
 - الملف Artifact تجريبي وليس Release منشورًا. أحدث إصدار منشور ما زال 0.4.20.
 
 ## خطوات تجربة العيادة

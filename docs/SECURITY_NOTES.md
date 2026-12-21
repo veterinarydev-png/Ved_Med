@@ -76,3 +76,8 @@
 - Automated acceptance run #50686135217 passed all 11 jobs, including 231 backend tests on both Python 3.12 and 3.14, PostgreSQL 17 migration/concurrency/backup-restore, and Windows Server 2022 install/first-run.
 - The 0.4.21 candidate installer is not Authenticode-signed. Verify the published SHA-256 before using it; a matching hash does not prove publisher identity.
 - These results do not replace physical clinic LAN, external-media restore, printer/peripheral, and clinic-owner acceptance.
+
+
+## Scope of automated review
+
+The V1 acceptance workflow includes npm and Python dependency audits but does not currently run CodeQL/SAST, secret scanning, Rust `cargo audit`, a coverage threshold, or a long-duration soak/load test. These remain separate security/quality tasks if the project requires a broader assurance level.

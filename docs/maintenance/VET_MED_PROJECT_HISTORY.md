@@ -180,3 +180,11 @@
 | 20-12-2026 | توثيق تاريخ المشروع وقائمة الميدان | `VET_MED_COMMIT_HISTORY.csv` و`VET_MED_FIELD_ACCEPTANCE_CHECKLIST.md` | CSV يحوي 362 commit من main؛ قائمة منفصلة لاختبارات العيادة |
 | 20-12-2026 | فتح PR للمراجعة دون دمج | [PR #40](https://github.com/veterinarydev-png/Ved_Med/pull/40) | مفتوح وmergeable؛ main بقي دون تغيير |
 | 20-12-2026 | تحديث وثائق الحالة والأمان والإصدار | `BUILD_STATUS.md`, `SECURITY_NOTES.md`, `RELEASE_MANIFEST.md`, `CLINIC_TRIAL_AR.md` | تحديث الحالة بعد نجاح CI، وتوضيح أن offline first-run لم يُختبر |
+
+
+## تحديث تدقيق 21 ديسمبر 2026
+
+- تم التحقق من PR head `6c9c796be9d05867d0330a8fc4ba70c1cbd32601` مع Run [#50688119398](https://github.com/veterinarydev-png/Ved_Med/actions/runs/50688119398): 11/11 jobs ناجحة على نفس الـSHA.
+- Backend: 231/231 على Python 3.12 و231/231 على Python 3.14.
+- أحدث مثبت: Artifact `vet-med-v1-installer-15.zip` ID `17391383719`، SHA-256 للمثبت `959647E2FEC7FFC14357DFEB1A8DD2EEC84759FB498920F47452F5494A496C72`، وmanifest SHA-256 `2d8c099e13a9fdb63b7fb31c85992a7672d1a8e432cca13c5b8ab9fdbfd68386`.
+- لا يتضمن Workflow الحالي CodeQL/SAST أو secret scanning أو `cargo audit` أو بوابة coverage أو soak/load طويل؛ لا تعتبرها من الاختبارات المنفذة.
