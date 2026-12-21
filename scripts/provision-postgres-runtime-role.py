@@ -84,8 +84,9 @@ def main() -> None:
             "The migration URL did not connect as its declared migration role.",
         )
         require(
-            is_superuser or can_create_roles,
-            "The migration role must be a PostgreSQL superuser or have CREATEROLE to provision the runtime login.",
+            is_superuser,
+            "The migration role must be a PostgreSQL superuser to provision the runtime BYPASSRLS login. "
+            "PostgreSQL does not allow CREATEROLE alone to grant BYPASSRLS.",
         )
         require(
             database_owner == migration_user,
