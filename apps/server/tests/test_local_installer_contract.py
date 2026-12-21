@@ -1158,6 +1158,8 @@ def test_manual_production_startup_requires_separate_postgres_migration_and_runt
     readme = (repository_root / "README.md").read_text(encoding="utf-8")
 
     assert "VETMED_MIGRATION_DATABASE_URL" in start_server
+    assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in start_server
+    assert "scripts/start-server.ps1 is the production server launcher" in start_server
     assert "provision-postgres-runtime-role.py" in start_server
     assert "PostgreSQL least-privilege runtime-role provisioning/verification failed" in start_server
     assert "POSTGRES_USER=vetmed_migrator" in environment
@@ -1233,4 +1235,17 @@ def test_shared_clinic_acceptance_refuses_non_test_nonlocal_or_nonempty_database
     assert "existing_tables" in script
     assert "if existing_tables:" in script
     assert "before" in script
+
+def test_postgres_concurrency_acceptance_runs_api_lifespan_with_the_restricted_runtime_role():
+    repository_root = Path(__file__).resolve().parents[3]
+    workflow = (repository_root / ".github" / "workflows" / "vetmed-v1-acceptance.yml").read_text(encoding="utf-8")
+    concurrency = (repository_root / "scripts" / "check-postgres-fefo-concurrency.py").read_text(encoding="utf-8")
+
+    assert "Provision least-privilege production API role" in workflow
+    assert "scripts/provision-postgres-runtime-role.py" in workflow
+    assert "vetmed_app:vetmed_runtime_ci_only@" in workflow
+    assert "async with app.router.lifespan_context(app):" in concurrency
+    assert "assert_runtime_role_is_restricted(connection)" in (
+        repository_root / "apps" / "server" / "app" / "schema_guard.py"
+    ).read_text(encoding="utf-8")
 
