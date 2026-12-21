@@ -19,9 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps' / 'server'))
 
 import psycopg
 from psycopg import errors, sql
+from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 from app.config import DATABASE_URL
+from app.schema_guard import assert_runtime_role_is_restricted
 
 
 def main() -> None:
@@ -107,6 +109,13 @@ def main() -> None:
                 actual_role = runtime.execute("SELECT current_user").fetchone()[0]
                 if actual_role != role:
                     raise AssertionError(f"Connected as {actual_role}, expected {role}")
+
+                runtime_engine = create_engine(runtime_url, pool_pre_ping=True)
+                try:
+                    with runtime_engine.connect() as runtime_connection:
+                        assert_runtime_role_is_restricted(runtime_connection)
+                finally:
+                    runtime_engine.dispose()
                 attributes = admin.execute(
                     "SELECT rolsuper, rolcreatedb, rolcreaterole, rolinherit, rolbypassrls "
                     "FROM pg_roles WHERE rolname = %s",
