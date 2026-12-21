@@ -1249,9 +1249,10 @@ def test_postgres_concurrency_acceptance_runs_api_lifespan_with_the_restricted_r
     assert "scripts/provision-postgres-runtime-role.py" in workflow
     assert "vetmed_app:vetmed_runtime_ci_only@" in workflow
     assert "async with app.router.lifespan_context(app):" in concurrency
-    assert "assert_runtime_role_is_restricted(connection)" in (
-        repository_root / "apps" / "server" / "app" / "schema_guard.py"
-    ).read_text(encoding="utf-8")
+    main_source = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    guard = (repository_root / "apps" / "server" / "app" / "schema_guard.py").read_text(encoding="utf-8")
+    assert "assert_runtime_role_is_restricted(connection)" in main_source
+    assert "def assert_runtime_role_is_restricted(" in guard
 
 def test_application_environment_mode_is_normalized_and_rejects_unknown_values():
     repository_root = Path(__file__).resolve().parents[3]
