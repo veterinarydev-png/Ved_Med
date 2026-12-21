@@ -1249,3 +1249,11 @@ def test_postgres_concurrency_acceptance_runs_api_lifespan_with_the_restricted_r
         repository_root / "apps" / "server" / "app" / "schema_guard.py"
     ).read_text(encoding="utf-8")
 
+def test_application_environment_mode_is_normalized_and_rejects_unknown_values():
+    repository_root = Path(__file__).resolve().parents[3]
+    config = (repository_root / "apps" / "server" / "app" / "config.py").read_text(encoding="utf-8")
+
+    assert 'APP_ENV = os.getenv("VETMED_ENV", "development").strip().lower() or "development"' in config
+    assert '{"development", "production", "test"}' in config
+    assert "VETMED_ENV must be one of: development, production, test" in config
+
