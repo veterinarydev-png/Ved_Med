@@ -1148,3 +1148,42 @@ def test_runtime_dependencies_pin_vulnerability_fixed_crypto_and_image_versions(
     requirements = (repository_root / "apps" / "server" / "requirements.txt").read_text(encoding="utf-8")
     assert "cryptography>=50.0.0,<51" in requirements
     assert "Pillow>=13,<14" in requirements
+
+def test_manual_production_startup_requires_separate_postgres_migration_and_runtime_roles():
+    repository_root = Path(__file__).resolve().parents[3]
+    start_server = (repository_root / "scripts" / "start-server.ps1").read_text(encoding="utf-8")
+    role_provisioner = (repository_root / "scripts" / "provision-postgres-runtime-role.py").read_text(encoding="utf-8")
+    environment = (repository_root / ".env.example").read_text(encoding="utf-8")
+    compose = (repository_root / "docker-compose.yml").read_text(encoding="utf-8")
+    readme = (repository_root / "README.md").read_text(encoding="utf-8")
+
+    assert "VETMED_MIGRATION_DATABASE_URL" in start_server
+    assert "provision-postgres-runtime-role.py" in start_server
+    assert "PostgreSQL least-privilege runtime-role provisioning/verification failed" in start_server
+    assert "POSTGRES_USER=vetmed_migrator" in environment
+    assert "VETMED_MIGRATION_DATABASE_URL=postgresql+psycopg://vetmed_migrator:" in environment
+    assert "VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:" in environment
+    assert "POSTGRES_USER:-vetmed_migrator" in compose
+    assert "two different random secrets" in readme
+    assert "Existing PostgreSQL Docker volumes" in readme
+    assert "runtime role must be different" in role_provisioner
+    assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in role_provisioner
+    assert "ALTER DEFAULT PRIVILEGES" in role_provisioner
+    assert "REVOKE CREATE ON SCHEMA public FROM PUBLIC" in role_provisioner
+
+
+def test_production_api_startup_fails_closed_for_elevated_postgres_roles():
+    repository_root = Path(__file__).resolve().parents[3]
+    main_source = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    guard = (repository_root / "apps" / "server" / "app" / "schema_guard.py").read_text(encoding="utf-8")
+    acceptance = (repository_root / "scripts" / "check-postgres-runtime-role.py").read_text(encoding="utf-8")
+
+    assert "assert_runtime_role_is_restricted(connection)" in main_source
+    assert 'if APP_ENV == "production":' in main_source
+    assert "rolsuper" in guard
+    assert "rolcreatedb" in guard
+    assert "rolcreaterole" in guard
+    assert "has_schema_privilege" in guard
+    assert "public table ownership" in guard
+    assert "assert_runtime_role_is_restricted(runtime_connection)" in acceptance
+
