@@ -222,6 +222,15 @@ jobs:
       - name: Prepare PostgreSQL 17 schema
         working-directory: apps/server
         run: python -m alembic upgrade head
+      - name: Provision least-privilege production API role
+        working-directory: apps/server
+        env:
+          VETMED_MIGRATION_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+          VETMED_DATABASE_URL: postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed
+        shell: bash
+        run: |
+          python ../../scripts/provision-postgres-runtime-role.py
+          echo 'VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed' >> "$GITHUB_ENV"
       - name: Test concurrent FEFO, supplier settlement and invoice payments
         working-directory: apps/server
         run: python ../../scripts/check-postgres-fefo-concurrency.py
