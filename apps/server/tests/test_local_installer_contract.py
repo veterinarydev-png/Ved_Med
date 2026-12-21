@@ -1207,3 +1207,30 @@ def test_desktop_session_expiry_clears_authenticated_patient_and_attachment_stat
     assert "setShowVisitForm(false)" in app
     assert "setSection('overview')" in app
 
+def test_webview2_bootstrapper_is_signature_verified_before_execution_and_removed_afterward():
+    repository_root = Path(__file__).resolve().parents[3]
+    build_script = (repository_root / "BUILD_VET_MED_ONE_CLICK.ps1").read_text(encoding="utf-8")
+    start = build_script.index("function Install-WebView2IfMissing")
+    end = build_script.index("function Import-VsDevEnvironment", start)
+    block = build_script[start:end]
+
+    assert "Get-AuthenticodeSignature -FilePath $Bootstrapper" in block
+    assert "$Signature.Status -ne 'Valid'" in block
+    assert "CN\\s*=\\s*Microsoft Corporation" in block
+    assert block.index("Get-AuthenticodeSignature") < block.index("Start-Process -FilePath $Bootstrapper")
+    assert "Remove-Item -LiteralPath $Bootstrapper -Force" in block
+    assert "finally {" in block
+
+
+def test_shared_clinic_acceptance_refuses_non_test_nonlocal_or_nonempty_databases():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "run-shared-clinic-lan.py").read_text(encoding="utf-8")
+
+    assert "VETMED_SHARED_DB_CONFIRM" in script
+    assert "DISPOSABLE_TEST_DATABASE" in script
+    assert 'parsed_url.host not in {"127.0.0.1", "localhost", "::1"}' in script
+    assert '("test", "accept", "ci")' in script
+    assert "existing_tables" in script
+    assert "if existing_tables:" in script
+    assert "before" in script
+
