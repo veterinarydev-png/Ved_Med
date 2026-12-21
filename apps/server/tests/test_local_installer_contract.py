@@ -1173,6 +1173,8 @@ def test_manual_production_startup_requires_separate_postgres_migration_and_runt
     assert "two different random secrets" in readme
     assert "Existing PostgreSQL Docker volumes" in readme
     assert "runtime role must be different" in role_provisioner
+    assert "The migration role must be a PostgreSQL superuser to provision the runtime BYPASSRLS login." in role_provisioner
+    assert "is_superuser or can_create_roles" not in role_provisioner
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in role_provisioner
     assert "ALTER DEFAULT PRIVILEGES" in role_provisioner
     assert "REVOKE CREATE ON SCHEMA public FROM PUBLIC" in role_provisioner
