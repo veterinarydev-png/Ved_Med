@@ -1156,11 +1156,15 @@ def test_manual_production_startup_requires_separate_postgres_migration_and_runt
     environment = (repository_root / ".env.example").read_text(encoding="utf-8")
     compose = (repository_root / "docker-compose.yml").read_text(encoding="utf-8")
     readme = (repository_root / "README.md").read_text(encoding="utf-8")
+    install_task = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
+    run_service = (repository_root / "scripts" / "run-api-service.ps1").read_text(encoding="utf-8")
 
     assert "VETMED_MIGRATION_DATABASE_URL" in start_server
     assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in start_server
     assert "scripts/start-server.ps1 is the production server launcher" in start_server
     assert "provision-postgres-runtime-role.py" in start_server
+    assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in install_task
+    assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in run_service
     assert "PostgreSQL least-privilege runtime-role provisioning/verification failed" in start_server
     assert "POSTGRES_USER=vetmed_migrator" in environment
     assert "VETMED_MIGRATION_DATABASE_URL=postgresql+psycopg://vetmed_migrator:" in environment
