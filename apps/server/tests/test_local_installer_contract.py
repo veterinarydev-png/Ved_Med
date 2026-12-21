@@ -1187,3 +1187,23 @@ def test_production_api_startup_fails_closed_for_elevated_postgres_roles():
     assert "public table ownership" in guard
     assert "assert_runtime_role_is_restricted(runtime_connection)" in acceptance
 
+def test_desktop_session_expiry_clears_authenticated_patient_and_attachment_state():
+    repository_root = Path(__file__).resolve().parents[3]
+    api = (repository_root / "apps" / "desktop" / "src" / "api.ts").read_text(encoding="utf-8")
+    app = (repository_root / "apps" / "desktop" / "src" / "App.tsx").read_text(encoding="utf-8")
+
+    assert "SESSION_EXPIRED_EVENT = 'vetmed:session-expired'" in api
+    assert "function expireSessionIfCurrent(token: string | null)" in api
+    assert "getToken() !== token" in api
+    assert "window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))" in api
+    assert "response.status === 401" in api
+    assert "expireSessionIfCurrent(token)" in api
+    assert "window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)" in app
+    assert "setActiveUser(null)" in app
+    assert "setAttachmentPreview(null)" in app
+    assert "setMedicalReport(null)" in app
+    assert "setOwnerPhotoUrl(null)" in app
+    assert "setSelectedPetPhotoAvailable(false)" in app
+    assert "setShowVisitForm(false)" in app
+    assert "setSection('overview')" in app
+
