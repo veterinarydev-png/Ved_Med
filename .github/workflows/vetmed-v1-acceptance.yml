@@ -1,0 +1,437 @@
+name: Vet med — V1 readiness acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - audit/v1-readiness-2026-12-20
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'BUILD_STATUS.md'
+      - 'CHANGELOG.md'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vetmed-v1-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-quality:
+    name: Frontend typecheck, build and dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Regenerate the desktop lockfile for the patched Vite release
+        working-directory: apps/desktop
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Install locked dependencies
+        working-directory: apps/desktop
+        run: npm ci --no-audit --no-fund
+      - name: Type-check and production build
+        working-directory: apps/desktop
+        run: npm run build
+      - name: Audit npm dependencies
+        working-directory: apps/desktop
+        run: npm audit --audit-level=high
+      - name: Upload refreshed desktop lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: vet-med-desktop-lockfile-${{ github.run_number }}
+          path: apps/desktop/package-lock.json
+          retention-days: 7
+
+  lockfile-sync:
+    name: Commit generated npm lockfile before Windows packaging
+    needs: [frontend-quality]
+    if: always() && needs.frontend-quality.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref_name || github.sha }}
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Regenerate lockfile from the exact package manifest
+        working-directory: apps/desktop
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Commit lockfile on the audit branch
+        id: sync
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/desktop/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No lockfile changes."
+          elif [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            git commit -m "chore: refresh desktop lockfile after Vite security update"
+            git fetch origin "$GITHUB_REF_NAME"
+            git rebase "origin/$GITHUB_REF_NAME"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          else
+            echo "Lockfile regenerated for validation; pull-request commits are not pushed."
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  backend-tests:
+    name: Backend tests and migration smoke — Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: apps/server/requirements-dev.txt
+      - name: Check release version consistency
+        run: python scripts/check-release-version.py
+      - name: Install API and test dependencies
+        working-directory: apps/server
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
+      - name: Run backend regression suite
+        working-directory: apps/server
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q -W error::DeprecationWarning -W error::PendingDeprecationWarning
+      - name: Compile Python sources
+        working-directory: apps/server
+        run: python -m compileall -q app migrations tests
+      - name: Verify fresh SQLite migration
+        working-directory: apps/server
+        env:
+          VETMED_DATABASE_URL: sqlite:///./ci_migration_smoke.db
+        run: |
+          python -m alembic upgrade head
+          python -m alembic current
+
+  dependency-audit:
+    name: Python dependency vulnerability audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install pip-audit
+        run: python -m pip install --upgrade pip pip-audit
+      - name: Audit production and development dependencies
+        working-directory: apps/server
+        run: pip-audit -r requirements-dev.txt
+
+  postgres-17-acceptance:
+    name: PostgreSQL 17 migrations, immutable ledgers and runtime-role isolation
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: vetmed
+          POSTGRES_USER: vetmed
+          POSTGRES_PASSWORD: vetmed_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vetmed -d vetmed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CI: 'true'
+      VETMED_ENV: production
+      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: apps/server/requirements-dev.txt
+      - name: Install PostgreSQL 17 client tools
+        shell: bash
+        run: |
+          sudo install -d /usr/share/keyrings
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /usr/share/keyrings/postgresql.gpg
+          echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+      - name: Install API and test dependencies
+        working-directory: apps/server
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run all migrations on PostgreSQL 17
+        working-directory: apps/server
+        run: |
+          python -m alembic upgrade head
+          python -m alembic current
+      - name: Verify PostgreSQL schema and append-only guards
+        working-directory: apps/server
+        run: python ../../scripts/check-postgres-acceptance.py
+      - name: Verify the API runtime role is DML-only
+        working-directory: apps/server
+        run: python ../../scripts/check-postgres-runtime-role.py
+
+  postgres-concurrency:
+    name: PostgreSQL 17 inventory and finance concurrency
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: vetmed
+          POSTGRES_USER: vetmed
+          POSTGRES_PASSWORD: vetmed_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vetmed -d vetmed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      VETMED_ENV: production
+      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: apps/server/requirements-dev.txt
+      - name: Install API and test dependencies
+        working-directory: apps/server
+        run: python -m pip install -r requirements-dev.txt
+      - name: Prepare PostgreSQL 17 schema
+        working-directory: apps/server
+        run: python -m alembic upgrade head
+      - name: Provision least-privilege production API role
+        working-directory: apps/server
+        env:
+          VETMED_MIGRATION_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+          VETMED_DATABASE_URL: postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed
+        shell: bash
+        run: |
+          python ../../scripts/provision-postgres-runtime-role.py
+          echo 'VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed' >> "$GITHUB_ENV"
+      - name: Test concurrent FEFO, supplier settlement and invoice payments
+        working-directory: apps/server
+        env:
+          VETMED_DATABASE_URL: postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed
+        run: python ../../scripts/check-postgres-fefo-concurrency.py
+
+  postgres-backup-restore:
+    name: PostgreSQL 17 encrypted backup and restore
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: vetmed
+          POSTGRES_USER: vetmed
+          POSTGRES_PASSWORD: vetmed_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vetmed -d vetmed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      VETMED_ENV: production
+      VETMED_DATABASE_URL: postgresql+psycopg://vetmed:vetmed_ci_only@localhost:5432/vetmed
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: apps/server/requirements-dev.txt
+      - name: Install PostgreSQL 17 client tools
+        shell: bash
+        run: |
+          sudo install -d /usr/share/keyrings
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /usr/share/keyrings/postgresql.gpg
+          echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+      - name: Install API and test dependencies
+        working-directory: apps/server
+        run: python -m pip install -r requirements-dev.txt
+      - name: Prepare PostgreSQL 17 schema
+        working-directory: apps/server
+        run: python -m alembic upgrade head
+      - name: Exercise encrypted database and attachment backup/restore
+        working-directory: apps/server
+        run: python ../../scripts/check-postgres-backup-restore.py
+      - name: Re-check restored append-only guards
+        working-directory: apps/server
+        run: python ../../scripts/check-postgres-acceptance.py
+
+  windows-postgres-protection:
+    name: Preserve unrelated PostgreSQL installations on Windows Server 2025
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Verify runner baseline without modifying it
+        shell: pwsh
+        run: ./scripts/assert-isolated-windows2025-runner.ps1
+      - name: Prove Vet med refuses to overwrite unmanaged PostgreSQL 17
+        shell: pwsh
+        run: ./scripts/test-postgres17-install-protection.ps1
+
+  windows-installer-first-run:
+    name: Windows NSIS build, install, launch, uninstall and first-run
+    runs-on: windows-2022
+    needs:
+      - frontend-quality
+      - backend-tests
+      - dependency-audit
+      - postgres-17-acceptance
+      - postgres-concurrency
+      - postgres-backup-restore
+      - windows-postgres-protection
+      - lockfile-sync
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.lockfile-sync.outputs.sha || github.sha }}
+      - name: Verify clean Windows Server 2022 runner baseline
+        shell: pwsh
+        run: ./scripts/assert-isolated-windows2022-runner.ps1
+      - name: Download and verify official PostgreSQL 17 installer
+        shell: pwsh
+        run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build FlaUI smoke-test project
+        shell: pwsh
+        run: |
+          $uiOutput = Join-Path $env:RUNNER_TEMP 'VetMedFlaUI'
+          dotnet build ./tests/windows-ui/FlaUI.Smoke.csproj --configuration Release --output $uiOutput
+          if ($LASTEXITCODE -ne 0) { throw 'FlaUI smoke-test project build failed.' }
+      - name: Validate PowerShell and module syntax
+        shell: pwsh
+        run: |
+          $scripts = @((Get-ChildItem ./scripts -Filter '*.ps1' -File).FullName)
+          $scripts += @((Get-ChildItem ./scripts -Filter '*.psm1' -File).FullName)
+          $scripts += @((Get-ChildItem ./tests/windows/acceptance -Filter '*.ps1' -File).FullName)
+          $scripts += (Resolve-Path ./BUILD_VET_MED_ONE_CLICK.ps1).Path
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $details = ($errors | ForEach-Object { $_.Message }) -join '; '
+              throw "PowerShell syntax error in $($script): $details"
+            }
+          }
+          Write-Host "PowerShell syntax passed for $($scripts.Count) files."
+      - name: Ensure npm lockfile matches the manifest on this Windows checkout
+        working-directory: apps/desktop
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Build frontend and NSIS installer
+        shell: pwsh
+        env:
+          VETMED_API_BASE_URL: ${{ vars.VETMED_API_BASE_URL || 'https://vetmed.local:8765' }}
+        run: |
+          $api = $env:VETMED_API_BASE_URL
+          if ([string]::IsNullOrWhiteSpace($api)) { $api = 'https://vetmed.local:8765' }
+          ./scripts/build-desktop-windows.ps1 -ApiBaseUrl $api
+      - name: Smoke-test install, launch and uninstall
+        shell: pwsh
+        run: |
+          $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
+          $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found in $bundle." }
+          $uiSmokeDll = Join-Path $env:RUNNER_TEMP 'VetMedFlaUI\FlaUI.Smoke.dll'
+          if (-not (Test-Path -LiteralPath $uiSmokeDll -PathType Leaf)) { throw "FlaUI smoke-test assembly is missing: $uiSmokeDll" }
+          ./scripts/test-installer-smoke.ps1 -InstallerPath $installer.FullName -UiSmokeTestDll $uiSmokeDll
+      - name: Run clean Windows first-run provisioning
+        shell: pwsh
+        run: |
+          $bundle = './apps/desktop/src-tauri/target/release/bundle/nsis'
+          $installer = Get-ChildItem $bundle -Filter '*_x64-setup.exe' -File | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found in $bundle." }
+          if ([string]::IsNullOrWhiteSpace($env:VETMED_POSTGRES_INSTALLER_PATH)) {
+            throw 'Checksum-verified PostgreSQL 17 installer path is missing.'
+          }
+          ./scripts/test-first-run-windows.ps1 -InstallerPath $installer.FullName -PostgresInstallerPath $env:VETMED_POSTGRES_INSTALLER_PATH
+      - name: Upload candidate installer and checksum manifest
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vet-med-v1-installer-${{ github.run_number }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/Vet-med-release-manifest.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  v1-release-gate:
+    name: V1 automated acceptance gate
+    if: always()
+    needs:
+      - frontend-quality
+      - backend-tests
+      - dependency-audit
+      - postgres-17-acceptance
+      - postgres-concurrency
+      - postgres-backup-restore
+      - windows-postgres-protection
+      - lockfile-sync
+      - windows-installer-first-run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every automated acceptance job to pass
+        shell: bash
+        run: |
+          lockfile_sync_result="${{ needs.lockfile-sync.result }}"
+          if [[ "$lockfile_sync_result" != "success" && "$lockfile_sync_result" != "skipped" ]]; then
+            echo "V1 acceptance blocked: lockfile sync returned $lockfile_sync_result."
+            exit 1
+          fi
+          results=(
+            "${{ needs.frontend-quality.result }}"
+            "${{ needs.backend-tests.result }}"
+            "${{ needs.dependency-audit.result }}"
+            "${{ needs.postgres-17-acceptance.result }}"
+            "${{ needs.postgres-concurrency.result }}"
+            "${{ needs.postgres-backup-restore.result }}"
+            "${{ needs.windows-postgres-protection.result }}"
+            "${{ needs.windows-installer-first-run.result }}"
+          )
+          for result in "${results[@]}"; do
+            if [[ "$result" != "success" ]]; then
+              echo "V1 acceptance blocked: a required job returned $result."
+              exit 1
+            fi
+          done
+          echo "All automated V1 acceptance jobs passed."

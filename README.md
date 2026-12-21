@@ -78,7 +78,7 @@ Vet_med/
 ### Server PC
 
 - Windows 10/11 64-bit.
-- Python 3.11+ (recommended 3.14.10 for the Windows local-server runtime).
+- Python 3.11+ (recommended 3.14.11 for the Windows local-server runtime).
 - Docker Desktop with Compose, or a managed local PostgreSQL 17 installation.
 - PostgreSQL client tools (`pg_dump`, `pg_restore`) for database backup/restore.
 - Reserved LAN IP, stable local DNS name, wired Ethernet and preferably a UPS.
@@ -128,15 +128,17 @@ Or after preparing `.venv`, run `scripts/run-tests.ps1`.
 ## Prepare the local PostgreSQL server
 
 1. Copy `.env.example` to `apps/server/.env`.
-2. Replace `POSTGRES_PASSWORD` with a long random secret and put the same password into `VETMED_DATABASE_URL`. Do not commit or send this file.
+2. Set **two different random secrets**: `POSTGRES_PASSWORD` must match the password in `VETMED_MIGRATION_DATABASE_URL`; `VETMED_DATABASE_URL` must use a separate runtime password. Do not reuse the migration password for the API. Use URL-safe characters or percent-encode reserved characters in both URLs. Never commit or send this file.
 3. From the repository root run:
 
    ```powershell
    docker compose --env-file apps/server/.env up -d postgres
    ```
 
-4. Run `scripts/start-server.ps1` for an interactive foreground launch. It installs the server environment, runs Alembic migrations and starts the API. It refuses SQLite in production mode.
+4. Run `scripts/start-server.ps1` for an interactive foreground launch. It provisions and verifies a separate `vetmed_app` login with DML-only access, uses the migration credential only for Alembic, and starts the API with the restricted runtime credential. Production startup fails closed if the credentials are missing, identical, or the runtime login has elevated database privileges.
 5. Before the LAN certificate exists, the API binds to `127.0.0.1` only. From the server PC, open the desktop Vite app locally with `VITE_API_BASE_URL=http://127.0.0.1:8765` and create the first administrator. Then create the LAN certificate and restart the API.
+
+**Existing PostgreSQL Docker volumes:** changing `POSTGRES_USER` or `POSTGRES_PASSWORD` in `.env` does not reinitialize an existing volume. Do not delete the volume or change its owner to follow this example. Keep `POSTGRES_USER` and `VETMED_MIGRATION_DATABASE_URL` set to the actual existing database owner/account, and set only `VETMED_DATABASE_URL` to a new, separate `vetmed_app` login with a different password. `start-server.ps1` will provision that runtime role against the existing database after verifying that the migration account owns it. For a volume created with the older example, the owner is normally `vetmed`.
 
 ## Enable HTTPS on the clinic LAN
 

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import threading
+from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 
-from app.audit import append_audit, verify_audit_chain
+from app.audit import _stable, append_audit, verify_audit_chain
 from app.database import Base
 from app.models import AuditEvent, User
 
@@ -272,3 +273,9 @@ def test_concurrent_sqlite_audit_writers_keep_a_single_hash_chain(tmp_path):
     finally:
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+def test_audit_decimal_serialization_preserves_exact_financial_and_inventory_precision():
+    assert _stable(Decimal("0.00000008")) == '"0.00000008"'
+    assert _stable(Decimal("123.45000000")) == '"123.45000000"'
+    assert _stable({"unit_cost": Decimal("0.00000008")}) == '{"unit_cost": "0.00000008"}'
+

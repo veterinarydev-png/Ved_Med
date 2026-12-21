@@ -20,7 +20,9 @@ else:
 SESSION_TTL_HOURS = int(os.getenv("VETMED_SESSION_TTL_HOURS", "12"))
 BOOTSTRAP_TOKEN_FILE = Path(os.getenv("VETMED_BOOTSTRAP_TOKEN_FILE", DATA_DIR / "bootstrap.token"))
 BOOTSTRAP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-APP_ENV = os.getenv("VETMED_ENV", "development")
+APP_ENV = os.getenv("VETMED_ENV", "development").strip().lower() or "development"
+if APP_ENV not in {"development", "production", "test"}:
+    raise RuntimeError("VETMED_ENV must be one of: development, production, test")
 CLINIC_NAME = os.getenv("VETMED_CLINIC_NAME", "Vet med Veterinary Clinic")
 # Financial records are fixed to Egyptian Pound in this edition.
 CURRENCY = "EGP"

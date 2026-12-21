@@ -2,10 +2,17 @@ import type { ClinicProfile, Invoice, InvoiceDetail, Owner, Pet, User, Visit, St
 
 const TOKEN_KEY = 'vetmed.access_token';
 const DEVICE_KEY = 'vetmed.device_id';
+export const SESSION_EXPIRED_EVENT = 'vetmed:session-expired';
 
 export function getToken() { return sessionStorage.getItem(TOKEN_KEY); }
 export function setToken(token: string) { sessionStorage.setItem(TOKEN_KEY, token); }
 export function clearToken() { sessionStorage.removeItem(TOKEN_KEY); }
+
+function expireSessionIfCurrent(token: string | null) {
+  if (!token || getToken() !== token) return;
+  clearToken();
+  window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+}
 
 function deviceId() {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -55,7 +62,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
   const response = await fetch(apiUrl(path), { ...init, headers });
-  if (response.status === 401 && path !== '/api/auth/login' && getToken() === token) clearToken();
+  if (response.status === 401 && path !== '/api/auth/login') expireSessionIfCurrent(token);
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
@@ -74,6 +81,7 @@ async function download(path: string): Promise<Blob> {
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const response = await fetch(apiUrl(path), { headers });
+  if (response.status === 401) expireSessionIfCurrent(token);
   if (!response.ok) {
     let message = `Download failed (${response.status})`;
     try { const body = await response.json(); message = body.detail || message; } catch { /* keep status */ }
@@ -210,7 +218,7 @@ export const api = {
       apiUrl(`/api/audit/stream?after_id=${encodeURIComponent(String(afterId))}`),
       { headers, signal },
     );
-    if (response.status === 401 && getToken() === token) clearToken();
+    if (response.status === 401) expireSessionIfCurrent(token);
     if (!response.ok) {
       let message = `Activity stream failed (${response.status})`;
       try {

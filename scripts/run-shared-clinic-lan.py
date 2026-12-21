@@ -6,11 +6,45 @@ import os
 import tempfile
 from pathlib import Path
 
+import psycopg
+from sqlalchemy.engine import make_url
+
 
 def main() -> int:
-    database_url = os.environ.get("VETMED_SHARED_DB_URL", "").strip()
-    if not database_url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
-        raise RuntimeError("VETMED_SHARED_DB_URL must point to the isolated PostgreSQL 17 CI service")
+    database_value = os.environ.get("VETMED_SHARED_DB_URL", "").strip()
+    if not database_value.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+        raise RuntimeError("VETMED_SHARED_DB_URL must point to a disposable PostgreSQL 17 test database")
+    if os.environ.get("VETMED_SHARED_DB_CONFIRM") != "DISPOSABLE_TEST_DATABASE":
+        raise RuntimeError(
+            "This acceptance script migrates a database and inserts synthetic clinic records. "
+            "Set VETMED_SHARED_DB_CONFIRM=DISPOSABLE_TEST_DATABASE only for a disposable test database."
+        )
+    parsed_url = make_url(database_value)
+    if parsed_url.host not in {"127.0.0.1", "localhost", "::1"}:
+        raise RuntimeError("Shared-clinic acceptance is local-only; remote database hosts are refused.")
+    if not parsed_url.database or not any(marker in parsed_url.database.lower() for marker in ("test", "accept", "ci")):
+        raise RuntimeError("The target database name must contain 'test', 'accept', or 'ci'. Refusing a clinic database name.")
+    database_url = parsed_url.set(drivername="postgresql").render_as_string(hide_password=False)
+    with psycopg.connect(database_url) as safety_connection:
+        version_num = int(safety_connection.execute("SHOW server_version_num").fetchone()[0])
+        if not 170000 <= version_num < 180000:
+            raise RuntimeError(f"Shared-clinic acceptance requires PostgreSQL 17; got {version_num}.")
+        existing_tables = int(
+            safety_connection.execute(
+                """
+                SELECT count(*)
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p', 'v', 'm')
+                """
+            ).fetchone()[0]
+        )
+        if existing_tables:
+            raise RuntimeError(
+                f"The disposable acceptance database is not empty ({existing_tables} public tables found). "
+                "Create a fresh test database; no migrations or records were written."
+            )
 
     root = Path(__file__).resolve().parents[1]
     server_dir = root / "apps" / "server"

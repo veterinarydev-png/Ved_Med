@@ -63,7 +63,7 @@ class LoginAttempt(Base):
     __tablename__ = "login_attempts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(80), index=True)
-    ip_address: Mapped[str] = mapped_column(String(64), default="unknown")
+    ip_address: Mapped[str] = mapped_column(String(64), default="unknown", index=True)
     succeeded: Mapped[bool] = mapped_column(Boolean, default=False)
     attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 

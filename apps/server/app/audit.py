@@ -28,7 +28,7 @@ def _release_audit_chain_lock(session: Session, transaction) -> None:
 def _stable(value: Any) -> str | None:
     if value is None:
         return None
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=lambda x: float(x) if isinstance(x, Decimal) else x.isoformat() if hasattr(x, "isoformat") else str(x))
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=lambda x: format(x, "f") if isinstance(x, Decimal) else x.isoformat() if hasattr(x, "isoformat") else str(x))
 
 
 def append_audit(

@@ -741,20 +741,20 @@ def test_windows2022_acceptance_preserves_image_postgres14_and_installs_pg17_iso
 
 def test_windows_release_separates_clean_install_from_existing_postgres17_protection():
     repository_root = Path(__file__).resolve().parents[3]
-    workflow = (repository_root / ".github" / "workflows" / "windows-release.yml").read_text(encoding="utf-8")
-    assert "windows-existing-postgres-protection:" in workflow
+    workflow = (repository_root / ".github" / "workflows" / "vetmed-v1-acceptance.yml").read_text(encoding="utf-8")
+    assert "windows-postgres-protection:" in workflow
     assert "runs-on: windows-2025" in workflow
     assert "test-postgres17-install-protection.ps1" in workflow
-    assert "windows-installer:" in workflow
+    assert "windows-installer-first-run:" in workflow
     assert "runs-on: windows-2022" in workflow
     assert "assert-isolated-windows2022-runner.ps1" in workflow
     assert "assert-isolated-windows2025-runner.ps1" in workflow
     assert "download-postgres17-installer.ps1" in workflow
     assert "run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment" in workflow
-    assert "run: ./scripts/download-postgres17-installer.ps1 -SetGitHubEnvironment" in workflow
     assert "-PostgresInstallerPath $env:VETMED_POSTGRES_INSTALLER_PATH" in workflow
     assert "prepare-clean-windows-runner.ps1" not in workflow
     assert "assert-clean-windows2022-runner.ps1" not in workflow
+    assert "v1-release-gate:" in workflow
 
 
 def test_windows2025_baseline_guard_is_read_only_and_requires_image_postgres17_disabled():
@@ -940,9 +940,9 @@ def test_first_run_installs_python_from_verified_python_org_installer_without_wi
 def test_python_downloader_pins_official_python_org_sha256_and_authenticode_publisher_without_winget():
     repository_root = Path(__file__).resolve().parents[3]
     script = (repository_root / "scripts" / "download-python314-installer.ps1").read_text(encoding="utf-8")
-    assert "$pythonVersion = '3.14.10'" in script
+    assert "$pythonVersion = '3.14.11'" in script
     assert 'https://www.python.org/ftp/python/$pythonVersion/$installerName' in script
-    assert "$expectedSha256 = '92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965'" in script
+    assert "$expectedSha256 = '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae'" in script
     assert "Get-FileHash" in script
     assert "Get-AuthenticodeSignature" in script
     assert "$signature.Status -ne 'Valid'" in script
@@ -1017,11 +1017,11 @@ def test_first_run_rebuilds_only_older_python_venv_before_installing_runtime_dep
     repository_root = Path(__file__).resolve().parents[3]
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     assert "$existingPythonVersion" in first_run
-    assert "[version]$existingPythonVersion -lt [version]'3.14.10'" in first_run
+    assert "[version]$existingPythonVersion -lt [version]'3.14.11'" in first_run
     assert "Remove-Item -LiteralPath $VenvDirectory -Recurse -Force" in first_run
     assert "The API task was stopped before setup began." in first_run
     assert "Clinic records, PostgreSQL data and uploaded files are stored elsewhere." in first_run
-    assert "The Vet med API environment must run Python 3.14.10 or newer 3.14" in first_run
+    assert "The Vet med API environment must run Python 3.14.11 or newer 3.14" in first_run
     assert first_run.index("Remove-Item -LiteralPath $VenvDirectory -Recurse -Force") < first_run.index("& $VenvPython -m pip install --disable-pip-version-check --upgrade pip")
 
 
@@ -1032,26 +1032,26 @@ def test_manual_api_task_installer_uses_python_314_and_rebuilds_old_venv_only():
     assert "-3.14" in script
     assert "py -3 -m venv" not in script
     assert "Remove-Item -LiteralPath $VenvDirectory -Recurse -Force" in script
-    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in script
+    assert "(3,14,11) <= sys.version_info[:3] < (3,15)" in script
 
 
-def test_python_runtime_rejects_pre_security_314_patches():
+def test_python_runtime_rejects_pre_latest_security_314_patch():
     repository_root = Path(__file__).resolve().parents[3]
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     manual = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
     downloader = (repository_root / "scripts" / "download-python314-installer.ps1").read_text(encoding="utf-8")
-    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in first_run
-    assert "(3,14,10) <= sys.version_info[:3] < (3,15)" in manual
-    assert "$pythonVersion = '3.14.10'" in downloader
+    assert "(3,14,11) <= sys.version_info[:3] < (3,15)" in first_run
+    assert "(3,14,11) <= sys.version_info[:3] < (3,15)" in manual
+    assert "$pythonVersion = '3.14.11'" in downloader
 
 
 def test_python_314_venv_runtime_checks_capture_last_exit_code_not_stdout():
     repository_root = Path(__file__).resolve().parents[3]
     first_run = (repository_root / "scripts" / "first-run-local-server.ps1").read_text(encoding="utf-8")
     manual = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
-    first_check = first_run.index("& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
+    first_check = first_run.index("& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
     first_capture = first_run.index("$venvVersionExitCode = $LASTEXITCODE", first_check)
-    manual_check = manual.index("& $Python -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
+    manual_check = manual.index("& $Python -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null")
     manual_capture = manual.index("$venvVersionExitCode = $LASTEXITCODE", manual_check)
     assert first_capture > first_check
     assert manual_capture > manual_check
@@ -1124,3 +1124,143 @@ def test_windows_first_run_acceptance_log_read_failure_cannot_mask_original_erro
     assert "icacls.exe $log 2>&1" in failure_block
     assert "Write-ApiTaskDiagnostics -Reason" in failure_block
     assert "First-run provisioning failed with exit code" in failure_block
+
+def test_windows_first_run_does_not_install_uvloop_via_uvicorn_standard_extra():
+    repository_root = Path(__file__).resolve().parents[3]
+    requirements = (repository_root / "apps" / "server" / "requirements.txt").read_text(encoding="utf-8")
+
+    # uvloop is unsupported on Windows. Keep Uvicorn's standard extras on
+    # POSIX, but install the portable Uvicorn base package on Windows.
+    assert 'uvicorn[standard]>=0.30,<1; sys_platform != "win32"' in requirements
+    assert 'uvicorn>=0.30,<1; sys_platform == "win32"' in requirements
+
+
+def test_file_mutation_coordinator_avoids_deprecated_asyncio_coroutine_inspection():
+    repository_root = Path(__file__).resolve().parents[3]
+    source = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    assert "from inspect import iscoroutinefunction" in source
+    assert "if iscoroutinefunction(function):" in source
+    assert "asyncio.iscoroutinefunction" not in source
+
+
+def test_runtime_dependencies_pin_vulnerability_fixed_crypto_and_image_versions():
+    repository_root = Path(__file__).resolve().parents[3]
+    requirements = (repository_root / "apps" / "server" / "requirements.txt").read_text(encoding="utf-8")
+    assert "cryptography>=50.0.0,<51" in requirements
+    assert "Pillow>=13,<14" in requirements
+
+def test_manual_production_startup_requires_separate_postgres_migration_and_runtime_roles():
+    repository_root = Path(__file__).resolve().parents[3]
+    start_server = (repository_root / "scripts" / "start-server.ps1").read_text(encoding="utf-8")
+    role_provisioner = (repository_root / "scripts" / "provision-postgres-runtime-role.py").read_text(encoding="utf-8")
+    environment = (repository_root / ".env.example").read_text(encoding="utf-8")
+    compose = (repository_root / "docker-compose.yml").read_text(encoding="utf-8")
+    readme = (repository_root / "README.md").read_text(encoding="utf-8")
+    install_task = (repository_root / "scripts" / "install-api-task.ps1").read_text(encoding="utf-8")
+    run_service = (repository_root / "scripts" / "run-api-service.ps1").read_text(encoding="utf-8")
+
+    assert "VETMED_MIGRATION_DATABASE_URL" in start_server
+    assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in start_server
+    assert "scripts/start-server.ps1 is the production server launcher" in start_server
+    assert "provision-postgres-runtime-role.py" in start_server
+    assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in install_task
+    assert "VETMED_ENV.Trim().ToLowerInvariant() -ne 'production'" in run_service
+    assert "PostgreSQL least-privilege runtime-role provisioning/verification failed" in start_server
+    assert "POSTGRES_USER=vetmed_migrator" in environment
+    assert "VETMED_MIGRATION_DATABASE_URL=postgresql+psycopg://vetmed_migrator:" in environment
+    assert "VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:" in environment
+    assert "POSTGRES_USER:-vetmed_migrator" in compose
+    assert "two different random secrets" in readme
+    assert "Existing PostgreSQL Docker volumes" in readme
+    assert "runtime role must be different" in role_provisioner
+    assert "The migration role must be a PostgreSQL superuser to provision the runtime BYPASSRLS login." in role_provisioner
+    assert "is_superuser or can_create_roles" not in role_provisioner
+    assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in role_provisioner
+    assert "ALTER DEFAULT PRIVILEGES" in role_provisioner
+    assert "REVOKE CREATE ON SCHEMA public FROM PUBLIC" in role_provisioner
+
+
+def test_production_api_startup_fails_closed_for_elevated_postgres_roles():
+    repository_root = Path(__file__).resolve().parents[3]
+    main_source = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    guard = (repository_root / "apps" / "server" / "app" / "schema_guard.py").read_text(encoding="utf-8")
+    acceptance = (repository_root / "scripts" / "check-postgres-runtime-role.py").read_text(encoding="utf-8")
+
+    assert "assert_runtime_role_is_restricted(connection)" in main_source
+    assert 'if APP_ENV == "production":' in main_source
+    assert "rolsuper" in guard
+    assert "rolcreatedb" in guard
+    assert "rolcreaterole" in guard
+    assert "has_schema_privilege" in guard
+    assert "user relation ownership" in guard
+    assert "assert_runtime_role_is_restricted(runtime_connection)" in acceptance
+
+def test_desktop_session_expiry_clears_authenticated_patient_and_attachment_state():
+    repository_root = Path(__file__).resolve().parents[3]
+    api = (repository_root / "apps" / "desktop" / "src" / "api.ts").read_text(encoding="utf-8")
+    app = (repository_root / "apps" / "desktop" / "src" / "App.tsx").read_text(encoding="utf-8")
+
+    assert "SESSION_EXPIRED_EVENT = 'vetmed:session-expired'" in api
+    assert "function expireSessionIfCurrent(token: string | null)" in api
+    assert "getToken() !== token" in api
+    assert "window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))" in api
+    assert "response.status === 401" in api
+    assert "expireSessionIfCurrent(token)" in api
+    assert "window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired)" in app
+    assert "setActiveUser(null)" in app
+    assert "setAttachmentPreview(null)" in app
+    assert "setMedicalReport(null)" in app
+    assert "setOwnerPhotoUrl(null)" in app
+    assert "setSelectedPetPhotoAvailable(false)" in app
+    assert "setShowVisitForm(false)" in app
+    assert "setSection('overview')" in app
+
+def test_webview2_bootstrapper_is_signature_verified_before_execution_and_removed_afterward():
+    repository_root = Path(__file__).resolve().parents[3]
+    build_script = (repository_root / "BUILD_VET_MED_ONE_CLICK.ps1").read_text(encoding="utf-8")
+    start = build_script.index("function Install-WebView2IfMissing")
+    end = build_script.index("function Import-VsDevEnvironment", start)
+    block = build_script[start:end]
+
+    assert "Get-AuthenticodeSignature -FilePath $Bootstrapper" in block
+    assert "$Signature.Status -ne 'Valid'" in block
+    assert "CN\\s*=\\s*Microsoft Corporation" in block
+    assert block.index("Get-AuthenticodeSignature") < block.index("Start-Process -FilePath $Bootstrapper")
+    assert "Remove-Item -LiteralPath $Bootstrapper -Force" in block
+    assert "finally {" in block
+
+
+def test_shared_clinic_acceptance_refuses_non_test_nonlocal_or_nonempty_databases():
+    repository_root = Path(__file__).resolve().parents[3]
+    script = (repository_root / "scripts" / "run-shared-clinic-lan.py").read_text(encoding="utf-8")
+
+    assert "VETMED_SHARED_DB_CONFIRM" in script
+    assert "DISPOSABLE_TEST_DATABASE" in script
+    assert 'parsed_url.host not in {"127.0.0.1", "localhost", "::1"}' in script
+    assert '("test", "accept", "ci")' in script
+    assert "existing_tables" in script
+    assert "if existing_tables:" in script
+    assert "before" in script
+
+def test_postgres_concurrency_acceptance_runs_api_lifespan_with_the_restricted_runtime_role():
+    repository_root = Path(__file__).resolve().parents[3]
+    workflow = (repository_root / ".github" / "workflows" / "vetmed-v1-acceptance.yml").read_text(encoding="utf-8")
+    concurrency = (repository_root / "scripts" / "check-postgres-fefo-concurrency.py").read_text(encoding="utf-8")
+
+    assert "Provision least-privilege production API role" in workflow
+    assert "scripts/provision-postgres-runtime-role.py" in workflow
+    assert "vetmed_app:vetmed_runtime_ci_only@" in workflow
+    assert "async with app.router.lifespan_context(app):" in concurrency
+    main_source = (repository_root / "apps" / "server" / "app" / "main.py").read_text(encoding="utf-8")
+    guard = (repository_root / "apps" / "server" / "app" / "schema_guard.py").read_text(encoding="utf-8")
+    assert "assert_runtime_role_is_restricted(connection)" in main_source
+    assert "def assert_runtime_role_is_restricted(" in guard
+
+def test_application_environment_mode_is_normalized_and_rejects_unknown_values():
+    repository_root = Path(__file__).resolve().parents[3]
+    config = (repository_root / "apps" / "server" / "app" / "config.py").read_text(encoding="utf-8")
+
+    assert 'APP_ENV = os.getenv("VETMED_ENV", "development").strip().lower() or "development"' in config
+    assert '{"development", "production", "test"}' in config
+    assert "VETMED_ENV must be one of: development, production, test" in config
+

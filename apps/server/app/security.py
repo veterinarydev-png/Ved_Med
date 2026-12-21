@@ -8,7 +8,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .config import SESSION_TTL_HOURS
@@ -114,16 +114,37 @@ def record_login_attempt(db: Session, username: str, ip: str, succeeded: bool) -
     db.add(LoginAttempt(username=normalize_username(username)[:80], ip_address=ip[:64], succeeded=succeeded))
 
 
+LOGIN_ATTEMPT_RETENTION_DAYS = 30
+LOGIN_ATTEMPT_CLEANUP_BATCH_SIZE = 500
+
+
+def prune_login_attempts(
+    db: Session, *, now: datetime | None = None, batch_size: int = LOGIN_ATTEMPT_CLEANUP_BATCH_SIZE,
+) -> int:
+    """Delete old login-attempt records in bounded batches to cap retention and table growth."""
+    if batch_size < 1:
+        return 0
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=LOGIN_ATTEMPT_RETENTION_DAYS)
+    stale_ids = (
+        select(LoginAttempt.id)
+        .where(LoginAttempt.attempted_at < cutoff)
+        .order_by(LoginAttempt.attempted_at, LoginAttempt.id)
+        .limit(batch_size)
+    )
+    result = db.execute(delete(LoginAttempt).where(LoginAttempt.id.in_(stale_ids)))
+    return max(int(result.rowcount or 0), 0)
+
+
 def login_throttled(db: Session, username: str, ip: str) -> bool:
     since = datetime.now(timezone.utc) - timedelta(minutes=15)
     conditions = (
         LoginAttempt.succeeded.is_(False),
         LoginAttempt.attempted_at >= since,
     )
-    by_user_and_ip = db.scalar(select(__import__("sqlalchemy").func.count()).select_from(LoginAttempt).where(
+    by_user_and_ip = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.username == normalize_username(username)[:80], LoginAttempt.ip_address == ip[:64], *conditions,
     )) or 0
-    by_ip = db.scalar(select(__import__("sqlalchemy").func.count()).select_from(LoginAttempt).where(
-        LoginAttempt.ip_address == ip, *conditions,
+    by_ip = db.scalar(select(func.count()).select_from(LoginAttempt).where(
+        LoginAttempt.ip_address == ip[:64], *conditions,
     )) or 0
     return by_user_and_ip >= 8 or by_ip >= 25

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { api, clearToken, getToken, setToken } from './api';
+import { api, clearToken, getToken, setToken, SESSION_EXPIRED_EVENT } from './api';
 import type { ClinicProfile, MedicalAttachment, Owner, Pet, User, Visit, PetMedicalReport } from './types';
 import UsersPage from './UsersPage';
 import FinancePage from './FinancePage';
@@ -82,6 +82,8 @@ export default function App() {
     setMedicalReport(null);
     setSelectedOwner(null);
     setSelectedPet(null);
+    setOwnerPhotoUrl(null);
+    setSelectedPetPhotoAvailable(false);
     setAuditRows([]);
     setAuditLoaded(false);
     setAuditLiveConnected(false);
@@ -93,6 +95,25 @@ export default function App() {
 
   const canViewAudit = !!user && !user.must_change_password && permissionsReady &&
     (user.is_admin || permissions.includes('audit.view'));
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setActiveUser(null);
+      setSection('overview');
+      setMobileNavOpen(false);
+      setShowOwnerForm(false);
+      setShowOwnerEdit(false);
+      setShowPetForm(false);
+      setShowPetEdit(false);
+      setShowVisitForm(false);
+      setShowBootstrap(false);
+      setShowPasswordChange(false);
+      setBusy(false);
+      setError('انتهت صلاحية الجلسة أو تم إلغاؤها. سجّل الدخول مرة أخرى.');
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+  }, []);
 
   useEffect(() => { api.publicClinic().then(value => setClinicProfile(current => ({...current, ...value}))).catch(() => undefined); }, []);
   useEffect(() => { if (!user) return; api.clinic().then(setClinicProfile).catch(() => undefined); }, [user?.id]);

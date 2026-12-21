@@ -11,6 +11,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from functools import wraps
+from inspect import iscoroutinefunction
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -53,11 +54,12 @@ from .schemas import (
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
-from .schema_guard import assert_database_schema_current
+from .schema_guard import assert_database_schema_current, assert_runtime_role_is_restricted
 from .security import (
-    get_current_user, hash_password, issue_session, login_throttled,
+    get_current_user, hash_password, issue_session, login_throttled, prune_login_attempts,
     record_login_attempt, require_permission, token_digest, verify_password, _utc_datetime,
 )
+from .request_limits import UploadBodyLimitMiddleware
 from .models import utcnow
 
 @asynccontextmanager
@@ -65,6 +67,9 @@ async def lifespan(application: FastAPI):
     # Development uses create_all for instant local startup. Production is PostgreSQL + Alembic only.
     if APP_ENV == "production" and engine.dialect.name != "postgresql":
         raise RuntimeError("Production Vet med must use PostgreSQL; SQLite is single-process development only")
+    if APP_ENV == "production":
+        with engine.connect() as connection:
+            assert_runtime_role_is_restricted(connection)
     if APP_ENV != "production":
         Base.metadata.create_all(bind=engine)
 
@@ -163,6 +168,7 @@ app = FastAPI(
     redoc_url=None if APP_ENV == "production" else "/redoc",
     openapi_url=None if APP_ENV == "production" else "/openapi.json",
 )
+app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
@@ -603,6 +609,7 @@ def bootstrap(payload: BootstrapIn, request: Request, db: Session = Depends(get_
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     _, ip = request_context(request)
     username = payload.username.strip()
+    prune_login_attempts(db)
     if login_throttled(db, username, ip):
         record_login_attempt(db, username, ip, False)
         db.commit()
@@ -3335,7 +3342,7 @@ def _lock_file_storage_for_backup(db: Session) -> None:
 
 def _coordinate_file_mutation(function):
     """Keep a session-level shared advisory lock for the entire file lifecycle."""
-    if asyncio.iscoroutinefunction(function):
+    if iscoroutinefunction(function):
         @wraps(function)
         async def async_wrapper(*args, **kwargs):
             if DATABASE_URL.startswith("sqlite"):

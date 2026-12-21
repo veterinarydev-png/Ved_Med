@@ -43,6 +43,8 @@ $RequiredPayload = @(
     'apps\server\app\main.py',
     'apps\server\migrations\versions\0013_primary_admin_password_policy.py',
     'apps\server\migrations\versions\0014_invoice_inventory_posting.py',
+    'apps\server\migrations\versions\0015_restrict_anesthesia_visit_delete.py',
+    'apps\server\migrations\versions\0016_login_attempt_ip_index.py',
     'apps\server\app\schema_guard.py',
         'apps\server\requirements.txt',
     'scripts\first-run-local-server.ps1',

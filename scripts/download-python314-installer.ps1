@@ -2,7 +2,7 @@
 # Shared by first-run provisioning. It downloads and verifies only; it never
 # installs, upgrades, or removes anything. No package manager is involved.
 #
-# Python 3.14.10 is the current security-fixed 3.14 maintenance release with an official Windows installer.
+# Python 3.14.11 is the current 3.14 maintenance release and the minimum supported security-fixed runtime.
 [CmdletBinding()]
 param(
     [string]$DownloadDirectory = ''
@@ -15,11 +15,11 @@ $ProgressPreference = 'SilentlyContinue'
 # Windows PowerShell 5.1 may not negotiate TLS 1.2 by default.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$pythonVersion = '3.14.10'
+$pythonVersion = '3.14.11'
 $installerName = "python-$pythonVersion-amd64.exe"
 $installerUrl = "https://www.python.org/ftp/python/$pythonVersion/$installerName"
-# SHA-256 published in Python.org's official 3.14.10 Windows x64 SBOM.
-$expectedSha256 = '92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965'
+# SHA-256 published on Python.org's official 3.14.11 Windows x64 release page.
+$expectedSha256 = '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae'
 
 if ([string]::IsNullOrWhiteSpace($DownloadDirectory)) {
     $DownloadDirectory = Join-Path $env:ProgramData 'VetMed\downloads'

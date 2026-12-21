@@ -66,3 +66,18 @@
 - Supplier-credit settlement rows are append-only. The API locks the supplier-return row while computing the outstanding credit, rejects amounts above the remaining balance, and inserts the settlement and cashbook income row in one transaction.
 - Do not record a supplier credit note as cash until money or a bank/card/wallet receipt is actually received. Partial receipts create separate cashbook entries; the accumulated settlement amount cannot exceed the credit-note total.
 - Supplier-return audit events require `inventory.view`; actual cashbook settlement events and settlement history require `finance.view`. Recording collections requires `finance.create`.
+
+
+## Hardening verified on 20 December 2026
+
+- Login-attempt records are retained for 30 days. Old rows are removed in batches of at most 500 during login processing; an IP-address index supports throttling queries. This retention applies to `login_attempts`, not the clinical audit history.
+- Upload request bodies are capped before multipart spooling: 26 MiB for pet attachment requests and 6 MiB for profile-photo requests. The ASGI middleware checks declared Content-Length and counts streamed/chunked bytes. Route-level file limits remain separate.
+- Dependency pins now require `cryptography>=50.0.0,<51`, `Pillow>=13,<14`, and Vite 6.4.6. The CI npm audit and pip-audit jobs passed.
+- Automated acceptance run #50686135217 passed all 11 jobs, including 231 backend tests on both Python 3.12 and 3.14, PostgreSQL 17 migration/concurrency/backup-restore, and Windows Server 2022 install/first-run.
+- The 0.4.21 candidate installer is not Authenticode-signed. Verify the published SHA-256 before using it; a matching hash does not prove publisher identity.
+- These results do not replace physical clinic LAN, external-media restore, printer/peripheral, and clinic-owner acceptance.
+
+
+## Scope of automated review
+
+The V1 acceptance workflow includes npm and Python dependency audits but does not currently run CodeQL/SAST, secret scanning, Rust `cargo audit`, a coverage threshold, or a long-duration soak/load test. These remain separate security/quality tasks if the project requires a broader assurance level.
