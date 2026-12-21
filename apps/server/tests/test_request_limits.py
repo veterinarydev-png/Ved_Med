@@ -22,13 +22,15 @@ def _run_request(path, chunks, *, headers=(), attachment_limit=10, profile_image
         sent.append(message)
 
     async def downstream(scope, receive, send):
-        called["value"] = True
+        # Model multipart parsing before the endpoint handler: the handler is
+        # reached only after the complete request body has been consumed.
         while True:
             message = await receive()
             if message.get("type") == "http.disconnect":
                 return
             if message.get("type") == "http.request" and not message.get("more_body", False):
                 break
+        called["value"] = True
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
@@ -44,7 +46,7 @@ def _run_request(path, chunks, *, headers=(), attachment_limit=10, profile_image
 def test_chunked_attachment_body_is_rejected_before_route_runs():
     status, called = _run_request("/api/pets/7/attachments", [b"123456", b"78901"])
     assert status == 413
-    assert called is True
+    assert called is False
 
 
 def test_declared_oversized_attachment_is_rejected_before_body_is_read():

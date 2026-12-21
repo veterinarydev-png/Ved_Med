@@ -144,7 +144,7 @@ def login_throttled(db: Session, username: str, ip: str) -> bool:
     by_user_and_ip = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.username == normalize_username(username)[:80], LoginAttempt.ip_address == ip[:64], *conditions,
     )) or 0
-    by_ip = db.scalar(select(__import__("sqlalchemy").func.count()).select_from(LoginAttempt).where(
+    by_ip = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.ip_address == ip[:64], *conditions,
     )) or 0
     return by_user_and_ip >= 8 or by_ip >= 25
