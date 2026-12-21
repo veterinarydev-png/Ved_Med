@@ -54,7 +54,7 @@ from .schemas import (
     PetOut, PermissionIn, PrescriptionIn, ProcedureIn, RefundIn, UserCreate, UserOut,
     VaccinationIn, VisitCreate, VisitOut, VitalIn,
 )
-from .schema_guard import assert_database_schema_current
+from .schema_guard import assert_database_schema_current, assert_runtime_role_is_restricted
 from .security import (
     get_current_user, hash_password, issue_session, login_throttled, prune_login_attempts,
     record_login_attempt, require_permission, token_digest, verify_password, _utc_datetime,
@@ -67,6 +67,9 @@ async def lifespan(application: FastAPI):
     # Development uses create_all for instant local startup. Production is PostgreSQL + Alembic only.
     if APP_ENV == "production" and engine.dialect.name != "postgresql":
         raise RuntimeError("Production Vet med must use PostgreSQL; SQLite is single-process development only")
+    if APP_ENV == "production":
+        with engine.connect() as connection:
+            assert_runtime_role_is_restricted(connection)
     if APP_ENV != "production":
         Base.metadata.create_all(bind=engine)
 
