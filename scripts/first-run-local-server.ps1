@@ -76,7 +76,7 @@ function Refresh-ProcessPath {
 function Install-PythonRuntime {
     $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($launcher) {
-        & $launcher.Source -3.14 -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+        & $launcher.Source -3.14 -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null
         if ($LASTEXITCODE -eq 0) { return }
     }
 
@@ -746,10 +746,10 @@ if (Test-Path -LiteralPath $VenvPython -PathType Leaf) {
     if (
         $existingPythonExitCode -ne 0 -or
         [string]::IsNullOrWhiteSpace($existingPythonVersion) -or
-        [version]$existingPythonVersion -lt [version]'3.14.10' -or
+        [version]$existingPythonVersion -lt [version]'3.14.11' -or
         [version]$existingPythonVersion -ge [version]'3.15.0'
     ) {
-        Write-Host "[Vet med] Rebuilding the Python environment (existing interpreter: '$existingPythonVersion'; required: 3.14.10 or newer 3.14)..." -ForegroundColor Cyan
+        Write-Host "[Vet med] Rebuilding the Python environment (existing interpreter: '$existingPythonVersion'; required: 3.14.11 or newer 3.14)..." -ForegroundColor Cyan
         $rebuildVenv = $true
     }
 }
@@ -776,10 +776,10 @@ if ($venvVersionExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($venvVersion)) {
     $versionDetails = ($venvVersionOutput -join [Environment]::NewLine).Trim()
     throw "Could not read the Vet med Python environment version (exit code $venvVersionExitCode). $versionDetails"
 }
-& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,10) <= sys.version_info[:3] < (3,15) else 1)' *> $null
+& $VenvPython -c 'import sys; raise SystemExit(0 if (3,14,11) <= sys.version_info[:3] < (3,15) else 1)' *> $null
 $venvVersionExitCode = $LASTEXITCODE
 if ($venvVersionExitCode -ne 0) {
-    throw "The Vet med API environment must run Python 3.14.10 or newer 3.14 (detected '$venvVersion')."
+    throw "The Vet med API environment must run Python 3.14.11 or newer 3.14 (detected '$venvVersion')."
 }
 & $VenvPython -m pip install --disable-pip-version-check --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare pip for the Vet med API.' }
