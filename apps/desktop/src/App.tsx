@@ -82,6 +82,8 @@ export default function App() {
     setMedicalReport(null);
     setSelectedOwner(null);
     setSelectedPet(null);
+    setOwnerPhotoUrl(null);
+    setSelectedPetPhotoAvailable(false);
     setAuditRows([]);
     setAuditLoaded(false);
     setAuditLiveConnected(false);
