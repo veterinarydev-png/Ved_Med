@@ -233,6 +233,8 @@ jobs:
           echo 'VETMED_DATABASE_URL=postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed' >> "$GITHUB_ENV"
       - name: Test concurrent FEFO, supplier settlement and invoice payments
         working-directory: apps/server
+        env:
+          VETMED_DATABASE_URL: postgresql+psycopg://vetmed_app:vetmed_runtime_ci_only@localhost:5432/vetmed
         run: python ../../scripts/check-postgres-fefo-concurrency.py
 
   postgres-backup-restore:
