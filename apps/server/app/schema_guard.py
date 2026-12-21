@@ -78,14 +78,15 @@ def assert_runtime_role_is_restricted(connection: Connection) -> None:
             SELECT count(*)
             FROM pg_class AS c
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public'
+            WHERE n.nspname <> 'information_schema'
+              AND n.nspname NOT LIKE 'pg_%'
               AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
               AND pg_get_userbyid(c.relowner) = current_user
             """
         )
     ).scalar_one()
     if table_ownership:
-        failures.append("public relation ownership")
+        failures.append("user relation ownership")
     if failures:
         raise RuntimeError(
             "Production Vet med API must use a restricted runtime database role; "
