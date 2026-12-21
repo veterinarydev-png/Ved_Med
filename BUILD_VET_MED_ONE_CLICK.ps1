@@ -64,11 +64,25 @@ function Test-WebView2Runtime {
 function Install-WebView2IfMissing {
     if (Test-WebView2Runtime) { Write-Host '[Vet med] WebView2 Runtime detected.' -ForegroundColor Green; return }
     Write-Host '[Vet med] WebView2 Runtime missing; downloading the official Microsoft Evergreen Bootstrapper...' -ForegroundColor Cyan
-    $Bootstrapper = Join-Path $env:TEMP 'MicrosoftEdgeWebView2Setup.exe'
-    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $Bootstrapper -UseBasicParsing
-    $Process = Start-Process -FilePath $Bootstrapper -ArgumentList @('/silent', '/install') -Wait -PassThru
-    if ($Process.ExitCode -notin @(0, 3010)) { throw "WebView2 setup failed with exit code $($Process.ExitCode)." }
-    if (!(Test-WebView2Runtime)) { throw 'WebView2 bootstrapper finished, but the runtime was not detected. Install the Microsoft Evergreen WebView2 Runtime manually.' }
+    $Bootstrapper = Join-Path $env:TEMP ("MicrosoftEdgeWebView2Setup-" + [guid]::NewGuid().ToString('N') + '.exe')
+    try {
+        Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $Bootstrapper -UseBasicParsing
+        if (!(Test-Path -LiteralPath $Bootstrapper -PathType Leaf) -or (Get-Item -LiteralPath $Bootstrapper).Length -lt 1MB) {
+            throw 'The downloaded Microsoft WebView2 bootstrapper is missing or unexpectedly small.'
+        }
+        $Signature = Get-AuthenticodeSignature -FilePath $Bootstrapper
+        $SignerSubject = if ($Signature.SignerCertificate) { [string]$Signature.SignerCertificate.Subject } else { '' }
+        if ($Signature.Status -ne 'Valid' -or !$SignerSubject -or $SignerSubject -notmatch '(?i)CN\s*=\s*Microsoft Corporation') {
+            throw "The WebView2 bootstrapper did not pass Microsoft Authenticode publisher validation (status: $($Signature.Status); signer: $SignerSubject)."
+        }
+        $Process = Start-Process -FilePath $Bootstrapper -ArgumentList @('/silent', '/install') -Wait -PassThru
+        if ($Process.ExitCode -notin @(0, 3010)) { throw "WebView2 setup failed with exit code $($Process.ExitCode)." }
+        if (!(Test-WebView2Runtime)) { throw 'WebView2 bootstrapper finished, but the runtime was not detected. Install the Microsoft Evergreen WebView2 Runtime manually.' }
+    } finally {
+        if (Test-Path -LiteralPath $Bootstrapper -PathType Leaf) {
+            Remove-Item -LiteralPath $Bootstrapper -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Import-VsDevEnvironment {
