@@ -69,7 +69,6 @@ def main() -> None:
             """
             SELECT current_user,
                    r.rolsuper,
-                   r.rolcreaterole,
                    pg_get_userbyid(d.datdba) AS database_owner,
                    current_database()
             FROM pg_roles AS r
@@ -78,7 +77,7 @@ def main() -> None:
             """
         ).fetchone()
         require(identity is not None, "Could not verify the migration database identity.")
-        current_user, is_superuser, can_create_roles, database_owner, database_name = identity
+        current_user, is_superuser, database_owner, database_name = identity
         require(
             current_user == migration_user,
             "The migration URL did not connect as its declared migration role.",
