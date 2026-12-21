@@ -4,6 +4,10 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Server = Join-Path $Root 'apps\server'
 . (Join-Path $PSScriptRoot 'load-server-env.ps1') -EnvFile $EnvFile
+if ([string]::IsNullOrWhiteSpace($env:VETMED_ENV) -or $env:VETMED_ENV.Trim().ToLowerInvariant() -ne 'production') {
+  throw 'The Windows API service requires VETMED_ENV=production. Refusing to install or start in development mode.'
+}
+$env:VETMED_ENV = 'production'
 $Python = Join-Path $Server '.venv\Scripts\python.exe'
 if (!(Test-Path -LiteralPath $Python -PathType Leaf)) {
   throw "Vet med Python environment is missing: $Python. Run scripts/install-api-task.ps1 again."
