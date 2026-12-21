@@ -126,7 +126,7 @@ def main() -> None:
             FROM pg_class AS c
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public'
-              AND c.relkind IN ('r', 'p')
+              AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
               AND pg_get_userbyid(c.relowner) <> current_user
             """
         ).fetchone()[0]
@@ -216,7 +216,12 @@ def main() -> None:
                    r.rolcreaterole,
                    r.rolinherit,
                    r.rolbypassrls,
-                   has_schema_privilege(current_user, 'public', 'CREATE'),
+                   EXISTS (
+                       SELECT 1 FROM pg_namespace AS n
+                       WHERE n.nspname <> 'information_schema'
+                         AND n.nspname NOT LIKE 'pg_%'
+                         AND has_schema_privilege(current_user, n.oid, 'CREATE')
+                   ),
                    pg_get_userbyid(d.datdba) AS database_owner,
                    EXISTS (
                        SELECT 1 FROM pg_auth_members AS m
@@ -246,7 +251,7 @@ def main() -> None:
             FROM pg_class AS c
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public'
-              AND c.relkind IN ('r', 'p')
+              AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
               AND pg_get_userbyid(c.relowner) = current_user
             """
         ).fetchone()[0]
