@@ -74,6 +74,10 @@ if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed.' }
 & $Python -m pip install -r (Join-Path $Server 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Vet med Python dependencies installation failed.' }
 . (Join-Path $PSScriptRoot 'load-server-env.ps1') -EnvFile $EnvFile
+if ([string]::IsNullOrWhiteSpace($env:VETMED_ENV) -or $env:VETMED_ENV.Trim().ToLowerInvariant() -ne 'production') {
+  throw 'The Windows API service requires VETMED_ENV=production. Refusing to install or start in development mode.'
+}
+$env:VETMED_ENV = 'production'
 if (!$env:VETMED_DATABASE_URL -or !$env:VETMED_DATABASE_URL.StartsWith('postgresql')) { throw 'Set VETMED_DATABASE_URL to the PostgreSQL instance. SQLite is not supported for multi-PC production.' }
 
 $DataDir = $env:VETMED_DATA_DIR
