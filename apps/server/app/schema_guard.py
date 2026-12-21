@@ -42,7 +42,12 @@ def assert_runtime_role_is_restricted(connection: Connection) -> None:
                    r.rolcreaterole,
                    r.rolinherit,
                    r.rolbypassrls,
-                   has_schema_privilege(current_user, 'public', 'CREATE'),
+                   EXISTS (
+                       SELECT 1 FROM pg_namespace AS n
+                       WHERE n.nspname <> 'information_schema'
+                         AND n.nspname NOT LIKE 'pg_%'
+                         AND has_schema_privilege(current_user, n.oid, 'CREATE')
+                   ) AS has_schema_create_privileges,
                    pg_get_userbyid(d.datdba) AS database_owner,
                    EXISTS (
                        SELECT 1 FROM pg_auth_members AS m
@@ -63,8 +68,8 @@ def assert_runtime_role_is_restricted(connection: Connection) -> None:
         failures.append("role inheritance/membership")
     if not row["rolbypassrls"]:
         failures.append("BYPASSRLS is disabled")
-    if row["has_schema_privilege"]:
-        failures.append("CREATE on public schema")
+    if row["has_schema_create_privileges"]:
+        failures.append("CREATE on a user schema")
     if row["database_owner"] == row["current_user"]:
         failures.append("database ownership")
     table_ownership = connection.execute(
@@ -74,13 +79,13 @@ def assert_runtime_role_is_restricted(connection: Connection) -> None:
             FROM pg_class AS c
             JOIN pg_namespace AS n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public'
-              AND c.relkind IN ('r', 'p')
+              AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
               AND pg_get_userbyid(c.relowner) = current_user
             """
         )
     ).scalar_one()
     if table_ownership:
-        failures.append("public table ownership")
+        failures.append("public relation ownership")
     if failures:
         raise RuntimeError(
             "Production Vet med API must use a restricted runtime database role; "
